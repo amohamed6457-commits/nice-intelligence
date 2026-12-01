@@ -357,10 +357,6 @@ st.set_page_config(
 for _state_key in [k for k in st.session_state.keys() if str(k).startswith("w_")]:
     st.session_state[_state_key] = st.session_state[_state_key]
 
-# Drawn before anything else writes to the sidebar, so it sits at the top of
-# every page. Renders nothing at all when no booking URL is configured.
-booking.sidebar_cta()
-
 
 # --- Book-a-call link (optional) ---------------------------------------
 try:
@@ -386,6 +382,10 @@ except (ImportError, AttributeError):
             return None
 
     booking = _NoBooking()
+
+# Drawn before anything else writes to the sidebar, so it sits at the top of
+# every page. Renders nothing at all when no booking URL is configured.
+booking.sidebar_cta()
 
 
 # --- Search rate limit (optional) --------------------------------------
