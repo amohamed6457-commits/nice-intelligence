@@ -139,3 +139,12 @@ def block_message(wait, container=None):
         f"You have used all {LIMIT} searches for now. The next one becomes "
         f"available in {human_wait(wait)}. Results already on screen stay "
         "available, and you can keep opening appraisals and endpoints.")
+    try:
+        import booking
+        if booking.configured():
+            target.caption("Need it without the limit? Book a short call and "
+                           "I will open up full access.")
+            booking.button(target, label="Book a call for full access",
+                           key="w_limit_booking")
+    except Exception:
+        pass

@@ -357,6 +357,36 @@ st.set_page_config(
 for _state_key in [k for k in st.session_state.keys() if str(k).startswith("w_")]:
     st.session_state[_state_key] = st.session_state[_state_key]
 
+# Drawn before anything else writes to the sidebar, so it sits at the top of
+# every page. Renders nothing at all when no booking URL is configured.
+booking.sidebar_cta()
+
+
+# --- Book-a-call link (optional) ---------------------------------------
+try:
+    import booking
+    if not hasattr(booking, "sidebar_cta"):
+        raise ImportError("booking resolved to a namespace package")
+except (ImportError, AttributeError):
+    class _NoBooking:
+        @staticmethod
+        def configured():
+            return False
+
+        @staticmethod
+        def sidebar_cta(*a, **k):
+            return None
+
+        @staticmethod
+        def button(*a, **k):
+            return False
+
+        @staticmethod
+        def inline_cta(*a, **k):
+            return None
+
+    booking = _NoBooking()
+
 
 # --- Search rate limit (optional) --------------------------------------
 try:
