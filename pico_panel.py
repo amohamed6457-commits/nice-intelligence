@@ -9,9 +9,9 @@ CAVEAT = (
     "G-BA actually set appeared in the top five 77% of the time "
     "(95% CI 65-86%). Half the misses were physician's-discretion "
     "comparators, which precedent cannot anticipate. Every row lists the "
-    "appraisals it came from. About half of G-BA rows can be cited to the "
-    "exact page of the resolution PDF; the rest link to the appraisal, and "
-    "the Cites column says which you are getting."
+    "appraisals it came from, and every G-BA row opens the resolution PDF "
+    "itself. 47% land on the exact page carrying the wording; the rest open "
+    "the document at the start, and the Cites column says which."
 )
 
 GAP_HELP = ("How often G-BA recorded no usable evidence in this category "
@@ -73,8 +73,9 @@ def _source_config(st, label):
         "Cites": st.column_config.TextColumn(
             width="small",
             help="'page' opens the resolution PDF at the page carrying this "
-                 "text. 'document' opens the appraisal, because the wording "
-                 "could not be located in a published passage."),
+                 "wording. 'document' opens the same PDF at the start, "
+                 "because the wording could not be located in a published "
+                 "passage."),
         "Source": st.column_config.LinkColumn(
             "Source", display_text="open",
             help="Opens the source for the first appraisal listed."),

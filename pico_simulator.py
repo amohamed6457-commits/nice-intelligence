@@ -77,13 +77,20 @@ def load():
         passages = _read("GBA_Decision_Passages")
     except Exception:
         passages = pd.DataFrame()
+    try:
+        has_docs = _read("Appraisal_Documents")
+        has_docs = has_docs[has_docs["Institution"].astype(str).str.upper()
+                            .str.contains("HAS", na=False)]
+    except Exception:
+        has_docs = pd.DataFrame()
     for frame, col in ((nice, "generic_name"), (gba, "generic_name"),
                        (has, "generic_name")):
         frame["molecule"] = frame[col].map(molecule)
     for frame in (gba, has):
         frame["atc_list"] = frame.get("ATC_codes", "").map(atc_codes)
     return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has,
-            "gba_pages": page_index(passages)}
+            "gba_pages": page_index(passages),
+            "documents": document_urls(gba_top, passages, has_docs)}
 
 
 def has_comparators(path=ENDPOINTS):
@@ -225,8 +232,34 @@ def locate_page(index, appraisal_id, value, floor=0.6):
         return url
 
 
+def document_urls(gba_top, passages, has_docs=None):
+    """appraisal_id -> the actual PDF. official_source_url is the procedure
+    web page, which is not what 'cited' should mean, so the resolution PDF
+    is preferred and the passage PDF is the fallback."""
+    out = {}
+    if passages is not None and not passages.empty:
+        for aid, url in zip(passages.get("appraisal_id", []),
+                            passages.get("source_url", [])):
+            key = str(aid).strip()
+            if key and str(url).lower().endswith(".pdf"):
+                out.setdefault(key, str(url))
+    if gba_top is not None and not gba_top.empty:
+        for aid, url in zip(gba_top.get("appraisal_id", []),
+                            gba_top.get("resolution_source_url", [])):
+            key, link = str(aid).strip(), str(url or "")
+            if key and link.lower().endswith(".pdf"):
+                out[key] = link
+    if has_docs is not None and not has_docs.empty:
+        for aid, url in zip(has_docs.get("Appraisal_ID", []),
+                            has_docs.get("Source_URL", [])):
+            key, link = str(aid).strip(), str(url or "")
+            if key and link.lower().startswith("http"):
+                out.setdefault(key, link)
+    return out
+
+
 def with_source(frame, column, url_column="official_source_url",
-                id_column="appraisal_id", index=None):
+                id_column="appraisal_id", index=None, documents=None):
     """Yields (value, appraisal_id, url) for every non-blank row."""
     if frame is None or column not in frame.columns:
         return []
@@ -239,7 +272,8 @@ def with_source(frame, column, url_column="official_source_url",
         if pd.isna(value) or str(value).strip() == "":
             continue
         cited = locate_page(index, aid, value) if index else None
-        out.append((value, aid, cited or url, bool(cited)))
+        fallback = (documents or {}).get(str(aid)) or url
+        out.append((value, aid, cited or fallback, bool(cited)))
     return out
 
 
@@ -345,11 +379,13 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
 
     if len(g_rows):
         pages = data.get("gba_pages") or {}
+        docs = data.get("documents") or {}
         report["population"] = tally(
-            with_source(g_rows, "patient_subgroup", index=pages), None, top,
-            field="subgroup")
+            with_source(g_rows, "patient_subgroup", index=pages,
+                        documents=docs), None, top, field="subgroup")
         report["comparator_gba"] = tally(
-            with_source(g_rows, "comparator_therapy", index=pages), drug, top)
+            with_source(g_rows, "comparator_therapy", index=pages,
+                        documents=docs), drug, top)
         report["outcomes_gba"] = gap_profile(g_rows)
         report["verdicts_gba"] = dict(
             Counter(g_rows.benefit_extent.dropna().astype(str)).most_common())
@@ -366,11 +402,13 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
         urls = dict(zip(h_rows.appraisal_id.astype(str),
                         h_rows.get("official_source_url",
                                    pd.Series("", index=h_rows.index))))
+        docs = data.get("documents") or {}
         for aid in h_rows.appraisal_id.dropna().astype(str):
             norm = re.sub(r"[^A-Za-z0-9]+", "", aid).upper()
+            link = docs.get(aid) or urls.get(aid, "")
             for comp, n in comparators.get(norm, {}).items():
                 for _ in range(n):
-                    pairs.append((comp, aid, urls.get(aid, "")))
+                    pairs.append((comp, aid, link, False))
         if pairs:
             report["comparator_has"] = tally(pairs, drug, top)
         if "ASMR_rating" in h_rows.columns:
