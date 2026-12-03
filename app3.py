@@ -358,6 +358,20 @@ for _state_key in [k for k in st.session_state.keys() if str(k).startswith("w_")
     st.session_state[_state_key] = st.session_state[_state_key]
 
 
+# --- PICO precedent panel (optional) -----------------------------------
+# Needs pico_simulator + pico_panel beside app3.py. Absent, the section is
+# dropped from the nav rather than erroring when someone clicks it.
+try:
+    import pico_simulator as _pico_sim
+    import pico_panel
+    _PICO_READY = hasattr(pico_panel, "render") and hasattr(_pico_sim,
+                                                            "simulate")
+except Exception:
+    _pico_sim = None
+    pico_panel = None
+    _PICO_READY = False
+
+
 # --- Book-a-call link (optional) ---------------------------------------
 try:
     import booking
@@ -3547,7 +3561,9 @@ def agency_sidebar_guide(agency):
 
 EXPLORER_FIELDS = ("drug", "condition", "areas", "outcomes", "procedures", "years", "orphan", "evidence")
 RESULTS_SECTIONS = ["📋 Decisions", "📊 Analysis", "🧾 Evidence", "🌍 Other HTA bodies",
-                    "💬 Ask AI"]
+                    "🎯 PICO", "💬 Ask AI"]
+if not _PICO_READY:
+    RESULTS_SECTIONS = [s for s in RESULTS_SECTIONS if s != "🎯 PICO"]
 
 
 def _explorer_key(slug, field):
@@ -4433,6 +4449,35 @@ def _section_nav(slug):
     return choice or RESULTS_SECTIONS[0]
 
 
+@st.cache_resource(show_spinner=False)
+def load_pico_data(version):
+    """Frames the PICO panel matches against. cache_resource rather than
+    cache_data because the frames are only read, never mutated."""
+    return _pico_sim.load()
+
+
+@st.cache_data(show_spinner=False)
+def load_pico_comparators(version):
+    """HAS_Recent.comparator is empty, so the French comparators come from
+    the endpoint extraction instead."""
+    return _pico_sim.has_comparators()
+
+
+def render_results_pico(agency, results, query):
+    if not _PICO_READY:
+        st.caption("PICO panel not deployed.")
+        return
+    version = data_version()
+    try:
+        data = load_pico_data(version)
+        comparators = load_pico_comparators(version)
+    except Exception as exc:
+        st.warning(f"Could not load the PICO data: {type(exc).__name__}")
+        return
+    pico_panel.render(st, data, comparators, results=results, query=query,
+                      key=f"pico_{AGENCY_CONFIG[agency]['slug']}")
+
+
 def _results_signature(results):
     """Changes whenever the search does, so a stale row selection never carries over."""
     return abs(hash((len(results), tuple(results.index[:200])))) % 10**10
@@ -4635,6 +4680,8 @@ def render_agency_view(agency):
         render_results_evidence(agency, results, docs)
     elif section == "🌍 Other HTA bodies":
         render_results_other_bodies(agency, results, matches)
+    elif section == "🎯 PICO":
+        render_results_pico(agency, results, query)
     else:
         render_agency_chat(agency, results, matches)
     _agency_footer(agency, total)
