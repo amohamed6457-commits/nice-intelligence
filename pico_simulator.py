@@ -1,0 +1,363 @@
+import argparse
+import json
+import os
+import re
+import sys
+from collections import Counter
+
+import pandas as pd
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
+PARQUET_DIR = "data_parquet"
+ENDPOINTS = "has_endpoints_full.json"
+
+BOILER = re.compile(r"\s*\(NICE extract does not separate.*?\)\s*$", re.I)
+COMBO = re.compile(r"\s+(?:in combination with|plus|with|and)\s+|[,;/]", re.I)
+PREFIX = re.compile(r"^(pegylated liposomal|pegylated|liposomal|recombinant)\s+", re.I)
+ATC7 = re.compile(r"\b([A-Z]\d{2}[A-Z]{2}\d{2})\b")
+
+NO_DATA = re.compile(
+    r"keine\s+(?:\w+\s+)*?daten|nicht\s+bewertbar|nicht\s+verwertbar|"
+    r"keine\s+auswertbaren|keine\s+daten\s+vorgelegt", re.I)
+
+DOSE = re.compile(r"\s*\d+[\.,]?\d*\s*(?:mg|g|ug|\u00b5g|mcg|ml|ui|iu)\b"
+                  r"(?:\s*/\s*\w+)*", re.I)
+SCHEDULE = re.compile(
+    r"\s*(?:(?:/|par|every|q)\s*)?\d*\s*"
+    r"\b(?:sem|semaines?|wk|weeks?|jours?|days?|mois|months?|cycles?)\b\.?",
+    re.I)
+
+TRAIL = re.compile(
+    r"(?:\s+(?:toutes?|tous|les|le|la|du|des|de|par|every|each|all|the|q|"
+    r"pendant|during|alle|jede[nrs]?)\b)+\s*$", re.I)
+
+CATEGORIES = ["mortality", "morbidity", "quality_of_life", "adverse_events"]
+CATEGORY_LABEL = {
+    "mortality": "Mortality",
+    "morbidity": "Morbidity",
+    "quality_of_life": "Quality of life",
+    "adverse_events": "Adverse events",
+}
+
+
+def molecule(value):
+    text = BOILER.sub("", str(value or "")).strip()
+    text = re.sub(r"\s*….*$", "", text)
+    head = COMBO.split(text)[0].strip()
+    head = PREFIX.sub("", head).lower()
+    return re.sub(r"[^a-z\- ]", "", head).strip()
+
+
+def atc_codes(value):
+    return ATC7.findall(str(value or "").upper())
+
+
+def atc_class(code, level=5):
+    return str(code or "")[:level]
+
+
+def _read(sheet):
+    fast = os.path.join(PARQUET_DIR, sheet.replace("/", "_") + ".parquet")
+    if os.path.exists(fast):
+        try:
+            return pd.read_parquet(fast)
+        except Exception:
+            pass
+    return pd.read_excel(WORKBOOK, sheet)
+
+
+def load():
+    nice = _read("Sheet1")
+    gba = _read("GBA_Subgroups")
+    gba_top = _read("G-BA_Recent")
+    has = _read("HAS_Recent")
+    for frame, col in ((nice, "generic_name"), (gba, "generic_name"),
+                       (has, "generic_name")):
+        frame["molecule"] = frame[col].map(molecule)
+    for frame in (gba, has):
+        frame["atc_list"] = frame.get("ATC_codes", "").map(atc_codes)
+    return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has}
+
+
+def has_comparators(path=ENDPOINTS):
+    """HAS_Recent.comparator is empty (5 of 12,370). The comparators the
+    committee actually named were captured by the endpoint extraction, so
+    they are recovered from there instead."""
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            done = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for key, items in done.items():
+        if not isinstance(items, list):
+            continue
+        aid = re.sub(r"[^A-Za-z0-9]+", "", str(key).partition("#")[0]).upper()
+        for e in items:
+            comp = str(e.get("comparator") or "").strip()
+            if comp and len(comp) < 120:
+                out.setdefault(aid, Counter())[comp] += 1
+    return out
+
+
+def tidy_comparator(value):
+    """Collapses the same comparator written different ways. HAS opinions
+    repeat a comparator with and without its dose and with inconsistent
+    capitalisation, which otherwise splits one comparator across rows."""
+    text = re.sub(r"\s+", " ", str(value or "")).strip(" .;,-\u2013")
+    text = SCHEDULE.sub("", DOSE.sub("", text)).strip(" .;,-\u2013")
+    for _ in range(3):
+        trimmed = TRAIL.sub("", text).strip(" .;,-\u2013")
+        if trimmed == text:
+            break
+        text = trimmed
+    return text
+
+
+def comparator_key(value):
+    return re.sub(r"[^a-z0-9]+", " ", tidy_comparator(value).lower()).strip()
+
+
+def is_self(comparator, drug):
+    """True when the 'comparator' is the drug under assessment - a dose or
+    schedule arm from the trial, not a comparator in the PICO sense."""
+    key = molecule(drug)
+    if not key:
+        return False
+    return key in comparator_key(comparator).split()
+
+
+def tally(values, drug=None, top=10):
+    best, counts = {}, Counter()
+    for raw in values:
+        text = tidy_comparator(raw)
+        if not text:
+            continue
+        key = comparator_key(text)
+        if not key:
+            continue
+        counts[key] += 1
+        if key not in best or len(text) < len(best[key]):
+            best[key] = text
+    rows = []
+    for key, n in counts.most_common():
+        label = best[key]
+        rows.append({"comparator": label, "n": int(n),
+                     "self": bool(drug and is_self(label, drug))})
+    return rows[:top]
+
+
+def gap_profile(rows):
+    out = {}
+    for cat in CATEGORIES:
+        if cat not in rows.columns:
+            continue
+        values = rows[cat].astype(str)
+        blank = (rows[cat].isna() | (values.str.strip() == "")
+                 | (values.str.strip().str.lower() == "nan")
+                 | values.str.contains(NO_DATA, na=False))
+        out[cat] = {"rows": int(len(rows)), "no_usable": int(blank.sum()),
+                    "share": float(blank.mean()) if len(rows) else 0.0}
+    return out
+
+
+def similar_by_text(frame, column, phrase, top=40):
+    phrase = str(phrase or "").strip()
+    if not phrase or column not in frame.columns:
+        return frame.iloc[0:0], None
+    corpus = frame[column].fillna("").astype(str)
+    keep = corpus.str.strip() != ""
+    if not keep.any():
+        return frame.iloc[0:0], None
+    try:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.metrics.pairwise import linear_kernel
+    except ImportError:
+        tokens = set(re.findall(r"[a-z]{4,}", phrase.lower()))
+        score = corpus.str.lower().map(
+            lambda t: len(tokens & set(re.findall(r"[a-z]{4,}", t))))
+        picked = frame[keep].assign(_score=score[keep])
+        picked = picked[picked._score > 0].sort_values("_score",
+                                                       ascending=False)
+        return picked.head(top), "token overlap"
+    vec = TfidfVectorizer(ngram_range=(1, 2), min_df=1, stop_words="english")
+    matrix = vec.fit_transform(corpus[keep].tolist() + [phrase])
+    scores = linear_kernel(matrix[-1], matrix[:-1]).ravel()
+    picked = frame[keep].assign(_score=scores)
+    picked = picked[picked._score > 0.05].sort_values("_score",
+                                                      ascending=False)
+    return picked.head(top), "tf-idf"
+
+
+def simulate(data, comparators, drug=None, indication=None, atc=None,
+             top=10):
+    nice, gba, has = data["nice"], data["gba"], data["has"]
+    key = molecule(drug) if drug else None
+    report = {"query": {"drug": drug, "indication": indication, "atc": atc},
+              "mode": "precedent" if key else "analogue"}
+
+    g_rows = gba[gba.molecule == key] if key else gba.iloc[0:0]
+    n_rows = nice[nice.molecule == key] if key else nice.iloc[0:0]
+    h_rows = has[has.molecule == key] if key else has.iloc[0:0]
+
+    if key and g_rows.empty and n_rows.empty and h_rows.empty:
+        report["mode"] = "analogue"
+
+    if report["mode"] == "analogue":
+        cls = {atc_class(c) for c in atc_codes(atc)} if atc else set()
+        if not cls and key:
+            seed = pd.concat([gba[gba.molecule == key],
+                              has[has.molecule == key]])
+            for lst in seed.get("atc_list", pd.Series(dtype=object)).dropna():
+                cls |= {atc_class(c) for c in lst}
+        if cls:
+            g_rows = gba[gba.atc_list.map(
+                lambda l: bool(cls & {atc_class(c) for c in (l or [])}))]
+            h_rows = has[has.atc_list.map(
+                lambda l: bool(cls & {atc_class(c) for c in (l or [])}))]
+            report["matched_on"] = f"ATC class {sorted(cls)}"
+        if indication:
+            if g_rows.empty:
+                g_rows, how = similar_by_text(gba, "appraised_indication",
+                                              indication, top * 4)
+                report["matched_on"] = f"indication text ({how})"
+            if n_rows.empty:
+                n_rows, _ = similar_by_text(nice, "indication", indication,
+                                            top * 2)
+            if h_rows.empty:
+                h_rows, _ = similar_by_text(has, "indication", indication,
+                                            top * 2)
+            if h_rows.empty and len(g_rows):
+                # HAS indications are in French, so an English query never
+                # matches them by text. The G-BA rows that did match carry
+                # ATC codes, so they bridge to the French appraisals with
+                # no translation and no API call.
+                bridge = set()
+                for lst in g_rows.get("atc_list",
+                                      pd.Series(dtype=object)).dropna():
+                    bridge |= {atc_class(c) for c in (lst or [])}
+                if bridge:
+                    h_rows = has[has.atc_list.map(
+                        lambda l: bool(bridge
+                                       & {atc_class(c) for c in (l or [])}))]
+                    report["has_matched_on"] = (
+                        f"ATC class via G-BA ({', '.join(sorted(bridge))})")
+
+    report["counts"] = {"gba_subgroups": int(len(g_rows)),
+                        "nice_appraisals": int(len(n_rows)),
+                        "has_appraisals": int(len(h_rows))}
+
+    if len(g_rows):
+        report["population"] = [
+            {"subgroup": s, "n": int(c)} for s, c in
+            Counter(g_rows.patient_subgroup.dropna().astype(str)
+                    ).most_common(top)]
+        report["comparator_gba"] = tally(
+            g_rows.comparator_therapy.dropna().astype(str), drug, top)
+        report["outcomes_gba"] = gap_profile(g_rows)
+        report["verdicts_gba"] = dict(
+            Counter(g_rows.benefit_extent.dropna().astype(str)).most_common())
+
+    if len(n_rows):
+        report["comparator_nice"] = tally(
+            n_rows.comparator.dropna().astype(str), drug, top)
+        report["verdicts_nice"] = dict(
+            Counter(n_rows.decision_simple.dropna().astype(str)
+                    ).most_common())
+
+    if len(h_rows):
+        pool = Counter()
+        for aid in h_rows.appraisal_id.dropna().astype(str):
+            norm = re.sub(r"[^A-Za-z0-9]+", "", aid).upper()
+            pool.update(comparators.get(norm, {}))
+        if pool:
+            report["comparator_has"] = tally(
+                [c for c, n in pool.items() for _ in range(n)], drug, top)
+        if "ASMR_rating" in h_rows.columns:
+            report["verdicts_has"] = dict(
+                Counter(h_rows.ASMR_rating.dropna().astype(str)
+                        ).most_common(6))
+    return report
+
+
+def show(report):
+    q = report["query"]
+    print(f"\nPICO precedent  —  {q.get('drug') or q.get('indication') or q.get('atc')}")
+    print(f"mode: {report['mode']}" +
+          (f"   matched on {report['matched_on']}"
+           if report.get("matched_on") else ""))
+    c = report["counts"]
+    print(f"evidence base: {c['gba_subgroups']} G-BA subgroups, "
+          f"{c['nice_appraisals']} NICE appraisals, "
+          f"{c['has_appraisals']} HAS appraisals")
+    if report.get("has_matched_on"):
+        print(f"   HAS reached by {report['has_matched_on']}")
+    print()
+
+    if report.get("population"):
+        print("P — populations G-BA has defined")
+        for row in report["population"][:6]:
+            print(f"   {row['n']:>3}x  {row['subgroup'][:88]}")
+        print()
+    for label, field in (("C — comparators G-BA demanded (zVT)",
+                          "comparator_gba"),
+                         ("C — comparators NICE used", "comparator_nice"),
+                         ("C — comparators named in HAS opinions",
+                          "comparator_has")):
+        if report.get(field):
+            print(label)
+            shown = [r for r in report[field] if not r.get("self")][:6]
+            for row in shown:
+                print(f"   {row['n']:>3}x  {row['comparator'][:88]}")
+            dropped = [r for r in report[field] if r.get("self")]
+            if dropped:
+                print(f"   (ignored {sum(r['n'] for r in dropped)} dose or "
+                      f"schedule arms of the drug itself)")
+            print()
+    if report.get("outcomes_gba"):
+        print("O — endpoint categories, and how often G-BA found nothing usable")
+        for cat, s in report["outcomes_gba"].items():
+            print(f"   {CATEGORY_LABEL[cat]:<18}"
+                  f"{s['no_usable']:>4}/{s['rows']:<4} "
+                  f"{s['share']:>4.0%} no usable evidence")
+        print()
+    for label, field in (("verdicts — G-BA added benefit", "verdicts_gba"),
+                         ("verdicts — NICE", "verdicts_nice"),
+                         ("verdicts — HAS ASMR", "verdicts_has")):
+        if report.get(field):
+            print(label)
+            for k, v in list(report[field].items())[:6]:
+                print(f"   {v:>4}x  {str(k)[:80]}")
+            print()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--drug")
+    ap.add_argument("--indication")
+    ap.add_argument("--atc")
+    ap.add_argument("--endpoints", default=ENDPOINTS)
+    ap.add_argument("--top", type=int, default=10)
+    ap.add_argument("--json", dest="as_json", action="store_true")
+    args = ap.parse_args()
+    if not (args.drug or args.indication or args.atc):
+        raise SystemExit("give --drug, --indication or --atc")
+
+    data = load()
+    comps = has_comparators(args.endpoints)
+    if not comps:
+        print(f"note: {args.endpoints} not found - HAS comparators omitted\n")
+    report = simulate(data, comps, args.drug, args.indication, args.atc,
+                      args.top)
+    if args.as_json:
+        print(json.dumps(report, indent=1, ensure_ascii=False))
+    else:
+        show(report)
+
+
+if __name__ == "__main__":
+    main()
