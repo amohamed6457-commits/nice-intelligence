@@ -73,12 +73,17 @@ def load():
     gba = _read("GBA_Subgroups")
     gba_top = _read("G-BA_Recent")
     has = _read("HAS_Recent")
+    try:
+        passages = _read("GBA_Decision_Passages")
+    except Exception:
+        passages = pd.DataFrame()
     for frame, col in ((nice, "generic_name"), (gba, "generic_name"),
                        (has, "generic_name")):
         frame["molecule"] = frame[col].map(molecule)
     for frame in (gba, has):
         frame["atc_list"] = frame.get("ATC_codes", "").map(atc_codes)
-    return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has}
+    return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has,
+            "gba_pages": page_index(passages)}
 
 
 def has_comparators(path=ENDPOINTS):
@@ -136,7 +141,9 @@ def tally(pairs, drug=None, top=10, field="comparator"):
     value so every row the panel shows can be traced to the appraisals it
     came from - the tool's whole claim is that nothing is taken on trust."""
     best, counts, sources = {}, Counter(), {}
-    for raw, aid, url in pairs:
+    for item in pairs:
+        raw, aid, url = item[0], item[1], item[2]
+        exact = item[3] if len(item) > 3 else False
         text = tidy_comparator(raw) if field == "comparator" else \
             re.sub(r"\s+", " ", str(raw or "")).strip()
         if not text:
@@ -149,22 +156,77 @@ def tally(pairs, drug=None, top=10, field="comparator"):
             best[key] = text
         bucket = sources.setdefault(key, {})
         if aid and aid not in bucket:
-            bucket[str(aid)] = str(url or "")
+            bucket[str(aid)] = {"url": str(url or ""), "page": bool(exact)}
     rows = []
     for key, n in counts.most_common():
         label = best[key]
         seen = sources.get(key, {})
+        cited = [{"id": a, "url": v["url"], "page": v["page"]}
+                 for a, v in list(seen.items())[:12]]
+        cited.sort(key=lambda c: not c["page"])
         rows.append({field: label, "n": int(n),
                      "self": bool(field == "comparator" and drug
                                   and is_self(label, drug)),
-                     "sources": [{"id": a, "url": u}
-                                 for a, u in list(seen.items())[:12]],
+                     "sources": cited,
+                     "page_cited": any(c["page"] for c in cited),
                      "appraisals": len(seen)})
     return rows[:top]
 
 
+GERMAN_STOP = {"und", "oder", "mit", "der", "die", "das", "den", "des",
+               "dem", "ein", "eine", "einer", "einem", "von", "im", "in",
+               "bei", "zur", "zum", "nach", "unter", "als", "für",
+               "therapie", "patienten", "patientinnen", "behandlung"}
+
+
+def content_tokens(text):
+    return {w for w in re.findall(r"[a-zA-Zäöüß]{4,}", str(text).lower())
+            if w not in GERMAN_STOP}
+
+
+def page_index(passages, id_col="appraisal_id", text_col="source_text",
+               page_col="document_page", url_col="source_url"):
+    """appraisal_id -> [(page, token set, url)] for locating a passage."""
+    index = {}
+    if passages is None or passages.empty:
+        return index
+    for row in passages.itertuples(index=False):
+        aid = str(getattr(row, id_col, "") or "").strip()
+        text = getattr(row, text_col, "")
+        url = str(getattr(row, url_col, "") or "")
+        page = getattr(row, page_col, None)
+        if not aid or not url or not str(text).strip():
+            continue
+        index.setdefault(aid, []).append(
+            (page, content_tokens(text), url))
+    return index
+
+
+def locate_page(index, appraisal_id, value, floor=0.6):
+    """The page whose text best carries this value, as url#page=N. Returns
+    None when nothing matches well enough, so a weak guess never becomes a
+    citation."""
+    want = content_tokens(value)
+    if not want:
+        return None
+    best, score = None, floor
+    for page, have, url in index.get(str(appraisal_id), []):
+        if not have:
+            continue
+        overlap = len(want & have) / len(want)
+        if overlap >= score:
+            best, score = (url, page), overlap
+    if not best:
+        return None
+    url, page = best
+    try:
+        return f"{url}#page={int(page)}"
+    except (TypeError, ValueError):
+        return url
+
+
 def with_source(frame, column, url_column="official_source_url",
-                id_column="appraisal_id"):
+                id_column="appraisal_id", index=None):
     """Yields (value, appraisal_id, url) for every non-blank row."""
     if frame is None or column not in frame.columns:
         return []
@@ -176,7 +238,8 @@ def with_source(frame, column, url_column="official_source_url",
     for value, aid, url in zip(frame[column], ids, urls):
         if pd.isna(value) or str(value).strip() == "":
             continue
-        out.append((value, aid, url))
+        cited = locate_page(index, aid, value) if index else None
+        out.append((value, aid, cited or url, bool(cited)))
     return out
 
 
@@ -281,11 +344,12 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                         "has_appraisals": int(len(h_rows))}
 
     if len(g_rows):
+        pages = data.get("gba_pages") or {}
         report["population"] = tally(
-            with_source(g_rows, "patient_subgroup"), None, top,
+            with_source(g_rows, "patient_subgroup", index=pages), None, top,
             field="subgroup")
         report["comparator_gba"] = tally(
-            with_source(g_rows, "comparator_therapy"), drug, top)
+            with_source(g_rows, "comparator_therapy", index=pages), drug, top)
         report["outcomes_gba"] = gap_profile(g_rows)
         report["verdicts_gba"] = dict(
             Counter(g_rows.benefit_extent.dropna().astype(str)).most_common())

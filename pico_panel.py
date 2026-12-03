@@ -9,7 +9,9 @@ CAVEAT = (
     "G-BA actually set appeared in the top five 77% of the time "
     "(95% CI 65-86%). Half the misses were physician's-discretion "
     "comparators, which precedent cannot anticipate. Every row lists the "
-    "appraisals it came from and links to the official decision."
+    "appraisals it came from. About half of G-BA rows can be cited to the "
+    "exact page of the resolution PDF; the rest link to the appraisal, and "
+    "the Cites column says which you are getting."
 )
 
 GAP_HELP = ("How often G-BA recorded no usable evidence in this category "
@@ -41,18 +43,21 @@ def _cited(rows, field, label):
     live = [r for r in rows if not r.get("self")]
     if not live:
         return None, 0
-    ids, links = [], []
+    ids, links, kinds = [], [], []
     for r in live:
         sources = r.get("sources") or []
         names = [s["id"] for s in sources if s.get("id")]
         shown = ", ".join(names[:3])
         extra = r.get("appraisals", len(names)) - len(names[:3])
         ids.append(shown + (f" +{extra}" if extra > 0 else ""))
-        links.append(next((s["url"] for s in sources if s.get("url")), ""))
+        first = next((s for s in sources if s.get("url")), {})
+        links.append(first.get("url", ""))
+        kinds.append("page" if first.get("page") else "document")
     frame = pd.DataFrame({
         label: [r[field] for r in live],
         "Times": [r["n"] for r in live],
         "Appraisals": ids,
+        "Cites": kinds,
         "Source": links,
     })
     ignored = sum(r["n"] for r in rows if r.get("self"))
@@ -65,10 +70,14 @@ def _source_config(st, label):
         "Times": st.column_config.NumberColumn(width="small"),
         "Appraisals": st.column_config.TextColumn(
             width="small", help="The appraisals this came from."),
+        "Cites": st.column_config.TextColumn(
+            width="small",
+            help="'page' opens the resolution PDF at the page carrying this "
+                 "text. 'document' opens the appraisal, because the wording "
+                 "could not be located in a published passage."),
         "Source": st.column_config.LinkColumn(
             "Source", display_text="open",
-            help="Opens the official decision for the first appraisal "
-                 "listed."),
+            help="Opens the source for the first appraisal listed."),
     }
 
 
