@@ -131,24 +131,53 @@ def is_self(comparator, drug):
     return key in comparator_key(comparator).split()
 
 
-def tally(values, drug=None, top=10):
-    best, counts = {}, Counter()
-    for raw in values:
-        text = tidy_comparator(raw)
+def tally(pairs, drug=None, top=10, field="comparator"):
+    """pairs is (text, appraisal_id, url). Provenance is kept per distinct
+    value so every row the panel shows can be traced to the appraisals it
+    came from - the tool's whole claim is that nothing is taken on trust."""
+    best, counts, sources = {}, Counter(), {}
+    for raw, aid, url in pairs:
+        text = tidy_comparator(raw) if field == "comparator" else \
+            re.sub(r"\s+", " ", str(raw or "")).strip()
         if not text:
             continue
-        key = comparator_key(text)
+        key = comparator_key(text) if field == "comparator" else text.lower()
         if not key:
             continue
         counts[key] += 1
         if key not in best or len(text) < len(best[key]):
             best[key] = text
+        bucket = sources.setdefault(key, {})
+        if aid and aid not in bucket:
+            bucket[str(aid)] = str(url or "")
     rows = []
     for key, n in counts.most_common():
         label = best[key]
-        rows.append({"comparator": label, "n": int(n),
-                     "self": bool(drug and is_self(label, drug))})
+        seen = sources.get(key, {})
+        rows.append({field: label, "n": int(n),
+                     "self": bool(field == "comparator" and drug
+                                  and is_self(label, drug)),
+                     "sources": [{"id": a, "url": u}
+                                 for a, u in list(seen.items())[:12]],
+                     "appraisals": len(seen)})
     return rows[:top]
+
+
+def with_source(frame, column, url_column="official_source_url",
+                id_column="appraisal_id"):
+    """Yields (value, appraisal_id, url) for every non-blank row."""
+    if frame is None or column not in frame.columns:
+        return []
+    ids = (frame[id_column] if id_column in frame.columns
+           else pd.Series([""] * len(frame), index=frame.index))
+    urls = (frame[url_column] if url_column in frame.columns
+            else pd.Series([""] * len(frame), index=frame.index))
+    out = []
+    for value, aid, url in zip(frame[column], ids, urls):
+        if pd.isna(value) or str(value).strip() == "":
+            continue
+        out.append((value, aid, url))
+    return out
 
 
 def gap_profile(rows):
@@ -252,31 +281,34 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                         "has_appraisals": int(len(h_rows))}
 
     if len(g_rows):
-        report["population"] = [
-            {"subgroup": s, "n": int(c)} for s, c in
-            Counter(g_rows.patient_subgroup.dropna().astype(str)
-                    ).most_common(top)]
+        report["population"] = tally(
+            with_source(g_rows, "patient_subgroup"), None, top,
+            field="subgroup")
         report["comparator_gba"] = tally(
-            g_rows.comparator_therapy.dropna().astype(str), drug, top)
+            with_source(g_rows, "comparator_therapy"), drug, top)
         report["outcomes_gba"] = gap_profile(g_rows)
         report["verdicts_gba"] = dict(
             Counter(g_rows.benefit_extent.dropna().astype(str)).most_common())
 
     if len(n_rows):
         report["comparator_nice"] = tally(
-            n_rows.comparator.dropna().astype(str), drug, top)
+            with_source(n_rows, "comparator", "url"), drug, top)
         report["verdicts_nice"] = dict(
             Counter(n_rows.decision_simple.dropna().astype(str)
                     ).most_common())
 
     if len(h_rows):
-        pool = Counter()
+        pairs = []
+        urls = dict(zip(h_rows.appraisal_id.astype(str),
+                        h_rows.get("official_source_url",
+                                   pd.Series("", index=h_rows.index))))
         for aid in h_rows.appraisal_id.dropna().astype(str):
             norm = re.sub(r"[^A-Za-z0-9]+", "", aid).upper()
-            pool.update(comparators.get(norm, {}))
-        if pool:
-            report["comparator_has"] = tally(
-                [c for c, n in pool.items() for _ in range(n)], drug, top)
+            for comp, n in comparators.get(norm, {}).items():
+                for _ in range(n):
+                    pairs.append((comp, aid, urls.get(aid, "")))
+        if pairs:
+            report["comparator_has"] = tally(pairs, drug, top)
         if "ASMR_rating" in h_rows.columns:
             report["verdicts_has"] = dict(
                 Counter(h_rows.ASMR_rating.dropna().astype(str)
@@ -301,7 +333,8 @@ def show(report):
     if report.get("population"):
         print("P — populations G-BA has defined")
         for row in report["population"][:6]:
-            print(f"   {row['n']:>3}x  {row['subgroup'][:88]}")
+            src = ", ".join(s["id"] for s in row.get("sources", [])[:3])
+            print(f"   {row['n']:>3}x  {row['subgroup'][:66]}   [{src}]")
         print()
     for label, field in (("C — comparators G-BA demanded (zVT)",
                           "comparator_gba"),
@@ -312,7 +345,9 @@ def show(report):
             print(label)
             shown = [r for r in report[field] if not r.get("self")][:6]
             for row in shown:
-                print(f"   {row['n']:>3}x  {row['comparator'][:88]}")
+                src = ", ".join(s["id"] for s in row.get("sources", [])[:3])
+                print(f"   {row['n']:>3}x  {row['comparator'][:66]}"
+                      f"   [{src}]")
             dropped = [r for r in report[field] if r.get("self")]
             if dropped:
                 print(f"   (ignored {sum(r['n'] for r in dropped)} dose or "

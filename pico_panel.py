@@ -8,7 +8,8 @@ CAVEAT = (
     "appraisals and predicting from the indication alone: the comparator "
     "G-BA actually set appeared in the top five 77% of the time "
     "(95% CI 65-86%). Half the misses were physician's-discretion "
-    "comparators, which precedent cannot anticipate."
+    "comparators, which precedent cannot anticipate. Every row lists the "
+    "appraisals it came from and links to the official decision."
 )
 
 GAP_HELP = ("How often G-BA recorded no usable evidence in this category "
@@ -34,16 +35,41 @@ def seed_from(results, query):
     return drug, condition
 
 
-def _comparator_frame(rows, label):
+def _cited(rows, field, label):
+    """One row per distinct value, carrying the appraisals it came from and
+    a link to the first of them."""
     live = [r for r in rows if not r.get("self")]
     if not live:
         return None, 0
+    ids, links = [], []
+    for r in live:
+        sources = r.get("sources") or []
+        names = [s["id"] for s in sources if s.get("id")]
+        shown = ", ".join(names[:3])
+        extra = r.get("appraisals", len(names)) - len(names[:3])
+        ids.append(shown + (f" +{extra}" if extra > 0 else ""))
+        links.append(next((s["url"] for s in sources if s.get("url")), ""))
     frame = pd.DataFrame({
-        label: [r["comparator"] for r in live],
+        label: [r[field] for r in live],
         "Times": [r["n"] for r in live],
+        "Appraisals": ids,
+        "Source": links,
     })
     ignored = sum(r["n"] for r in rows if r.get("self"))
     return frame, ignored
+
+
+def _source_config(st, label):
+    return {
+        label: st.column_config.TextColumn(width="large"),
+        "Times": st.column_config.NumberColumn(width="small"),
+        "Appraisals": st.column_config.TextColumn(
+            width="small", help="The appraisals this came from."),
+        "Source": st.column_config.LinkColumn(
+            "Source", display_text="open",
+            help="Opens the official decision for the first appraisal "
+                 "listed."),
+    }
 
 
 def render(st, data, comparators, results=None, query=None, key="pico"):
@@ -94,14 +120,10 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
 
     if report.get("population"):
         st.markdown("**P — populations G-BA has defined**")
-        st.dataframe(
-            pd.DataFrame({
-                "Patient subgroup": [r["subgroup"] for r in report["population"]],
-                "Times": [r["n"] for r in report["population"]],
-            }),
-            hide_index=True, width="stretch", height=200,
-            column_config={"Patient subgroup":
-                           st.column_config.TextColumn(width="large")})
+        frame, _ = _cited(report["population"], "subgroup", "Patient subgroup")
+        if frame is not None:
+            st.dataframe(frame, hide_index=True, width="stretch", height=220,
+                         column_config=_source_config(st, "Patient subgroup"))
 
     blocks = [("comparator_gba", "C — comparators G-BA demanded (zVT)",
                "Comparator"),
@@ -114,14 +136,13 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         rows = report.get(field)
         if not rows:
             continue
-        frame, ignored = _comparator_frame(rows, label)
+        frame, ignored = _cited(rows, "comparator", label)
         if frame is None:
             continue
         shown_any = True
         st.markdown(f"**{title}**")
         st.dataframe(frame, hide_index=True, width="stretch",
-                     column_config={label:
-                                    st.column_config.TextColumn(width="large")})
+                     column_config=_source_config(st, label))
         if ignored:
             st.caption(f"{ignored} dose or schedule arms of the molecule "
                        "itself were excluded.")
