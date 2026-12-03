@@ -10,8 +10,10 @@ CAVEAT = (
     "(95% CI 65-86%). Half the misses were physician's-discretion "
     "comparators, which precedent cannot anticipate. Every row lists the "
     "appraisals it came from, and every G-BA row opens the resolution PDF "
-    "itself. 47% land on the exact page carrying the wording; the rest open "
-    "the document at the start, and the Cites column says which."
+    "itself. 47% carry a page number, located by matching the wording "
+    "against the published passages; the column beside it shows what the "
+    "PDF says there, because the database and the document often word the "
+    "same comparator differently."
 )
 
 GAP_HELP = ("How often G-BA recorded no usable evidence in this category "
@@ -43,7 +45,7 @@ def _cited(rows, field, label):
     live = [r for r in rows if not r.get("self")]
     if not live:
         return None, 0
-    ids, links, kinds = [], [], []
+    ids, links, pages, found = [], [], [], []
     for r in live:
         sources = r.get("sources") or []
         names = [s["id"] for s in sources if s.get("id")]
@@ -52,12 +54,14 @@ def _cited(rows, field, label):
         ids.append(shown + (f" +{extra}" if extra > 0 else ""))
         first = next((s for s in sources if s.get("url")), {})
         links.append(first.get("url", ""))
-        kinds.append("page" if first.get("page") else "document")
+        pages.append(first.get("page"))
+        found.append(first.get("passage", "") or "")
     frame = pd.DataFrame({
         label: [r[field] for r in live],
         "Times": [r["n"] for r in live],
         "Appraisals": ids,
-        "Cites": kinds,
+        "Page": pages,
+        "On that page": found,
         "Source": links,
     })
     ignored = sum(r["n"] for r in rows if r.get("self"))
@@ -70,12 +74,17 @@ def _source_config(st, label):
         "Times": st.column_config.NumberColumn(width="small"),
         "Appraisals": st.column_config.TextColumn(
             width="small", help="The appraisals this came from."),
-        "Cites": st.column_config.TextColumn(
-            width="small",
-            help="'page' opens the resolution PDF at the page carrying this "
-                 "wording. 'document' opens the same PDF at the start, "
-                 "because the wording could not be located in a published "
-                 "passage."),
+        "Page": st.column_config.NumberColumn(
+            width="small", format="%d",
+            help="The page of the resolution PDF where this was located. "
+                 "Blank means it could not be located, and the link opens "
+                 "the document at the start."),
+        "On that page": st.column_config.TextColumn(
+            width="large",
+            help="What the PDF actually says there. The agency database "
+                 "and the PDF often word the same comparator differently, "
+                 "so this will not always match the text on the left "
+                 "word for word."),
         "Source": st.column_config.LinkColumn(
             "Source", display_text="open",
             help="Opens the source for the first appraisal listed."),

@@ -9,6 +9,10 @@ import pandas as pd
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+# Bump when load() changes shape, so app3's cached copy is invalidated
+# instead of serving a dict built by an older version of this file.
+SCHEMA = 4
+
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
 ENDPOINTS = "has_endpoints_full.json"
@@ -163,19 +167,25 @@ def tally(pairs, drug=None, top=10, field="comparator"):
             best[key] = text
         bucket = sources.setdefault(key, {})
         if aid and aid not in bucket:
-            bucket[str(aid)] = {"url": str(url or ""), "page": bool(exact)}
+            detail = exact if isinstance(exact, dict) else {}
+            bucket[str(aid)] = {"url": str(url or ""),
+                                "page": detail.get("page"),
+                                "match": detail.get("match"),
+                                "passage": detail.get("passage", "")}
     rows = []
     for key, n in counts.most_common():
         label = best[key]
         seen = sources.get(key, {})
-        cited = [{"id": a, "url": v["url"], "page": v["page"]}
+        cited = [{"id": a, "url": v["url"], "page": v.get("page"),
+                  "match": v.get("match"), "passage": v.get("passage", "")}
                  for a, v in list(seen.items())[:12]]
-        cited.sort(key=lambda c: not c["page"])
+        cited.sort(key=lambda c: (c.get("page") is None,
+                                  -(c.get("match") or 0)))
         rows.append({field: label, "n": int(n),
                      "self": bool(field == "comparator" and drug
                                   and is_self(label, drug)),
                      "sources": cited,
-                     "page_cited": any(c["page"] for c in cited),
+                     "page_cited": any(c.get("page") for c in cited),
                      "appraisals": len(seen)})
     return rows[:top]
 
@@ -193,43 +203,65 @@ def content_tokens(text):
 
 def page_index(passages, id_col="appraisal_id", text_col="source_text",
                page_col="document_page", url_col="source_url"):
-    """appraisal_id -> [(page, token set, url)] for locating a passage."""
+    """appraisal_id -> [(page, tokens, url, text)] for locating a passage."""
     index = {}
     if passages is None or passages.empty:
         return index
     for row in passages.itertuples(index=False):
         aid = str(getattr(row, id_col, "") or "").strip()
-        text = getattr(row, text_col, "")
+        text = str(getattr(row, text_col, "") or "")
         url = str(getattr(row, url_col, "") or "")
         page = getattr(row, page_col, None)
-        if not aid or not url or not str(text).strip():
+        if not aid or not url or not text.strip():
             continue
         index.setdefault(aid, []).append(
-            (page, content_tokens(text), url))
+            (page, content_tokens(text), url, text))
     return index
 
 
+def snippet_for(text, value, width=180):
+    """The part of the passage that carries most of the value's words, so a
+    reader can see what was matched rather than taking the page on trust."""
+    want = content_tokens(value)
+    if not want or not text:
+        return str(text or "")[:width]
+    best, score = 0, -1
+    step = 60
+    for start in range(0, max(1, len(text) - width + step), step):
+        window = text[start:start + width]
+        hit = len(want & content_tokens(window))
+        if hit > score:
+            best, score = start, hit
+    return re.sub(r"\s+", " ", text[best:best + width]).strip()
+
+
 def locate_page(index, appraisal_id, value, floor=0.6):
-    """The page whose text best carries this value, as url#page=N. Returns
-    None when nothing matches well enough, so a weak guess never becomes a
-    citation."""
+    """The page whose text best carries this value. Returns a dict with the
+    link, the page, how much of the value's wording was found there and the
+    passage itself - None when nothing matches well enough, so a weak guess
+    never becomes a citation."""
     want = content_tokens(value)
     if not want:
         return None
     best, score = None, floor
-    for page, have, url in index.get(str(appraisal_id), []):
+    for entry in index.get(str(appraisal_id), []):
+        page, have, url = entry[0], entry[1], entry[2]
+        text = entry[3] if len(entry) > 3 else ""
         if not have:
             continue
         overlap = len(want & have) / len(want)
         if overlap >= score:
-            best, score = (url, page), overlap
+            best, score = (url, page, text), overlap
     if not best:
         return None
-    url, page = best
+    url, page, text = best
     try:
-        return f"{url}#page={int(page)}"
+        page = int(page)
+        link = f"{url}#page={page}"
     except (TypeError, ValueError):
-        return url
+        page, link = None, url
+    return {"url": link, "page": page, "match": round(score, 2),
+            "passage": snippet_for(text, value)}
 
 
 def document_urls(gba_top, passages, has_docs=None):
@@ -273,7 +305,8 @@ def with_source(frame, column, url_column="official_source_url",
             continue
         cited = locate_page(index, aid, value) if index else None
         fallback = (documents or {}).get(str(aid)) or url
-        out.append((value, aid, cited or fallback, bool(cited)))
+        out.append((value, aid, (cited or {}).get("url") or fallback,
+                    cited))
     return out
 
 
