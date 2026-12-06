@@ -372,6 +372,17 @@ except Exception:
     _PICO_READY = False
 
 
+# --- Visitor sign-in (optional) ----------------------------------------
+# Renders before anything else and stops the script until the visitor says
+# who they are. Absent, the app simply opens as before.
+try:
+    import visitor_gate
+    if not hasattr(visitor_gate, "require_identity"):
+        raise ImportError("visitor_gate resolved to a namespace package")
+except (ImportError, AttributeError):
+    visitor_gate = None
+
+
 # --- Book-a-call link (optional) ---------------------------------------
 try:
     import booking
@@ -399,6 +410,12 @@ except (ImportError, AttributeError):
 
 # Drawn before anything else writes to the sidebar, so it sits at the top of
 # every page. Renders nothing at all when no booking URL is configured.
+if visitor_gate is not None:
+    if visitor_gate.admin_view(st):
+        st.stop()
+    if not visitor_gate.require_identity(st, "HTA Intelligence"):
+        st.stop()
+
 booking.sidebar_cta()
 
 
@@ -4450,14 +4467,15 @@ def _section_nav(slug):
 
 
 @st.cache_resource(show_spinner=False)
-def load_pico_data(version):
-    """Frames the PICO panel matches against. cache_resource rather than
-    cache_data because the frames are only read, never mutated."""
+def load_pico_data(version, schema):
+    """Frames the PICO panel matches against. `schema` is pico_simulator's
+    own version marker, so changing that module invalidates this cache
+    rather than serving a dict built by the previous version."""
     return _pico_sim.load()
 
 
 @st.cache_data(show_spinner=False)
-def load_pico_comparators(version):
+def load_pico_comparators(version, schema):
     """HAS_Recent.comparator is empty, so the French comparators come from
     the endpoint extraction instead."""
     return _pico_sim.has_comparators()
@@ -4469,8 +4487,9 @@ def render_results_pico(agency, results, query):
         return
     version = data_version()
     try:
-        data = load_pico_data(version)
-        comparators = load_pico_comparators(version)
+        schema = getattr(_pico_sim, "SCHEMA", 0)
+        data = load_pico_data(version, schema)
+        comparators = load_pico_comparators(version, schema)
     except Exception as exc:
         st.warning(f"Could not load the PICO data: {type(exc).__name__}")
         return
