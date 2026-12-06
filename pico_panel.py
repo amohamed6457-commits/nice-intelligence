@@ -39,12 +39,17 @@ def seed_from(results, query):
     return drug, condition
 
 
-def _cited(rows, field, label):
+def _cited(rows, field, label, page_only=False):
     """One row per distinct value, carrying the appraisals it came from and
     a link to the first of them."""
     live = [r for r in rows if not r.get("self")]
+    hidden = 0
+    if page_only:
+        kept = [r for r in live if r.get("page_cited")]
+        hidden = len(live) - len(kept)
+        live = kept
     if not live:
-        return None, 0
+        return None, 0, hidden
     ids, links, pages, found = [], [], [], []
     for r in live:
         sources = r.get("sources") or []
@@ -65,7 +70,7 @@ def _cited(rows, field, label):
         "Source": links,
     })
     ignored = sum(r["n"] for r in rows if r.get("self"))
-    return frame, ignored
+    return frame, ignored, hidden
 
 
 def _source_config(st, label):
@@ -137,9 +142,20 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         st.caption(CAVEAT)
         return
 
+    page_only = st.checkbox(
+        "Only show rows cited to a page in the PDF",
+        key=f"w_{key}_page_only",
+        help="47% of G-BA rows can be located on a specific page. The rest "
+             "link to the resolution PDF but without a page, usually because "
+             "the comparator is a physician's-discretion wording stated in "
+             "the Tragende Gründe rather than in the extracted passages.")
+
     if report.get("population"):
         st.markdown("**P — populations G-BA has defined**")
-        frame, _ = _cited(report["population"], "subgroup", "Patient subgroup")
+        frame, _, hidden = _cited(report["population"], "subgroup",
+                                  "Patient subgroup", page_only)
+        if hidden:
+            st.caption(f"{hidden} row(s) hidden — no page citation.")
         if frame is not None:
             st.dataframe(frame, hide_index=True, width="stretch", height=220,
                          column_config=_source_config(st, "Patient subgroup"))
@@ -155,16 +171,26 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         rows = report.get(field)
         if not rows:
             continue
-        frame, ignored = _cited(rows, "comparator", label)
+        frame, ignored, hidden = _cited(rows, "comparator", label, page_only)
         if frame is None:
+            if hidden:
+                shown_any = True
+                st.markdown(f"**{title}**")
+                st.caption(f"All {hidden} row(s) here lack a page citation, "
+                           "so none are shown while the filter is on.")
             continue
         shown_any = True
         st.markdown(f"**{title}**")
         st.dataframe(frame, hide_index=True, width="stretch",
                      column_config=_source_config(st, label))
+        notes = []
         if ignored:
-            st.caption(f"{ignored} dose or schedule arms of the molecule "
-                       "itself were excluded.")
+            notes.append(f"{ignored} dose or schedule arms of the molecule "
+                         "itself excluded")
+        if hidden:
+            notes.append(f"{hidden} row(s) hidden with no page citation")
+        if notes:
+            st.caption("; ".join(notes) + ".")
     if not shown_any:
         st.caption("No comparator was recorded for the matched appraisals.")
 
