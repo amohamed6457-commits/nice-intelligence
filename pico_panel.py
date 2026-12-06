@@ -9,6 +9,11 @@ try:
 except ImportError:
     translate_live = None
 
+try:
+    import divergence
+except ImportError:
+    divergence = None
+
 CAVEAT = (
     "Assembled from what the agencies have demanded before, not a "
     "prediction of what they will demand. Validated by holding out 60 G-BA "
@@ -135,6 +140,59 @@ def _englished(st, frames, columns, status=None):
         return None
     note["stage"] = "calling"
     return translate_live.translate_many(st, texts, note)
+
+
+def _render_divergence(st, report, data, mapping=None):
+    """Which comparators the agencies agree on, and which only one of them
+    asked for. Separated from a missing record, which is not disagreement."""
+    if divergence is None:
+        return
+    try:
+        frame, summary = divergence.build(report, data)
+    except Exception:
+        return
+    if frame is None or frame.empty:
+        return
+
+    st.markdown("**Where the agencies diverge on comparators**")
+    if not summary.get("comparable"):
+        st.caption("Only one agency recorded a comparator for this "
+                   "selection, so there is nothing to compare against.")
+    else:
+        shared, rows = summary["shared"], summary["rows"]
+        st.caption(f"{shared} of {rows} comparators were demanded by every "
+                   f"agency that recorded one. The rest were asked for by "
+                   f"one and not the other.")
+    recorded = summary.get("recorded") or {}
+    missing = summary.get("unrecorded") or {}
+    if missing:
+        bits = ", ".join(f"{a} left {n} of its entries without a named "
+                         f"comparator" for a, n in missing.items())
+        st.caption(f"Coverage: {bits}. Those are gaps in the record, not "
+                   "disagreement, and are excluded from the table.")
+
+    display = frame
+    if mapping:
+        display = translate_live.apply_to(display, ["As written"], mapping)
+    st.dataframe(
+        display, hide_index=True, width="stretch", height=320,
+        column_config={
+            "Comparator": st.column_config.TextColumn(width="medium"),
+            "Type": st.column_config.TextColumn(width="small"),
+            "Agencies": st.column_config.NumberColumn(
+                width="small", help="How many agencies demanded it."),
+            "Divergence": st.column_config.TextColumn(width="medium"),
+            "As written": st.column_config.TextColumn(
+                width="large",
+                help="The comparator as one agency actually worded it."),
+            "Source": st.column_config.LinkColumn("Source",
+                                                  display_text="open"),
+        })
+    st.caption("Comparators are matched across languages by the drugs they "
+               "name, so a German regimen and its French equivalent land on "
+               "the same row. A combination is split into its drugs, "
+               "because two agencies rarely write the same regimen the "
+               "same way.")
 
 
 def render(st, data, comparators, results=None, query=None, key="pico"):
@@ -283,6 +341,8 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             column_config={"Share": st.column_config.ProgressColumn(
                 "Share", min_value=0.0, max_value=1.0, format="%.0f%%",
                 help=GAP_HELP)})
+
+    _render_divergence(st, report, data, mapping)
 
     verdicts = [("verdicts_gba", "G-BA added benefit"),
                 ("verdicts_nice", "NICE decisions"),
