@@ -212,3 +212,11 @@ def block_message(wait, container=None):
                            key="w_limit_booking")
     except Exception:
         pass
+    try:
+        import visitor_gate
+        target.divider()
+        visitor_gate.feedback_form(target, where="search limit reached",
+                                   key="search_limit",
+                                   title="Before you go — was it useful?")
+    except Exception:
+        pass

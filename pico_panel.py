@@ -435,3 +435,8 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                 hide_index=True, width="stretch")
 
     st.caption(CAVEAT)
+    if visitor_gate is not None:
+        st.divider()
+        visitor_gate.feedback_form(
+            st, where="pico panel", key="pico_panel",
+            title="Was this useful?", compact=True)

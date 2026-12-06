@@ -8,6 +8,10 @@ import time
 import streamlit as st
 
 STORE = os.environ.get("VISITOR_STORE", "visitors.json")
+FEEDBACK_STORE = os.environ.get("FEEDBACK_STORE", "feedback.json")
+SENT = "_feedback_sent"
+
+USEFUL = ["Would use it", "Interesting, not for my work", "Not useful yet"]
 PASSED = "_visitor_ok"
 SHOWN_AT = "_visitor_shown_at"
 MIN_SECONDS = 2.0
@@ -36,22 +40,23 @@ def _client():
     return hashlib.sha256(str(ip).encode("utf-8")).hexdigest()[:16]
 
 
-def _append(record):
+def _append(record, path=None):
     """Best effort. Streamlit Cloud's disk does not survive a redeploy, so
     this is a running log for the current deployment, not an archive."""
+    path = path or STORE
     try:
         rows = []
-        if os.path.exists(STORE):
-            with open(STORE, encoding="utf-8") as fh:
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as fh:
                 loaded = json.load(fh)
             if isinstance(loaded, list):
                 rows = loaded
         rows.append(record)
-        folder = os.path.dirname(os.path.abspath(STORE)) or "."
+        folder = os.path.dirname(os.path.abspath(path)) or "."
         fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(rows, fh, ensure_ascii=False)
-        os.replace(tmp, STORE)
+        os.replace(tmp, path)
     except (OSError, ValueError):
         pass
 
@@ -75,9 +80,9 @@ def _webhook(record):
         pass
 
 
-def read_log():
+def read_log(path=None):
     try:
-        with open(STORE, encoding="utf-8") as fh:
+        with open(path or STORE, encoding="utf-8") as fh:
             rows = json.load(fh)
         return rows if isinstance(rows, list) else []
     except (OSError, ValueError):
@@ -103,6 +108,53 @@ def _looks_like_a_person(name, org, email, elapsed, trap):
             return False, ("Please add your organisation as well as a "
                            "personal email address.")
     return True, ""
+
+
+def feedback_form(st_, where="", key="fb", title="Was this useful?",
+                  compact=False):
+    """A two-field form: how useful, and anything they want to say. Short on
+    purpose — a long form gets no answers. Stored beside the visitor log and
+    posted to the webhook if one is set."""
+    slot = f"{SENT}_{key}"
+    if st_.session_state.get(slot):
+        st_.caption("Thanks — that went straight to me.")
+        return True
+
+    container = st_.expander(title, expanded=False) if compact else st_
+    if not compact:
+        container.markdown(f"**{title}**")
+    with container.form(f"w_feedback_{key}", clear_on_submit=False):
+        verdict = st_.radio("How it landed", USEFUL, key=f"w_{key}_verdict",
+                            horizontal=True, index=None,
+                            label_visibility="collapsed")
+        note = st_.text_area(
+            "Anything you would want it to do?", key=f"w_{key}_note",
+            placeholder="What was missing, wrong, or worth building next.",
+            height=90)
+        sent = st_.form_submit_button("Send", type="primary")
+    if not sent:
+        return False
+    note = (note or "").strip()
+    if not verdict and not note:
+        st_.warning("Pick one or write a line, then send.")
+        return False
+
+    record = {
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "kind": "feedback",
+        "where": where,
+        "verdict": verdict or "",
+        "note": note,
+        "name": st_.session_state.get("_visitor_name", ""),
+        "organisation": st_.session_state.get("_visitor_org", ""),
+        "email": st_.session_state.get("_visitor_email", ""),
+        "client": _client(),
+    }
+    _append(record, FEEDBACK_STORE)
+    _webhook(record)
+    st_.session_state[slot] = True
+    st_.success("Thanks — that went straight to me.")
+    return True
 
 
 def require_identity(st_, app_name="this tool"):
@@ -197,4 +249,17 @@ def admin_view(st_):
     st_.dataframe(frame, hide_index=True, width="stretch")
     st_.download_button("Download CSV", frame.to_csv(index=False),
                         file_name="visitors.csv", mime="text/csv")
+
+    notes = read_log(FEEDBACK_STORE)
+    st_.markdown("### Feedback")
+    if not notes:
+        st_.info("No feedback yet.")
+        return True
+    fb = pd.DataFrame(notes)
+    cols = [c for c in ("at", "where", "verdict", "note", "name",
+                        "organisation", "email") if c in fb.columns]
+    fb = fb[cols].sort_values("at", ascending=False)
+    st_.dataframe(fb, hide_index=True, width="stretch")
+    st_.download_button("Download feedback CSV", fb.to_csv(index=False),
+                        file_name="feedback.csv", mime="text/csv")
     return True
