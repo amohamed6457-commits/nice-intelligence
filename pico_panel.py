@@ -14,6 +14,19 @@ try:
 except ImportError:
     divergence = None
 
+try:
+    import search_limiter
+except ImportError:
+    search_limiter = None
+
+try:
+    import booking
+except ImportError:
+    booking = None
+
+ALLOWED_SIG = "_pico_allowed_sig"
+USED_SIGS = "_pico_used_sigs"
+
 CAVEAT = (
     "Assembled from what the agencies have demanded before, not a "
     "prediction of what they will demand. Validated by holding out 60 G-BA "
@@ -201,6 +214,61 @@ def _render_divergence(st, report, data, mapping=None):
                "same way.")
 
 
+def _allowed(st, drug, condition, key):
+    """One PICO profile per visitor unless they have pilot access. Counted
+    per distinct query, so re-sorting or filtering the same profile is free
+    and only a genuinely new question uses the allowance."""
+    if search_limiter is None:
+        return True
+    if search_limiter.is_pilot(st):
+        return True
+
+    limit = getattr(search_limiter, "PICO_LIMIT", 1)
+    signature = f"{drug.strip().lower()}|{condition.strip().lower()}"
+    used = list(st.session_state.get(USED_SIGS) or [])
+    if signature in used:
+        return True
+
+    # Counted in the session as well as on disk. The disk store is shared
+    # across visitors but is lost on redeploy and silently does nothing if
+    # the directory is not writable, so it cannot be the only record.
+    wait = 0.0
+    allowed = len(used) < limit
+    if allowed and hasattr(search_limiter, "consume"):
+        try:
+            ok, _left, wait = search_limiter.consume(bucket="pico",
+                                                     limit=limit)
+            allowed = bool(ok)
+        except TypeError:
+            pass
+    if allowed:
+        used.append(signature)
+        st.session_state[USED_SIGS] = used
+        st.session_state[ALLOWED_SIG] = signature
+        left = max(0, limit - len(used))
+        st.caption(f"{len(used)} of {limit} trial PICO "
+                   f"{'profile' if limit == 1 else 'profiles'} used"
+                   + ("." if left else " — further molecules need pilot "
+                      "access."))
+        return True
+
+    st.warning(
+        f"PICO precedent is limited to {limit} profile on the trial. "
+        f"Yours was used, and the allowance frees up in "
+        f"{search_limiter.human_wait(wait)}.")
+    st.caption("Pilot users get it unlocked, across every molecule and "
+               "indication, with the comparator divergence matrix.")
+    left, right = st.columns(2)
+    with left:
+        if booking is not None and getattr(booking, "configured",
+                                           lambda: False)():
+            booking.button(st, label="Ask about pilot access",
+                           key="w_pico_booking")
+    with right:
+        search_limiter.unlock_box(st, key="pico")
+    return False
+
+
 def render(st, data, comparators, results=None, query=None, key="pico"):
     st.caption("What population, comparator and endpoints the three agencies "
                "have actually required in comparable cases.")
@@ -217,6 +285,9 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
     if not (drug.strip() or condition.strip()):
         st.info("Enter a molecule or an indication. Your current search "
                 "fills these in automatically when it can.")
+        return
+
+    if not _allowed(st, drug, condition, key):
         return
 
     try:
