@@ -2,6 +2,11 @@ import pandas as pd
 
 import pico_simulator as sim
 
+try:
+    import translate_live
+except ImportError:
+    translate_live = None
+
 CAVEAT = (
     "Assembled from what the agencies have demanded before, not a "
     "prediction of what they will demand. Validated by holding out 60 G-BA "
@@ -60,7 +65,9 @@ def _cited(rows, field, label, page_only=False):
         first = next((s for s in sources if s.get("url")), {})
         links.append(first.get("url", ""))
         pages.append(first.get("page"))
-        found.append(first.get("passage", "") or "")
+        found.append(first.get("passage", "")
+                     or (f"— {first.get('reason')}" if first.get("reason")
+                         else ""))
     frame = pd.DataFrame({
         label: [r[field] for r in live],
         "Times": [r["n"] for r in live],
@@ -86,14 +93,44 @@ def _source_config(st, label):
                  "the document at the start."),
         "On that page": st.column_config.TextColumn(
             width="large",
-            help="What the PDF actually says there. The agency database "
-                 "and the PDF often word the same comparator differently, "
-                 "so this will not always match the text on the left "
-                 "word for word."),
+            help="What the PDF says at that page. The database and the PDF "
+                 "often word the same comparator differently, so this will "
+                 "not always match the text on the left word for word. "
+                 "Where there is no page, this says why: 'discretion "
+                 "wording' means a physician's-discretion comparator with "
+                 "too few distinctive words to locate; 'no passages "
+                 "published' means nothing was extracted for that "
+                 "appraisal; 'not in extracted passages' means the "
+                 "comparator is stated somewhere the extraction did not "
+                 "reach, usually the Tragende Grunde."),
         "Source": st.column_config.LinkColumn(
             "Source", display_text="open",
             help="Opens the source for the first appraisal listed."),
     }
+
+
+def _englished(st, frames, columns, status=None):
+    """One batched translation covering every table on the page, so the
+    panel costs a single call rather than one per table."""
+    note = status if status is not None else {}
+    if translate_live is None:
+        note["stage"] = "module missing"
+        note["error"] = ("translate_live.py is not deployed beside app3.py, "
+                         "so the language toggle cannot reach these tables.")
+        return None
+    if not translate_live.wants_english(st):
+        note["stage"] = "original"
+        return None
+    texts = []
+    for frame in frames:
+        if frame is None or frame.empty:
+            continue
+        for column in columns:
+            if column in frame.columns:
+                texts.extend(frame[column].astype(str).tolist())
+    if not texts:
+        return None
+    return translate_live.translate_many(st, texts, note)
 
 
 def render(st, data, comparators, results=None, query=None, key="pico"):
@@ -150,28 +187,54 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
              "the comparator is a physician's-discretion wording stated in "
              "the Tragende Gründe rather than in the extracted passages.")
 
+    pop_frame = pop_hidden = None
     if report.get("population"):
-        st.markdown("**P — populations G-BA has defined**")
-        frame, _, hidden = _cited(report["population"], "subgroup",
-                                  "Patient subgroup", page_only)
-        if hidden:
-            st.caption(f"{hidden} row(s) hidden — no page citation.")
-        if frame is not None:
-            st.dataframe(frame, hide_index=True, width="stretch", height=220,
-                         column_config=_source_config(st, "Patient subgroup"))
+        pop_frame, _, pop_hidden = _cited(report["population"], "subgroup",
+                                          "Patient subgroup", page_only)
 
-    blocks = [("comparator_gba", "C — comparators G-BA demanded (zVT)",
-               "Comparator"),
-              ("comparator_has", "C — comparators named in HAS opinions",
-               "Comparator"),
-              ("comparator_nice", "C — comparators NICE recorded",
-               "Comparator")]
-    shown_any = False
-    for field, title, label in blocks:
+    built = []
+    for field, title, label in [("comparator_gba",
+                                 "C — comparators G-BA demanded (zVT)",
+                                 "Comparator"),
+                                ("comparator_has",
+                                 "C — comparators named in HAS opinions",
+                                 "Comparator"),
+                                ("comparator_nice",
+                                 "C — comparators NICE recorded",
+                                 "Comparator")]:
         rows = report.get(field)
         if not rows:
             continue
-        frame, ignored, hidden = _cited(rows, "comparator", label, page_only)
+        built.append((title, label) + _cited(rows, "comparator", label,
+                                             page_only))
+
+    status = {}
+    mapping = _englished(
+        st, [pop_frame] + [b[2] for b in built],
+        ["Patient subgroup", "Comparator", "On that page"], status)
+    if mapping:
+        st.caption("Showing English. The original wording is in the PDF the "
+                   "Source column opens.")
+    elif status.get("error"):
+        st.warning(f"English is selected but the tables could not be "
+                   f"translated — {status['error']}")
+    elif status.get("stage") not in (None, "original", "nothing to translate"):
+        st.caption(f"English is selected but nothing was translated "
+                   f"({status.get('stage')}).")
+
+    if pop_frame is not None or pop_hidden:
+        st.markdown("**P — populations G-BA has defined**")
+        if pop_hidden:
+            st.caption(f"{pop_hidden} row(s) hidden — no page citation.")
+        if pop_frame is not None:
+            shown = (translate_live.apply_to(
+                pop_frame, ["Patient subgroup", "On that page"], mapping)
+                if mapping else pop_frame)
+            st.dataframe(shown, hide_index=True, width="stretch", height=220,
+                         column_config=_source_config(st, "Patient subgroup"))
+
+    shown_any = False
+    for title, label, frame, ignored, hidden in built:
         if frame is None:
             if hidden:
                 shown_any = True
@@ -181,7 +244,9 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             continue
         shown_any = True
         st.markdown(f"**{title}**")
-        st.dataframe(frame, hide_index=True, width="stretch",
+        display = (translate_live.apply_to(frame, [label, "On that page"],
+                                           mapping) if mapping else frame)
+        st.dataframe(display, hide_index=True, width="stretch",
                      column_config=_source_config(st, label))
         notes = []
         if ignored:
