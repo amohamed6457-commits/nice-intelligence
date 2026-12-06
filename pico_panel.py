@@ -2,7 +2,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-06e"
+PANEL_BUILD = "2026-12-06f"
 
 try:
     import translate_live
@@ -23,6 +23,30 @@ try:
     import booking
 except ImportError:
     booking = None
+
+try:
+    import visitor_gate
+    _GATE_ERROR = ("" if hasattr(visitor_gate, "feedback_form")
+                   else "visitor_gate.py is deployed but has no "
+                        "feedback_form, so it is an older copy")
+except ImportError as exc:
+    visitor_gate = None
+    _GATE_ERROR = f"visitor_gate.py could not be imported ({exc})"
+
+
+def _feedback(st, where, key, title):
+    """Never fails quietly: if the form cannot be drawn the panel says so,
+    rather than simply omitting it."""
+    st.divider()
+    if visitor_gate is None or _GATE_ERROR:
+        st.caption(f"Feedback form unavailable — {_GATE_ERROR} "
+                   f"(panel build {PANEL_BUILD}).")
+        return
+    try:
+        visitor_gate.feedback_form(st, where=where, key=key, title=title)
+    except Exception as exc:
+        st.caption(f"Feedback form error — {type(exc).__name__}: {exc} "
+                   f"(build {PANEL_BUILD}).")
 
 ALLOWED_SIG = "_pico_allowed_sig"
 USED_SIGS = "_pico_used_sigs"
@@ -266,6 +290,8 @@ def _allowed(st, drug, condition, key):
                            key="w_pico_booking")
     with right:
         search_limiter.unlock_box(st, key="pico")
+    _feedback(st, "pico limit reached", "pico_limit",
+              "Before you go — was it useful?")
     return False
 
 
@@ -435,8 +461,4 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                 hide_index=True, width="stretch")
 
     st.caption(CAVEAT)
-    if visitor_gate is not None:
-        st.divider()
-        visitor_gate.feedback_form(
-            st, where="pico panel", key="pico_panel",
-            title="Was this useful?", compact=True)
+    _feedback(st, "pico panel", "pico_panel", "Was this useful?")
