@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import tempfile
 import time
 
@@ -10,6 +11,67 @@ STORE = os.environ.get("SEARCH_LIMIT_STORE", "search_usage.json")
 LIMIT = int(os.environ.get("SEARCH_LIMIT", "8"))
 WINDOW_HOURS = float(os.environ.get("SEARCH_LIMIT_HOURS", "12"))
 EXEMPT_KEY = "w_limiter_bypass"
+PILOT_KEY = "_pilot_unlocked"
+
+PICO_LIMIT = int(os.environ.get("PICO_LIMIT", "1"))
+
+
+def _secret(name, st_=None):
+    target = st_ or st
+    try:
+        value = target.secrets.get(name)
+    except Exception:
+        value = None
+    return value or os.environ.get(name)
+
+
+def _listed(name, st_=None):
+    raw = _secret(name, st_) or ""
+    if isinstance(raw, (list, tuple)):
+        parts = raw
+    else:
+        parts = re.split(r"[,;\s]+", str(raw))
+    return {p.strip().lower() for p in parts if str(p).strip()}
+
+
+def is_pilot(st_=None):
+    """Pilot access comes from an email or domain allow-list, or from a code
+    the visitor enters. Everyone else gets the trial quota."""
+    target = st_ or st
+    try:
+        if target.session_state.get(PILOT_KEY):
+            return True
+        email = str(target.session_state.get("_visitor_email", "")).lower()
+    except Exception:
+        return False
+    if email:
+        if email in _listed("PILOT_EMAILS", target):
+            return True
+        domain = email.rsplit("@", 1)[-1]
+        if domain and domain in _listed("PILOT_DOMAINS", target):
+            return True
+    return False
+
+
+def unlock_box(st_, key="pilot"):
+    """Lets someone with a pilot code open the locked feature in place."""
+    code = _secret("PILOT_CODE", st_)
+    if not code:
+        return False
+    given = st_.text_input("Pilot access code", key=f"w_{key}_code",
+                           placeholder="Enter the code you were given",
+                           type="password")
+    if not st_.button("Unlock", key=f"w_{key}_unlock"):
+        return False
+    if str(given).strip() and str(given).strip() == str(code).strip():
+        st_.session_state[PILOT_KEY] = True
+        try:
+            st_.rerun()
+        except Exception:
+            pass
+        return True
+    st_.warning("That code was not recognised.")
+    return False
 
 
 def _window():
@@ -74,37 +136,39 @@ def exempt():
         return False
 
 
-def status(key=None):
+def status(key=None, bucket="search", limit=None):
     """(used, remaining, seconds_until_one_frees_up) without recording a use."""
+    limit = LIMIT if limit is None else limit
     if exempt():
-        return 0, LIMIT, 0.0
+        return 0, limit, 0.0
     now = time.time()
-    key = key or client_key()
+    key = f"{bucket}:{key or client_key()}"
     data = _prune(_load(), now)
     stamps = sorted(data.get(key, []))
     used = len(stamps)
-    remaining = max(0, LIMIT - used)
+    remaining = max(0, limit - used)
     wait = 0.0
     if remaining == 0 and stamps:
         wait = max(0.0, stamps[0] + _window() - now)
     return used, remaining, wait
 
 
-def consume(key=None):
-    """Record one search. Returns (allowed, remaining_after, wait_seconds)."""
+def consume(key=None, bucket="search", limit=None):
+    """Record one use of `bucket`. Returns (allowed, remaining, wait)."""
+    limit = LIMIT if limit is None else limit
     if exempt():
-        return True, LIMIT, 0.0
+        return True, limit, 0.0
     now = time.time()
-    key = key or client_key()
+    key = f"{bucket}:{key or client_key()}"
     data = _prune(_load(), now)
     stamps = sorted(data.get(key, []))
-    if len(stamps) >= LIMIT:
+    if len(stamps) >= limit:
         wait = max(0.0, stamps[0] + _window() - now)
         return False, 0, wait
     stamps.append(now)
     data[key] = stamps
     _save(data)
-    return True, max(0, LIMIT - len(stamps)), 0.0
+    return True, max(0, limit - len(stamps)), 0.0
 
 
 def human_wait(seconds):

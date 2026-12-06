@@ -155,6 +155,9 @@ def require_identity(st_, app_name="this tool"):
     st_.session_state[PASSED] = True
     st_.session_state["_visitor_name"] = name
     st_.session_state["_visitor_org"] = org
+    # Pilot access is granted by email or domain, so it has to be readable
+    # from the session after sign-in.
+    st_.session_state["_visitor_email"] = email
     try:
         st_.rerun()
     except Exception:
