@@ -2,7 +2,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-06d"
+PANEL_BUILD = "2026-12-06e"
 
 try:
     import translate_live
@@ -145,16 +145,22 @@ def _englished(st, frames, columns, status=None):
 def _render_divergence(st, report, data, mapping=None):
     """Which comparators the agencies agree on, and which only one of them
     asked for. Separated from a missing record, which is not disagreement."""
+    st.markdown("**Where the agencies diverge on comparators**")
     if divergence is None:
+        st.warning("divergence.py is not deployed beside app3.py, so this "
+                   f"section cannot be built (panel build {PANEL_BUILD}).")
         return
     try:
         frame, summary = divergence.build(report, data)
-    except Exception:
+    except Exception as exc:
+        st.warning(f"Could not build the divergence matrix — "
+                   f"{type(exc).__name__}: {exc} (build {PANEL_BUILD})")
         return
     if frame is None or frame.empty:
+        st.caption("No comparator in this selection could be resolved to a "
+                   "drug or a recognised concept, so there is nothing to "
+                   f"compare (build {PANEL_BUILD}).")
         return
-
-    st.markdown("**Where the agencies diverge on comparators**")
     if not summary.get("comparable"):
         st.caption("Only one agency recorded a comparator for this "
                    "selection, so there is nothing to compare against.")
