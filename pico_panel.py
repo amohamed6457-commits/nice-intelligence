@@ -2,6 +2,8 @@ import pandas as pd
 
 import pico_simulator as sim
 
+PANEL_BUILD = "2026-12-06d"
+
 try:
     import translate_live
 except ImportError:
@@ -129,7 +131,9 @@ def _englished(st, frames, columns, status=None):
             if column in frame.columns:
                 texts.extend(frame[column].astype(str).tolist())
     if not texts:
+        note["stage"] = "no translatable text in these tables"
         return None
+    note["stage"] = "calling"
     return translate_live.translate_many(st, texts, note)
 
 
@@ -212,15 +216,21 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
     mapping = _englished(
         st, [pop_frame] + [b[2] for b in built],
         ["Patient subgroup", "Comparator", "On that page"], status)
+    english_on = (translate_live is not None
+                  and translate_live.wants_english(st))
     if mapping:
         st.caption("Showing English. The original wording is in the PDF the "
                    "Source column opens.")
-    elif status.get("error"):
-        st.warning(f"English is selected but the tables could not be "
-                   f"translated — {status['error']}")
-    elif status.get("stage") not in (None, "original", "nothing to translate"):
-        st.caption(f"English is selected but nothing was translated "
-                   f"({status.get('stage')}).")
+    elif english_on or status.get("error"):
+        # Every path that leaves the tables untranslated says so. A silent
+        # failure here is indistinguishable from the feature not existing.
+        detail = (status.get("error") or status.get("stage")
+                  or "no reason recorded")
+        st.warning(f"English is selected but the tables were not translated "
+                   f"— {detail} (panel build {PANEL_BUILD})")
+    elif translate_live is None:
+        st.warning("translate_live.py is not deployed, so the language "
+                   f"toggle cannot reach these tables (build {PANEL_BUILD})")
 
     if pop_frame is not None or pop_hidden:
         st.markdown("**P — populations G-BA has defined**")
