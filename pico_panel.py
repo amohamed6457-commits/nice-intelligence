@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-07a"
+PANEL_BUILD = "2026-12-08a"
 
 try:
     import translate_live
@@ -153,6 +153,30 @@ def _source_config(st, label):
             "Source", display_text="open",
             help="Opens the source for the first appraisal listed."),
     }
+
+
+def _every_source(st, rows, title):
+    """Every appraisal behind the table, each with its own link.
+
+    The Source column can only hold one link per row, so a comparator shared
+    by nine appraisals showed one of the nine and the other eight were
+    unreachable from the screen even though the data carried them."""
+    seen = {}
+    for row in rows or []:
+        if row.get("self"):
+            continue
+        for source in row.get("sources") or []:
+            aid, url = source.get("id"), source.get("url")
+            if aid and url and aid not in seen:
+                seen[aid] = (url, source.get("page"))
+    if len(seen) < 2:
+        return
+    with st.expander(f"Every source document behind this table "
+                     f"({len(seen)})", expanded=False):
+        for aid, (url, page) in sorted(seen.items()):
+            where = f" — page {int(page)}" if page else ""
+            st.markdown(f"- [{aid}]({url}){where}")
+
 
 
 def _englished(st, frames, columns, status=None):
@@ -333,6 +357,15 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
     condition = right.text_input("Indication", value=condition_seed,
                                  key=f"w_{key}_condition",
                                  placeholder="e.g. advanced renal cell carcinoma")
+    population = st.text_input(
+        "Population or line of therapy (optional)", value="",
+        key=f"w_{key}_population",
+        placeholder="e.g. relapsed or refractory, at least one prior therapy",
+        help="Narrows a molecule appraised across several settings to the "
+             "one you are asking about. Scored on the terms that separate "
+             "those settings, so a disease name shared by every appraisal "
+             "is ignored. An agency whose indications it cannot separate "
+             "is left whole and named underneath.")
 
     if not (drug.strip() or condition.strip()):
         st.info("Enter a molecule or an indication. Your current search "
@@ -344,10 +377,27 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
 
     try:
         report = sim.simulate(data, comparators, drug=drug.strip() or None,
-                              indication=condition.strip() or None, top=8)
+                              indication=condition.strip() or None, top=8,
+                              population=population.strip() or None)
     except Exception as exc:
         st.warning(f"Could not build a PICO profile: {type(exc).__name__}")
         return
+
+    narrowing = report.get("population_filter")
+    if narrowing:
+        if narrowing.get("narrowed"):
+            line = (f"Narrowed to the stated population: "
+                    f"{narrowing['before']} records to {narrowing['after']}, "
+                    f"in {', '.join(narrowing['narrowed'])}.")
+            if narrowing.get("unnarrowed"):
+                line += (f" {', '.join(narrowing['unnarrowed'])} left whole "
+                         "— their indications are not in English, so the "
+                         "population terms could not separate them.")
+            st.caption(line)
+        else:
+            st.caption("The population box changed nothing: no agency's "
+                       "indications could be separated on those terms, so "
+                       "every record is still shown.")
 
     counts = report["counts"]
     tiles = st.columns(4)
@@ -396,12 +446,12 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         rows = report.get(field)
         if not rows:
             continue
-        built.append((title, label) + _cited(rows, "comparator", label,
-                                             page_only))
+        built.append((title, label, rows) + _cited(rows, "comparator",
+                                                   label, page_only))
 
     status = {}
     mapping = _englished(
-        st, [pop_frame] + [b[2] for b in built],
+        st, [pop_frame] + [b[3] for b in built],
         ["Patient subgroup", "Comparator", "On that page"], status)
     english_on = (translate_live is not None
                   and translate_live.wants_english(st))
@@ -431,7 +481,7 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                          column_config=_source_config(st, "Patient subgroup"))
 
     shown_any = False
-    for title, label, frame, ignored, hidden in built:
+    for title, label, raw, frame, ignored, hidden in built:
         if frame is None:
             if hidden:
                 shown_any = True
@@ -445,6 +495,7 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                                            mapping) if mapping else frame)
         st.dataframe(display, hide_index=True, width="stretch",
                      column_config=_source_config(st, label))
+        _every_source(st, raw, title)
         notes = []
         if ignored:
             notes.append(f"{ignored} dose or schedule arms of the molecule "

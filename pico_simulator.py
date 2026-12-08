@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 7
+SCHEMA = 8
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -428,6 +428,48 @@ def similar_by_text(frame, column, phrase, top=40):
     return picked.head(top), "tf-idf"
 
 
+POP_STOP = {"the", "and", "or", "with", "for", "who", "have", "has", "had",
+            "been", "are", "was", "were", "patients", "patient", "adults",
+            "adult", "people", "treatment", "treated", "therapy", "therapies",
+            "treating", "use", "used", "after", "prior", "least", "one",
+            "two", "three", "line", "lines", "stage", "disease", "von",
+            "und", "oder", "mit", "bei", "der", "die", "das", "des", "dem",
+            "den", "ein", "eine", "einer", "behandlung", "erwachsene",
+            "erwachsenen", "patienten", "des", "les", "des", "dans", "chez",
+            "adulte", "adultes", "traitement", "patients"}
+
+
+def population_tokens(text):
+    body = str(text or "").lower()
+    return {w for w in re.findall(r"[a-z\u00c0-\u024f]{4,}", body)
+            if w not in POP_STOP}
+
+
+def narrow(frame, column, phrase, floor=0.5, common=0.6):
+    """Keeps the rows whose indication matches the stated population.
+
+    Tokens that nearly every candidate shares carry no information and are
+    dropped first: searching daratumumab, "multiple myeloma" appears in all
+    of them, so scoring on it rates untreated and relapsed disease alike.
+    Only the terms that actually separate one line of therapy from another
+    are scored. Returns the frame unchanged when nothing separates them,
+    because showing everything and saying so beats showing nothing."""
+    wanted = population_tokens(phrase)
+    if not wanted or column not in frame.columns or len(frame) < 2:
+        return frame, False
+    have = frame[column].map(population_tokens)
+    n = len(frame)
+    telling = {w for w in wanted
+               if sum(w in row for row in have) <= common * n}
+    if not telling:
+        return frame, False
+    scores = have.map(lambda row: len(telling & row) / len(telling))
+    kept = frame[scores >= floor]
+    if kept.empty or len(kept) == n:
+        return frame, False
+    return kept.assign(_population_score=scores[scores >= floor]), True
+
+
 def _by_molecule(frame, key):
     """Rows naming this molecule anywhere in the product, falling back to
     the old single-key column when a frame predates molecule_set."""
@@ -437,15 +479,34 @@ def _by_molecule(frame, key):
 
 
 def simulate(data, comparators, drug=None, indication=None, atc=None,
-             top=10):
+             top=10, population=None):
     nice, gba, has = data["nice"], data["gba"], data["has"]
     key = molecule(drug) if drug else None
-    report = {"query": {"drug": drug, "indication": indication, "atc": atc},
+    report = {"query": {"drug": drug, "indication": indication, "atc": atc,
+                        "population": population},
               "mode": "precedent" if key else "analogue"}
 
     g_rows = _by_molecule(gba, key) if key else gba.iloc[0:0]
     n_rows = _by_molecule(nice, key) if key else nice.iloc[0:0]
     h_rows = _by_molecule(has, key) if key else has.iloc[0:0]
+
+    if population and str(population).strip():
+        # Narrowing happens before anything is counted, so a molecule
+        # appraised across several lines of therapy - daratumumab spans
+        # untreated, previously treated and relapsed or refractory myeloma -
+        # answers the question asked rather than returning all of them.
+        before = len(g_rows) + len(n_rows) + len(h_rows)
+        g_rows, g_hit = narrow(g_rows, "appraised_indication", population)
+        n_rows, n_hit = narrow(n_rows, "indication", population)
+        h_rows, h_hit = narrow(h_rows, "indication", population)
+        report["population_filter"] = {
+            "phrase": str(population).strip(),
+            "before": before,
+            "after": len(g_rows) + len(n_rows) + len(h_rows),
+            "narrowed": [a for a, hit in (("G-BA", g_hit), ("NICE", n_hit),
+                                          ("HAS", h_hit)) if hit],
+            "unnarrowed": [a for a, hit in (("G-BA", g_hit), ("NICE", n_hit),
+                                            ("HAS", h_hit)) if not hit]}
 
     if key and g_rows.empty and n_rows.empty and h_rows.empty:
         report["mode"] = "analogue"
