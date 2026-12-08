@@ -14,6 +14,7 @@ EXEMPT_KEY = "w_limiter_bypass"
 PILOT_KEY = "_pilot_unlocked"
 
 PICO_LIMIT = int(os.environ.get("PICO_LIMIT", "1"))
+UNLIMITED = 10 ** 9
 
 
 def _secret(name, st_=None):
@@ -32,6 +33,30 @@ def _listed(name, st_=None):
     else:
         parts = re.split(r"[,;\s]+", str(raw))
     return {p.strip().lower() for p in parts if str(p).strip()}
+
+
+def pico_limit(st_=None):
+    """How many PICO profiles a trial visitor gets. Read at call time rather
+    than at import, so it can be changed in Streamlit secrets without a code
+    change, and 0 or less means no limit at all."""
+    raw = _secret("PICO_LIMIT", st_)
+    if raw is None or str(raw).strip() == "":
+        return PICO_LIMIT
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return PICO_LIMIT
+
+
+def search_limit(st_=None):
+    """Same for the keyword search bucket. 0 or less means no limit."""
+    raw = _secret("SEARCH_LIMIT", st_)
+    if raw is None or str(raw).strip() == "":
+        return LIMIT
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return LIMIT
 
 
 def is_pilot(st_=None):
@@ -138,7 +163,9 @@ def exempt():
 
 def status(key=None, bucket="search", limit=None):
     """(used, remaining, seconds_until_one_frees_up) without recording a use."""
-    limit = LIMIT if limit is None else limit
+    limit = search_limit() if limit is None else limit
+    if limit <= 0:
+        return 0, UNLIMITED, 0.0
     if exempt():
         return 0, limit, 0.0
     now = time.time()
@@ -155,7 +182,9 @@ def status(key=None, bucket="search", limit=None):
 
 def consume(key=None, bucket="search", limit=None):
     """Record one use of `bucket`. Returns (allowed, remaining, wait)."""
-    limit = LIMIT if limit is None else limit
+    limit = search_limit() if limit is None else limit
+    if limit <= 0:
+        return True, UNLIMITED, 0.0
     if exempt():
         return True, limit, 0.0
     now = time.time()
@@ -186,11 +215,14 @@ def human_wait(seconds):
 
 def render_quota(container=None):
     target = container or st
-    used, remaining, wait = status()
+    limit = search_limit()
+    if limit <= 0:
+        return
+    used, remaining, wait = status(limit=limit)
     if exempt():
         return
     if remaining > 0:
-        target.caption(f"{remaining} of {LIMIT} searches left "
+        target.caption(f"{remaining} of {limit} searches left "
                        f"(resets {int(WINDOW_HOURS)}h after each one).")
     else:
         target.caption(f"Search limit reached. One frees up in "

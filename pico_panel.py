@@ -1,8 +1,10 @@
+import os
+
 import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-06f"
+PANEL_BUILD = "2026-12-07a"
 
 try:
     import translate_live
@@ -238,6 +240,27 @@ def _render_divergence(st, report, data, mapping=None):
                "same way.")
 
 
+def _pico_limit(st):
+    """The trial allowance, 0 or less meaning none. Read from secrets here as
+    well as inside search_limiter, so a stale copy of that module on the
+    server cannot keep the limit switched on after the secret is changed."""
+    raw = None
+    try:
+        raw = st.secrets.get("PICO_LIMIT")
+    except Exception:
+        raw = None
+    if raw in (None, ""):
+        raw = os.environ.get("PICO_LIMIT")
+    if raw not in (None, ""):
+        try:
+            return int(str(raw).strip())
+        except (TypeError, ValueError):
+            pass
+    if hasattr(search_limiter, "pico_limit"):
+        return search_limiter.pico_limit(st)
+    return getattr(search_limiter, "PICO_LIMIT", 1)
+
+
 def _allowed(st, drug, condition, key):
     """One PICO profile per visitor unless they have pilot access. Counted
     per distinct query, so re-sorting or filtering the same profile is free
@@ -247,7 +270,10 @@ def _allowed(st, drug, condition, key):
     if search_limiter.is_pilot(st):
         return True
 
-    limit = getattr(search_limiter, "PICO_LIMIT", 1)
+    limit = _pico_limit(st)
+    if limit <= 0:
+        return True
+
     signature = f"{drug.strip().lower()}|{condition.strip().lower()}"
     used = list(st.session_state.get(USED_SIGS) or [])
     if signature in used:

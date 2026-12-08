@@ -35,6 +35,15 @@ NOISE = {"therapie", "behandlung", "patienten", "kombination", "monotherapie",
          "chemotherapie", "chemotherapy", "chimiotherapie", "systemische",
          "treatment", "traitement", "arzneimittel"}
 
+# Ordinary words the INN endings above would otherwise read as drug names.
+# "platin" is here because a comparator saying platinum-based chemotherapy
+# names a class, not a molecule, and must not become a drug row.
+NOT_A_DRUG = {"accept", "except", "concept", "intercept", "accepted",
+              "excepted", "accepting", "excepting", "conception",
+              "perception", "interception", "platin", "platinum",
+              "describe", "prescribe", "prescribed", "subscribe",
+              "receptor", "recept"}
+
 
 def fold(text):
     body = unicodedata.normalize("NFKD", str(text or "").lower())
@@ -68,9 +77,11 @@ def vocabulary(data):
 def drugs_in(text, known):
     found = set()
     for word in fold(text).split():
-        if len(word) < 6 or word in NOISE:
+        if len(word) < 6 or word in NOISE or word in NOT_A_DRUG:
             continue
         root = stem(word)
+        if root in NOT_A_DRUG:
+            continue
         if root in known or INN_SUFFIX.search(word):
             found.add(root)
     return found
