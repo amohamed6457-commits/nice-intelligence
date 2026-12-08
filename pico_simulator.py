@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 4
+SCHEMA = 7
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -19,6 +19,12 @@ ENDPOINTS = "has_endpoints_full.json"
 
 BOILER = re.compile(r"\s*\(NICE extract does not separate.*?\)\s*$", re.I)
 COMBO = re.compile(r"\s+(?:in combination with|plus|with|and)\s+|[,;/]", re.I)
+# The same separators, plus the dashes NICE writes combinations with. The
+# en-dash in "Ledipasvir-sofosbuvir" was being stripped rather than split on,
+# fusing two molecules into one key that matched nothing.
+PARTS = re.compile(r"\s+(?:in combination with|plus|with|and)\s+"
+                   r"|[,;/+]|[‐-―]|(?<=[a-z])-(?=[a-z])"
+                   r"|[\r\n]+", re.I)
 PREFIX = re.compile(r"^(pegylated liposomal|pegylated|liposomal|recombinant)\s+", re.I)
 ATC7 = re.compile(r"\b([A-Z]\d{2}[A-Z]{2}\d{2})\b")
 
@@ -52,6 +58,21 @@ def molecule(value):
     head = COMBO.split(text)[0].strip()
     head = PREFIX.sub("", head).lower()
     return re.sub(r"[^a-z\- ]", "", head).strip()
+
+
+def molecules(value):
+    """Every molecule a product name contains, not just the first. A search
+    for sofosbuvir has to reach Ledipasvir-sofosbuvir and Daclatasvir plus
+    sofosbuvir: on the single-key match those were 1 of 8 NICE rows."""
+    text = BOILER.sub("", str(value or "")).strip()
+    text = re.sub(r"\s*….*$", "", text)
+    out = set()
+    for part in PARTS.split(text):
+        part = PREFIX.sub("", (part or "").strip()).lower()
+        part = re.sub(r"[^a-z\- ]", "", part).strip()
+        if len(part) > 3:
+            out.add(part)
+    return out
 
 
 def atc_codes(value):
@@ -90,6 +111,7 @@ def load():
     for frame, col in ((nice, "generic_name"), (gba, "generic_name"),
                        (has, "generic_name")):
         frame["molecule"] = frame[col].map(molecule)
+        frame["molecule_set"] = frame[col].map(molecules)
     for frame in (gba, has):
         frame["atc_list"] = frame.get("ATC_codes", "").map(atc_codes)
     return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has,
@@ -171,13 +193,15 @@ def tally(pairs, drug=None, top=10, field="comparator"):
             bucket[str(aid)] = {"url": str(url or ""),
                                 "page": detail.get("page"),
                                 "match": detail.get("match"),
-                                "passage": detail.get("passage", "")}
+                                "passage": detail.get("passage", ""),
+                                "reason": detail.get("reason", "")}
     rows = []
     for key, n in counts.most_common():
         label = best[key]
         seen = sources.get(key, {})
         cited = [{"id": a, "url": v["url"], "page": v.get("page"),
-                  "match": v.get("match"), "passage": v.get("passage", "")}
+                  "match": v.get("match"), "passage": v.get("passage", ""),
+                  "reason": v.get("reason", "")}
                  for a, v in list(seen.items())[:12]]
         cited.sort(key=lambda c: (c.get("page") is None,
                                   -(c.get("match") or 0)))
@@ -194,6 +218,21 @@ GERMAN_STOP = {"und", "oder", "mit", "der", "die", "das", "den", "des",
                "dem", "ein", "eine", "einer", "einem", "von", "im", "in",
                "bei", "zur", "zum", "nach", "unter", "als", "für",
                "therapie", "patienten", "patientinnen", "behandlung"}
+
+
+DISCRETION = re.compile(
+    r"individuell|individualisiert|ma\u00dfgabe|massgabe|\u00e4rztlich|"
+    r"arztlich|nach\s+wahl|patientenindividu|physician|discretion", re.I)
+
+
+def why_no_page(index, appraisal_id, value):
+    """Says which of the three reasons left a row without a page, so a blank
+    is explained rather than merely empty."""
+    if DISCRETION.search(str(value or "")):
+        return "discretion wording"
+    if not index.get(str(appraisal_id)):
+        return "no passages published"
+    return "not in extracted passages"
 
 
 def content_tokens(text):
@@ -305,8 +344,11 @@ def with_source(frame, column, url_column="official_source_url",
             continue
         cited = locate_page(index, aid, value) if index else None
         fallback = (documents or {}).get(str(aid)) or url
+        detail = cited or {}
+        if not cited and index is not None:
+            detail = {"reason": why_no_page(index, aid, value)}
         out.append((value, aid, (cited or {}).get("url") or fallback,
-                    cited))
+                    detail))
     return out
 
 
@@ -322,6 +364,34 @@ def gap_profile(rows):
         out[cat] = {"rows": int(len(rows)), "no_usable": int(blank.sum()),
                     "share": float(blank.mean()) if len(rows) else 0.0}
     return out
+
+
+RELATIVE_FLOOR = 0.25
+ABSOLUTE_FLOOR = 0.01
+
+_FITTED = {}
+
+
+def _fitted(corpus, column, vectorizer_cls):
+    """The vectoriser fitted once per corpus instead of once per query. The
+    corpus does not change between queries, so refitting it was most of the
+    cost of an analogue search. Keyed on the text itself, so a reloaded or
+    rebuilt frame is refitted rather than silently matched against the old
+    one."""
+    texts = corpus.tolist()
+    # The whole corpus, not a sample of its ends: two frames that differ only
+    # in the middle - which is exactly what holding one appraisal out does -
+    # would otherwise share a key and be scored against each other's matrix.
+    key = (column, len(texts), hash(tuple(texts)))
+    hit = _FITTED.get(key)
+    if hit is not None:
+        return hit
+    vec = vectorizer_cls(ngram_range=(1, 2), min_df=1, stop_words="english")
+    matrix = vec.fit_transform(texts)
+    if len(_FITTED) > 12:
+        _FITTED.clear()
+    _FITTED[key] = (vec, matrix)
+    return vec, matrix
 
 
 def similar_by_text(frame, column, phrase, top=40):
@@ -343,13 +413,27 @@ def similar_by_text(frame, column, phrase, top=40):
         picked = picked[picked._score > 0].sort_values("_score",
                                                        ascending=False)
         return picked.head(top), "token overlap"
-    vec = TfidfVectorizer(ngram_range=(1, 2), min_df=1, stop_words="english")
-    matrix = vec.fit_transform(corpus[keep].tolist() + [phrase])
-    scores = linear_kernel(matrix[-1], matrix[:-1]).ravel()
+    vec, matrix = _fitted(corpus[keep], column, TfidfVectorizer)
+    scores = linear_kernel(vec.transform([phrase]), matrix).ravel()
     picked = frame[keep].assign(_score=scores)
-    picked = picked[picked._score > 0.05].sort_values("_score",
-                                                      ascending=False)
+    # Relative to the best match rather than an absolute 0.05. Cosine scores
+    # are deflated by however much of the query is missing from the corpus,
+    # so an absolute floor silently returned nothing when an English query
+    # met the French corpus - 5 of 8 test indications found no HAS analogue
+    # for that reason alone, not because none existed.
+    best = float(scores.max()) if len(scores) else 0.0
+    floor = max(best * RELATIVE_FLOOR, ABSOLUTE_FLOOR)
+    picked = picked[picked._score >= floor].sort_values("_score",
+                                                        ascending=False)
     return picked.head(top), "tf-idf"
+
+
+def _by_molecule(frame, key):
+    """Rows naming this molecule anywhere in the product, falling back to
+    the old single-key column when a frame predates molecule_set."""
+    if "molecule_set" in frame.columns:
+        return frame[frame.molecule_set.map(lambda s: key in (s or set()))]
+    return frame[frame.molecule == key]
 
 
 def simulate(data, comparators, drug=None, indication=None, atc=None,
@@ -359,9 +443,9 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
     report = {"query": {"drug": drug, "indication": indication, "atc": atc},
               "mode": "precedent" if key else "analogue"}
 
-    g_rows = gba[gba.molecule == key] if key else gba.iloc[0:0]
-    n_rows = nice[nice.molecule == key] if key else nice.iloc[0:0]
-    h_rows = has[has.molecule == key] if key else has.iloc[0:0]
+    g_rows = _by_molecule(gba, key) if key else gba.iloc[0:0]
+    n_rows = _by_molecule(nice, key) if key else nice.iloc[0:0]
+    h_rows = _by_molecule(has, key) if key else has.iloc[0:0]
 
     if key and g_rows.empty and n_rows.empty and h_rows.empty:
         report["mode"] = "analogue"
@@ -369,8 +453,8 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
     if report["mode"] == "analogue":
         cls = {atc_class(c) for c in atc_codes(atc)} if atc else set()
         if not cls and key:
-            seed = pd.concat([gba[gba.molecule == key],
-                              has[has.molecule == key]])
+            seed = pd.concat([_by_molecule(gba, key),
+                              _by_molecule(has, key)])
             for lst in seed.get("atc_list", pd.Series(dtype=object)).dropna():
                 cls |= {atc_class(c) for c in lst}
         if cls:
