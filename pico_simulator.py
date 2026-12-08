@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 8
+SCHEMA = 10
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -116,6 +116,7 @@ def load():
         frame["atc_list"] = frame.get("ATC_codes", "").map(atc_codes)
     return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has,
             "gba_pages": page_index(passages),
+            "nice_extracted": nice_comparators(),
             "documents": document_urls(gba_top, passages, has_docs)}
 
 
@@ -459,8 +460,14 @@ def narrow(frame, column, phrase, floor=0.5, common=0.6):
         return frame, False
     have = frame[column].map(population_tokens)
     n = len(frame)
-    telling = {w for w in wanted
-               if sum(w in row for row in have) <= common * n}
+    # A term has to appear in at least one candidate and not in nearly all
+    # of them. Terms in neither group separate nothing: clinical phrasing an
+    # agency never writes ("inadequate response to conventional DMARDs"
+    # against NICE's bare "Moderate to severe rheumatoid arthritis") was
+    # counted in the denominator, so the better the question was worded the
+    # lower the right row scored.
+    frequency = {w: sum(w in row for row in have) for w in wanted}
+    telling = {w for w, df in frequency.items() if 0 < df <= common * n}
     if not telling:
         return frame, False
     scores = have.map(lambda row: len(telling & row) / len(telling))
@@ -468,6 +475,41 @@ def narrow(frame, column, phrase, floor=0.5, common=0.6):
     if kept.empty or len(kept) == n:
         return frame, False
     return kept.assign(_population_score=scores[scores >= floor]), True
+
+
+def nice_comparators(path="nice_comparators.json"):
+    """Comparators extracted from NICE committee discussions, keyed by
+    appraisal. Absent file means the placeholder column is used instead, so
+    the app runs whether or not the extraction has been built."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            loaded = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _nice_pairs(rows, extracted):
+    """(text, id, url, detail) per mention, so the panel counts how often an
+    appraisal's committee actually named a comparator rather than counting
+    the one placeholder string it files under."""
+    pairs, covered = [], 0
+    for aid, url in zip(rows["appraisal_id"].astype(str),
+                        rows.get("url", pd.Series("", index=rows.index))):
+        key = str(aid).strip().upper()
+        found = extracted.get(key) or []
+        if not found:
+            continue
+        covered += 1
+        for item in found:
+            pairs.append((item.get("comparator", ""), key,
+                          item.get("url") or url,
+                          # match is a numeric confidence everywhere else in
+                          # tally, and is sorted on; mentions is the closest
+                          # honest equivalent for an extracted row.
+                          {"passage": item.get("quote", ""),
+                           "match": float(item.get("mentions") or 0)}))
+    return pairs, covered
 
 
 def _by_molecule(frame, key):
@@ -569,8 +611,18 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
             Counter(g_rows.benefit_extent.dropna().astype(str)).most_common())
 
     if len(n_rows):
-        report["comparator_nice"] = tally(
-            with_source(n_rows, "comparator", "url"), drug, top)
+        extracted = data.get("nice_extracted") or {}
+        pairs, covered = _nice_pairs(n_rows, extracted)
+        if pairs:
+            report["comparator_nice"] = tally(pairs, drug, top)
+            report["nice_source"] = {
+                "from": "committee discussion",
+                "covered": covered, "of": int(len(n_rows))}
+        else:
+            report["comparator_nice"] = tally(
+                with_source(n_rows, "comparator", "url"), drug, top)
+            report["nice_source"] = {"from": "placeholder field",
+                                     "covered": 0, "of": int(len(n_rows))}
         report["verdicts_nice"] = dict(
             Counter(n_rows.decision_simple.dropna().astype(str)
                     ).most_common())

@@ -3520,6 +3520,48 @@ def init_range_state(key, lo, hi):
         st.session_state[key] = (min(a, b), max(a, b))
 
 
+def render_pico_page():
+    """PICO as its own destination rather than a tab inside one agency.
+
+    It answers a question about all three agencies at once, so presenting it
+    underneath a single-agency selection misdescribes what it does - and it
+    was the hardest thing in the app to find."""
+    st.title("\U0001F3AF PICO precedent across NICE, G-BA and HAS")
+    st.markdown(
+        "*What population, comparator and endpoints the three agencies have "
+        "actually required in comparable cases — every row traced to the "
+        "document it came from.*")
+    if not _PICO_READY:
+        st.warning("The PICO panel is not deployed in this build.")
+        return
+    version = data_version()
+    try:
+        schema = getattr(_pico_sim, "SCHEMA", 0)
+        data = load_pico_data(version, schema)
+        comparators = load_pico_comparators(version, schema)
+    except Exception as exc:
+        st.warning(f"Could not load the PICO data: {type(exc).__name__}: "
+                   f"{exc}")
+        return
+    pico_panel.render(st, data, comparators, results=None, query=None,
+                      key="pico_standalone")
+
+
+def render_view_switcher():
+    """Chooses between browsing one agency and the cross-agency PICO view."""
+    st.sidebar.title("\U0001F9ED View")
+    options = ["Browse by HTA body"]
+    if _PICO_READY:
+        options.append("\U0001F3AF PICO precedent")
+    choice = st.sidebar.radio("View", options, key="w_top_view",
+                              label_visibility="collapsed")
+    if choice.endswith("PICO precedent"):
+        st.sidebar.caption("All three agencies at once. Give it a molecule, "
+                           "or an indication to find analogues by.")
+    st.sidebar.divider()
+    return choice
+
+
 def render_agency_switcher():
     counts = {"NICE": TOTAL_ROWS}
     for agency, cfg in AGENCY_CONFIG.items():
@@ -4710,6 +4752,10 @@ def render_agency_view(agency):
 # Rendered first so it sits at the top of the sidebar. The NICE page below is
 # the original script; the other agencies render their own page and stop the
 # run here, so none of the NICE code executes for them.
+
+if render_view_switcher().endswith("PICO precedent"):
+    render_pico_page()
+    st.stop()
 
 HTA_BODY = render_agency_switcher()
 if HTA_BODY != "NICE":
