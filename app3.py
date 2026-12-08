@@ -4995,6 +4995,131 @@ else:
 st.divider()
 st.subheader("📊 Analysis")
 
+
+def _nice_extracted_for(appraisal_id):
+    """Comparators pulled from the committee discussion for this appraisal."""
+    try:
+        data = load_pico_data(data_version(), getattr(_pico_sim, "SCHEMA", 0))
+        store = data.get("nice_extracted") or {}
+    except Exception:
+        return []
+    return store.get(str(appraisal_id).strip().upper()) or []
+
+
+def render_nice_record(row):
+    """The detail behind one appraisal, in the shape the G-BA record uses.
+
+    Everything here was already in the dataset and never shown: the table
+    gave drug, decision and indication, and a reader had to open NICE to
+    learn the ICER, the comparator or why it was turned down."""
+    aid = _text(row.get("appraisal_id"))
+    title = " · ".join(x for x in (aid, _text(row.get("drug_name"))) if x)
+    brand = _text(row.get("brand_name"))
+    st.markdown(f"#### {_md_safe(title)}"
+                + (f" ({_md_safe(brand)})" if brand else ""))
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Decision", _text(row.get("decision_simple")) or "—")
+    m2.metric("Year", _text(row.get("year_label")) or "—")
+    m3.metric("Type", _text(row.get("appraisal_type")) or "—")
+    m4.metric("Status", _text(row.get("current_guidance_status")) or "Current")
+
+    indication = _text(row.get("indication"))
+    if indication:
+        st.markdown(f"**Indication** — {_md_safe(indication)}")
+
+    # An ICER tile would read "—" on 97% of appraisals, which says the tool
+    # failed to find a number rather than that NICE never recorded one here.
+    # Shown as a line only where there is a figure.
+    low, high = row.get("icer_lower"), row.get("icer_upper")
+    low = low if pd.notna(low) else None
+    high = high if pd.notna(high) else None
+    if low or high:
+        if low and high and low != high:
+            figure = f"£{low:,.0f}–£{high:,.0f}"
+        else:
+            figure = f"£{(low or high):,.0f}"
+        st.markdown(f"**ICER per QALY** — {figure}")
+
+    st.markdown("**Comparator**")
+    extracted = _nice_extracted_for(aid)
+    if extracted:
+        frame = pd.DataFrame([{
+            "Comparator": item.get("comparator", ""),
+            "Mentions": item.get("mentions", 0),
+            "Ruled out": item.get("ruled_out", 0),
+            "What the committee said": item.get("quote", ""),
+            "Source": item.get("url", ""),
+        } for item in extracted])
+        st.dataframe(
+            frame, hide_index=True, width="stretch",
+            column_config={
+                "Source": st.column_config.LinkColumn("Source",
+                                                      display_text="Open ↗"),
+                "What the committee said": st.column_config.TextColumn(
+                    "What the committee said", width="large"),
+                "Ruled out": st.column_config.NumberColumn(
+                    "Ruled out", help="Times the committee named this "
+                                      "therapy only to exclude it as a "
+                                      "comparator.", format="%d"),
+            })
+        st.caption("Extracted from the committee discussion, not a NICE "
+                   "database field. The quote is what it was read from.")
+    else:
+        field = _text(row.get("comparator"))
+        kind = _text(row.get("comparator_type"))
+        if field and not field.lower().startswith("see nice"):
+            st.markdown(_md_safe(field) + (f" · _{_md_safe(kind)}_"
+                                           if kind else ""))
+        else:
+            st.caption("No comparator recorded for this appraisal — its "
+                       "committee discussion is not published in a form the "
+                       "extraction can read.")
+
+    reason = _text(row.get("primary_reason_category"))
+    detail = (_text(row.get("rejection_reasoning"))
+              or _text(row.get("detailed_reasoning")))
+    short = _text(row.get("rejection_reason"))
+    if reason or detail or short:
+        st.markdown("**Why the committee decided this**")
+        if reason:
+            st.markdown(f"_{_md_safe(reason)}_")
+        if short and short != reason:
+            st.markdown(_md_safe(short))
+        if detail:
+            st.markdown(_md_safe(detail))
+
+    restriction = _text(row.get("restriction_note")) or _text(
+        row.get("restriction_type"))
+    if restriction:
+        st.markdown(f"**Restriction** — {_md_safe(restriction)}")
+
+    economics = [x for x in (_text(row.get("economic_evidence_source")),
+                             _text(row.get("icer_evidence_note")),
+                             _text(row.get("high_cost_note"))) if x]
+    if economics:
+        with st.expander("Economic evidence"):
+            for line in economics:
+                st.markdown(_md_safe(line))
+
+    provenance = [x for x in (_text(row.get("decision_reason_source_basis")),
+                              _text(row.get("reasoning_verification")),
+                              _text(row.get("tag_basis"))) if x]
+    if provenance:
+        with st.expander("Where this came from"):
+            for line in provenance:
+                st.markdown(_md_safe(line))
+
+    links = []
+    if _text(row.get("url")):
+        links.append(f"[NICE guidance ↗]({_text(row['url'])})")
+    if _text(row.get("committee_material_or_source_url")):
+        links.append("[Committee material ↗]"
+                     f"({_text(row['committee_material_or_source_url'])})")
+    if links:
+        st.markdown(" · ".join(links))
+
+
 COLORS = {
     "Recommended": "#2ecc71",
     "Not Recommended": "#e74c3c",
@@ -5036,29 +5161,13 @@ else:
         )
         st.plotly_chart(fig2, width="stretch")
 
-    st.markdown("**Top 15 Indications**")
-    top_ind = filtered_df["indication"].value_counts().head(15).reset_index()
-    top_ind.columns = ["Indication", "Count"]
-    fig3 = px.bar(top_ind, x="Count", y="Indication", orientation="h",
-                  color_discrete_sequence=["#3498db"])
-    fig3.update_layout(yaxis={"categoryorder": "total ascending"})
-    st.plotly_chart(fig3, width="stretch")
-
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown("**STA vs MTA**")
-        tc = filtered_df["appraisal_type"].value_counts().reset_index()
-        tc.columns = ["Type", "Count"]
-        st.plotly_chart(px.pie(tc, values="Count", names="Type", hole=0.4),
-                        width="stretch")
-    with c2:
-        st.markdown("**Decision by Appraisal Type**")
-        td = filtered_df.groupby(["appraisal_type", "decision_simple"]).size().reset_index(name="count")
-        st.plotly_chart(
-            px.bar(td, x="appraisal_type", y="count", color="decision_simple",
-                   color_discrete_map=COLORS, barmode="stack"),
-            width="stretch",
-        )
+    st.markdown("**Decision by Appraisal Type**")
+    td = filtered_df.groupby(["appraisal_type", "decision_simple"]).size().reset_index(name="count")
+    st.plotly_chart(
+        px.bar(td, x="appraisal_type", y="count", color="decision_simple",
+               color_discrete_map=COLORS, barmode="stack"),
+        width="stretch",
+    )
 
 
 # HTA Evidence Explorer
@@ -5333,11 +5442,12 @@ if st.session_state.hta_query_ran:
             lambda x: f"{x:.0f}/100 pts" if pd.notna(x) and x else "—")
         disp["Drug"] = disp.apply(
             lambda r: (r["drug_name"] + " 🔁") if r.get("_same_drug") else r["drug_name"], axis=1)
-        st.dataframe(
+        _picked = st.dataframe(
             disp[["Drug", "brand_name", "decision_simple", "indication",
                   "year_label", "appraisal_id", "Similarity",
                   "Scored on"]].rename(columns=rename_map),
-            width="stretch", hide_index=True)
+            width="stretch", hide_index=True, on_select="rerun",
+            selection_mode="single-row", key="w_nice_similar_scored")
         st.caption(
             "**Scored on** is how many of the 100 possible points were actually "
             "assessable for that appraisal. A high percentage on a low denominator "
@@ -5377,14 +5487,28 @@ if st.session_state.hta_query_ran:
         # more reassuring than the actual comparator evidence supports.
         disp["Drug"] = disp.apply(
             lambda r: (r["drug_name"] + " 🔁") if r.get("_same_drug") else r["drug_name"], axis=1)
-        st.dataframe(
+        _picked = st.dataframe(
             disp[["Drug", "brand_name", "decision_simple", "indication",
                   "year_label", "appraisal_id"]].rename(columns=rename_map).head(10),
-            width="stretch", hide_index=True)
+            width="stretch", hide_index=True, on_select="rerun",
+            selection_mode="single-row", key="w_nice_similar_plain")
         if disp["_same_drug"].any():
             st.caption("🔁 = same drug name as your query, appraised previously under a "
                        "different TA number — this is that drug's own precedent, not an "
                        "independent comparator.")
+
+    _chosen = []
+    try:
+        _chosen = list(_picked.selection.rows)
+    except Exception:
+        _chosen = []
+    if len(disp):
+        _at = _chosen[0] if _chosen and _chosen[0] < len(disp) else 0
+        st.divider()
+        render_nice_record(disp.iloc[_at])
+        if not _chosen:
+            st.caption("Showing the top result — click any row above to "
+                       "open another.")
 
     # ── Era trend ──────────────────────────────────────────
     if total_similar >= 3:
