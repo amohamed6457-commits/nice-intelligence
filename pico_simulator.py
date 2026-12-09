@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 12
+SCHEMA = 13
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -440,6 +440,63 @@ POP_STOP = {"the", "and", "or", "with", "for", "who", "have", "has", "had",
             "adulte", "adultes", "traitement", "patients"}
 
 
+# English clinical terms with their French and German equivalents. HAS never
+# writes "NSCLC" - it writes CBNPC, bronchique, pulmonaire - and G-BA writes
+# Lungenkarzinom, so an English population phrase matches neither and both
+# agencies get left whole. Curated, not exhaustive: a term that is not here
+# simply falls back to literal matching.
+TERMS = [
+    {"lung", "poumon", "pulmonaire", "bronchique", "cbnpc", "cpnpc",
+     "lungenkarzinom", "lungenkrebs", "nsclc", "bronchialkarzinom"},
+    {"breast", "sein", "mammaire", "mammakarzinom", "brustkrebs"},
+    {"colorectal", "colorectal", "colorectaux", "kolorektal",
+     "darmkrebs"},
+    {"prostate", "prostatique", "prostatakarzinom"},
+    {"kidney", "renal", "renale", "rein", "nierenzell", "nierenkrebs"},
+    {"liver", "hepatique", "hepatocellulaire", "leberzell", "hepatozellul"},
+    {"melanoma", "melanome", "melanom"},
+    {"myeloma", "myelome", "myelom"},
+    {"lymphoma", "lymphome", "lymphom"},
+    {"leukaemia", "leukemia", "leucemie", "leukamie"},
+    {"ovarian", "ovaire", "ovarien", "ovarialkarzinom"},
+    {"bladder", "vessie", "urotheliale", "harnblasen", "urothelkarzinom"},
+    {"gastric", "stomach", "gastrique", "estomac", "magenkarzinom"},
+    {"pancreatic", "pancreas", "pancreatique", "pankreas"},
+    {"psoriasis", "psoriasique", "plaque"},
+    {"colitis", "colite", "ulcerosa", "ulcereuse", "ulcerative"},
+    {"crohn", "crohn"},
+    {"arthritis", "arthrite", "polyarthrite", "arthritis", "rhumatoide",
+     "rheumatoid", "rheumatoide"},
+    {"dermatitis", "dermatite", "dermatitis", "eczema", "ekzem",
+     "atopique", "atopisch", "atopic"},
+    {"asthma", "asthme", "asthma"},
+    {"diabetes", "diabete", "diabetes", "diabetique"},
+    {"metastatic", "metastatique", "metastasiert", "metastasiertem"},
+    {"advanced", "avance", "avancee", "fortgeschritten",
+     "fortgeschrittenem"},
+    {"untreated", "naif", "naive", "unbehandelt", "erstlinie",
+     "erstlinientherapie"},
+    {"relapsed", "rechute", "rezidiv", "rezidiviert"},
+    {"refractory", "refractaire", "refraktar", "refraktaren"},
+    {"adults", "adulte", "adultes", "erwachsene", "erwachsenen"},
+    {"severe", "severe", "schwerer", "schwere"},
+    {"moderate", "modere", "moderee", "mittelschwerer", "mittelschwere"},
+]
+
+
+def _concepts(tokens):
+    """Tokens grouped so a term and its French or German equivalents count
+    as one concept rather than as unrelated words."""
+    groups, loose = [], set(tokens)
+    for family in TERMS:
+        shared = loose & family
+        if shared:
+            groups.append(set(family))
+            loose -= shared
+    groups.extend({t} for t in loose)
+    return groups
+
+
 def population_tokens(text):
     body = str(text or "").lower()
     return {w for w in re.findall(r"[a-z\u00c0-\u024f]{4,}", body)
@@ -449,75 +506,31 @@ def population_tokens(text):
 def narrow(frame, column, phrase, floor=0.5, common=0.6):
     """Keeps the rows whose indication matches the stated population.
 
-    Tokens that nearly every candidate shares carry no information and are
-    dropped first: searching daratumumab, "multiple myeloma" appears in all
-    of them, so scoring on it rates untreated and relapsed disease alike.
-    Only the terms that actually separate one line of therapy from another
-    are scored. Returns the frame unchanged when nothing separates them,
-    because showing everything and saying so beats showing nothing."""
+    Terms are grouped with their French and German equivalents first, so an
+    English question can narrow a French or German corpus at all, and then
+    weighted by rarity, so severity words shared by every indication do not
+    outvote the disease itself."""
     wanted = population_tokens(phrase)
     if not wanted or column not in frame.columns or len(frame) < 2:
         return frame, False
     have = frame[column].map(population_tokens)
     n = len(frame)
-    # A term has to appear in at least one candidate and not in nearly all
-    # of them. Terms in neither group separate nothing: clinical phrasing an
-    # agency never writes ("inadequate response to conventional DMARDs"
-    # against NICE's bare "Moderate to severe rheumatoid arthritis") was
-    # counted in the denominator, so the better the question was worded the
-    # lower the right row scored.
-    frequency = {w: sum(w in row for row in have) for w in wanted}
-    telling = {w for w, df in frequency.items() if 0 < df <= common * n}
-    if not telling:
+    groups = _concepts(wanted)
+    scored = []
+    for group in groups:
+        df = sum(bool(group & row) for row in have)
+        if 0 < df <= common * n:
+            scored.append((group, 1.0 / df))
+    if not scored:
         return frame, False
-    # Weighted by rarity, not counted equally. "moderate to severe plaque
-    # psoriasis" has four terms, and two of them are severity words shared
-    # with every other moderate-to-severe indication: counted equally, a
-    # rheumatoid arthritis appraisal matches two of four and clears a
-    # one-half floor on no disease term at all.
-    weight = {w: 1.0 / frequency[w] for w in telling}
-    total = sum(weight.values())
-    scores = have.map(
-        lambda row: sum(weight[w] for w in telling & row) / total)
+    total = sum(w for _, w in scored)
+    scores = have.map(lambda row: sum(
+        w for group, w in scored if group & row) / total)
     kept = frame[scores >= floor]
     if kept.empty or len(kept) == n:
         return frame, False
     return kept.assign(_population_score=scores[scores >= floor]), True
 
-
-def nice_comparators(path="nice_comparators.json"):
-    """Comparators extracted from NICE committee discussions, keyed by
-    appraisal. Absent file means the placeholder column is used instead, so
-    the app runs whether or not the extraction has been built."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            loaded = json.load(fh)
-    except (OSError, ValueError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
-
-
-def _nice_pairs(rows, extracted):
-    """(text, id, url, detail) per mention, so the panel counts how often an
-    appraisal's committee actually named a comparator rather than counting
-    the one placeholder string it files under."""
-    pairs, covered = [], 0
-    for aid, url in zip(rows["appraisal_id"].astype(str),
-                        rows.get("url", pd.Series("", index=rows.index))):
-        key = str(aid).strip().upper()
-        found = extracted.get(key) or []
-        if not found:
-            continue
-        covered += 1
-        for item in found:
-            pairs.append((item.get("comparator", ""), key,
-                          item.get("url") or url,
-                          # match is a numeric confidence everywhere else in
-                          # tally, and is sorted on; mentions is the closest
-                          # honest equivalent for an extracted row.
-                          {"passage": item.get("quote", ""),
-                           "match": float(item.get("mentions") or 0)}))
-    return pairs, covered
 
 
 CLASS_SPLIT = re.compile(r"[,;/]| and | or |\n")
@@ -597,6 +610,41 @@ def _by_class(frame, molecules):
         lambda s: bool((s or set()) & molecules))]
 
 
+def nice_comparators(path="nice_comparators.json"):
+    """Comparators extracted from NICE committee discussions, keyed by
+    appraisal. Absent file means the placeholder column is used instead, so
+    the app runs whether or not the extraction has been built."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            loaded = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _nice_pairs(rows, extracted):
+    """(text, id, url, detail) per mention, so the panel counts how often an
+    appraisal's committee actually named a comparator rather than counting
+    the one placeholder string it files under."""
+    pairs, covered = [], 0
+    for aid, url in zip(rows["appraisal_id"].astype(str),
+                        rows.get("url", pd.Series("", index=rows.index))):
+        key = str(aid).strip().upper()
+        found = extracted.get(key) or []
+        if not found:
+            continue
+        covered += 1
+        for item in found:
+            pairs.append((item.get("comparator", ""), key,
+                          item.get("url") or url,
+                          # match is a numeric confidence everywhere else in
+                          # tally, and is sorted on; mentions is the closest
+                          # honest equivalent for an extracted row.
+                          {"passage": item.get("quote", ""),
+                           "match": float(item.get("mentions") or 0)}))
+    return pairs, covered
+
+
 def _by_molecule(frame, key):
     """Rows naming this molecule anywhere in the product, falling back to
     the old single-key column when a frame predates molecule_set."""
@@ -632,6 +680,13 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                                  "molecules": len(in_class)}
 
     if population and str(population).strip():
+        if "_population_text" not in has.columns:
+            has = has.assign(_population_text=(
+                has.get("indication", "").fillna("").astype(str) + " "
+                + has.get("source_title", "").fillna("").astype(str)))
+            h_rows = h_rows.assign(_population_text=(
+                h_rows.get("indication", "").fillna("").astype(str) + " "
+                + h_rows.get("source_title", "").fillna("").astype(str)))
         # Narrowing happens before anything is counted, so a molecule
         # appraised across several lines of therapy - daratumumab spans
         # untreated, previously treated and relapsed or refractory myeloma -
@@ -639,7 +694,10 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
         before = len(g_rows) + len(n_rows) + len(h_rows)
         g_rows, g_hit = narrow(g_rows, "appraised_indication", population)
         n_rows, n_hit = narrow(n_rows, "indication", population)
-        h_rows, h_hit = narrow(h_rows, "indication", population)
+        # HAS fills `indication` on about half its records, and often with
+        # the decision summary rather than the indication. source_title is
+        # filled on all of them and carries the disease, so both are read.
+        h_rows, h_hit = narrow(h_rows, "_population_text", population)
         report["population_filter"] = {
             "phrase": str(population).strip(),
             "before": before,
