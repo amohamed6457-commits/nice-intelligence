@@ -16,11 +16,29 @@ SYSTEM = ("Translate each numbered line from German or French into English. "
           "English, repeat it unchanged.")
 
 
-def wants_english(st):
+LANG_KEYS = {"G-BA": "w_lang_gba", "HAS": "w_lang_has"}
+
+
+def wants_english(st, agency=None):
+    """Whether to show English, per agency.
+
+    G-BA is German and HAS is French, and a reader often wants one of them
+    translated and not the other, so each has its own switch. Called without
+    an agency it answers for any of them, which keeps the older call sites
+    working."""
     try:
-        return st.session_state.get("w_src_lang_mode", "Original") == "English"
+        state = st.session_state
     except Exception:
         return False
+    legacy = state.get("w_src_lang_mode", "Original") == "English"
+    if agency:
+        key = LANG_KEYS.get(agency)
+        if key is None:
+            return False
+        return state.get(key, "Original") == "English" or (
+            key not in state and legacy)
+    return legacy or any(state.get(k, "Original") == "English"
+                         for k in LANG_KEYS.values())
 
 
 def _key(text):

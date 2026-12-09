@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09f"
+PANEL_BUILD = "2026-12-09g"
 
 try:
     import translate_live
@@ -351,6 +351,26 @@ FIELD_AGENCY = {"comparator_gba": "G-BA", "comparator_has": "HAS",
                 "comparator_nice": "NICE"}
 
 
+def _wants_english(st, agency=None):
+    """Per-agency language choice, tolerant of an older translate_live.
+
+    The two files deploy independently, and a signature change that assumes
+    they land together takes the whole panel down with a TypeError when they
+    do not. Falls back to the single shared switch."""
+    if translate_live is None:
+        return False
+    try:
+        return translate_live.wants_english(st, agency)
+    except TypeError:
+        try:
+            return translate_live.wants_english(st)
+        except Exception:
+            return False
+    except Exception:
+        return False
+
+
+
 def _englished(st, frames, columns, status=None, agency=None):
     """One batched translation covering every table on the page, so the
     panel costs a single call rather than one per table."""
@@ -360,7 +380,7 @@ def _englished(st, frames, columns, status=None, agency=None):
         note["error"] = ("translate_live.py is not deployed beside app3.py, "
                          "so the language toggle cannot reach these tables.")
         return None
-    if not translate_live.wants_english(st, agency):
+    if not _wants_english(st, agency):
         note["stage"] = "original"
         return None
     texts = []
@@ -657,8 +677,7 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                    + ". The original wording is in the document the Source "
                      "column opens.")
 
-    english_on = (translate_live is not None
-                  and translate_live.wants_english(st))
+    english_on = _wants_english(st)
     if not englished and (english_on or status.get("error")):
         # Every path that leaves the tables untranslated says so. A silent
         # failure here is indistinguishable from the feature not existing.
