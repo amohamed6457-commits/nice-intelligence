@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 14
+SCHEMA = 15
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -610,6 +610,73 @@ def _by_class(frame, molecules):
         lambda s: bool((s or set()) & molecules))]
 
 
+# How a HAS opinion states what it was compared against. The ASMR sentence
+# ends "... progrès thérapeutique modéré par rapport à la chimiothérapie par
+# pemetrexed et sel de platine", and that trailing clause is the comparator.
+FR_COMPARATOR = re.compile(
+    r"\b(?:par\s+rapport\s+(?:aux|au|à|a)|versus|compar[ée]e?\s+(?:à|au|aux)"
+    r"|en\s+comparaison\s+(?:avec|à))\s+(.{4,120}?)"
+    r"(?=[.;,]|\s+dans\s+le\s+traitement|\s+chez\s+|\s+en\s+raison|$)",
+    re.I)
+
+FR_LEAD = re.compile(
+    r"^(?:la|le|les|l['’]|du|de\s+la|des|aux|au|un|une|autres?|"
+    r"son|sa|ses|ce|cette|ces)\s+", re.I)
+
+FR_JUNK = re.compile(
+    r"^(?:prise|absence|situation|strat[ée]gie|population|donn[ée]es|"
+    r"r[ée]sultats?|comparateur|placebo\s*$)", re.I)
+
+
+def french_comparator(text):
+    """Comparators named in a HAS opinion's own SMR/ASMR sentence."""
+    out = []
+    for match in FR_COMPARATOR.finditer(str(text or "")):
+        phrase = " ".join(match.group(1).split()).strip(" .,;:()")
+        phrase = FR_LEAD.sub("", phrase).strip()
+        if len(phrase) < 4 or len(phrase) > 110:
+            continue
+        if FR_JUNK.match(phrase) or not re.search(r"[A-Za-zÀ-ÿ]{4}", phrase):
+            continue
+        if phrase not in out:
+            out.append(phrase)
+    return out
+
+
+def french_comparators(frame):
+    """{appraisal id: Counter} from the HAS frame, independent of the
+    endpoint extraction - which covers 3,766 appraisals and no early-access
+    decisions, while this reads the opinion text already loaded."""
+    if frame is None or "appraisal_id" not in frame.columns:
+        return {}
+    parts = [frame[c].fillna("").astype(str) for c in
+             ("indication", "source_title") if c in frame.columns]
+    if not parts:
+        return {}
+    text = parts[0]
+    for extra in parts[1:]:
+        text = text + " " + extra
+    out = {}
+    for aid, body in zip(frame["appraisal_id"].astype(str), text):
+        found = french_comparator(body)
+        if not found:
+            continue
+        key = re.sub(r"[^A-Za-z0-9]+", "", aid).upper()
+        bucket = out.setdefault(key, Counter())
+        for name in found:
+            bucket[name] += 1
+    return out
+
+
+def merged_has_comparators(extracted, frame):
+    """Endpoint-derived comparators first, opinion-text ones filling the
+    gaps. Neither source alone reaches most of the corpus."""
+    merged = {k: Counter(v) for k, v in (extracted or {}).items()}
+    for key, counts in french_comparators(frame).items():
+        merged.setdefault(key, Counter()).update(counts)
+    return merged
+
+
 def nice_comparators(path="nice_comparators.json"):
     """Comparators extracted from NICE committee discussions, keyed by
     appraisal. Absent file means the placeholder column is used instead, so
@@ -656,6 +723,7 @@ def _by_molecule(frame, key):
 def simulate(data, comparators, drug=None, indication=None, atc=None,
              top=10, population=None):
     nice, gba, has = data["nice"], data["gba"], data["has"]
+    comparators = merged_has_comparators(comparators, has)
     key = molecule(drug) if drug else None
     report = {"query": {"drug": drug, "indication": indication, "atc": atc,
                         "population": population},
