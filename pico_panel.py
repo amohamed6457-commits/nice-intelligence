@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09m"
+PANEL_BUILD = "2026-12-09n"
 
 try:
     import translate_live
@@ -302,9 +302,18 @@ def _matched_records(st, report, data, agency, key, open_it=False):
     title = f"The {len(rows)} {agency} appraisal(s) this matched"
     if open_it:
         title += " — no comparator could be extracted from these"
+    frame_out = pd.DataFrame(rows)
+    # This table was added after the translation plumbing and never joined
+    # it, so a French or German indication stayed untranslated while the
+    # comparator table beside it was in English.
+    note = {}
+    mapping = _englished(st, [frame_out], ["Indication"], note, agency)
+    if mapping:
+        frame_out = translate_live.apply_to(frame_out, ["Indication"],
+                                            mapping)
     with st.expander(title, expanded=open_it):
         st.dataframe(
-            pd.DataFrame(rows), hide_index=True, width="stretch",
+            frame_out, hide_index=True, width="stretch",
             column_config={
                 "Source": st.column_config.LinkColumn(
                     "Source", display_text="Open \u2197"),
