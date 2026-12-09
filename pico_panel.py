@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09d"
+PANEL_BUILD = "2026-12-09f"
 
 try:
     import translate_live
@@ -173,6 +173,69 @@ def _lookup(frame, ids):
     return {k: g.iloc[0] for k, g in keyed.groupby("_k")}
 
 
+def _population_detail(st, rows, event, data, page_only):
+    """The clicked subgroup in full, with every appraisal that defined it.
+
+    The table truncates a long subgroup, and the clause it truncates -
+    "eligible for systemic therapy", "after other systemic therapies
+    including ciclosporin" - is exactly what separates one G-BA subgroup
+    from the next."""
+    try:
+        picked = list(event.selection.rows)
+    except Exception:
+        return
+    if not picked:
+        return
+    live = [r for r in rows if not r.get("self")]
+    if page_only:
+        live = [r for r in live if r.get("page_cited")]
+    at = picked[0]
+    if at >= len(live):
+        return
+    row = live[at]
+    st.markdown(f"**Population in full** — {row.get('subgroup', '')}")
+
+    gba = (data or {}).get("gba")
+    sources = [s for s in (row.get("sources") or []) if s.get("id")]
+    if not sources:
+        st.caption("No source documents recorded for that subgroup.")
+        return
+    ids, seen = [], set()
+    for source in sources:
+        aid = str(source.get("id")).strip().upper()
+        if aid not in seen:
+            seen.add(aid)
+            ids.append(aid)
+    found = _lookup(gba, ids)
+    table = []
+    for aid in ids:
+        record = found.get(aid)
+        source = next((s for s in sources
+                       if str(s.get("id")).strip().upper() == aid), {})
+        page = source.get("page")
+        table.append({
+            "Appraisal": aid,
+            "Product": sim.BOILER.sub(
+                "", str(record.get("generic_name", ""))).strip()
+            if record is not None else "",
+            "Indication": str(record.get("appraised_indication", ""))
+            if record is not None else "",
+            "Added benefit": str(record.get("benefit_extent", ""))
+            if record is not None else "",
+            "Page": f"page {int(page)}" if page else "",
+            "Source": source.get("url", ""),
+        })
+    st.dataframe(
+        pd.DataFrame(table), hide_index=True, width="stretch",
+        column_config={
+            "Source": st.column_config.LinkColumn("Source",
+                                                  display_text="Open \u2197"),
+            "Indication": st.column_config.TextColumn("Indication",
+                                                      width="large"),
+        })
+
+
+
 def _row_sources(st, rows, event, label, page_only, data, field):
     """Every appraisal behind the clicked row, as a table.
 
@@ -284,7 +347,11 @@ def _every_source(st, rows, title):
 
 
 
-def _englished(st, frames, columns, status=None):
+FIELD_AGENCY = {"comparator_gba": "G-BA", "comparator_has": "HAS",
+                "comparator_nice": "NICE"}
+
+
+def _englished(st, frames, columns, status=None, agency=None):
     """One batched translation covering every table on the page, so the
     panel costs a single call rather than one per table."""
     note = status if status is not None else {}
@@ -293,7 +360,7 @@ def _englished(st, frames, columns, status=None):
         note["error"] = ("translate_live.py is not deployed beside app3.py, "
                          "so the language toggle cannot reach these tables.")
         return None
-    if not translate_live.wants_english(st):
+    if not translate_live.wants_english(st, agency):
         note["stage"] = "original"
         return None
     texts = []
@@ -570,15 +637,29 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             rows, "comparator", label, page_only))
 
     status = {}
-    mapping = _englished(
-        st, [pop_frame] + [b[4] for b in built],
-        ["Patient subgroup", "Comparator", "On that page"], status)
+    # One mapping per agency: the switches are independent, because G-BA in
+    # English with HAS left in French is a normal thing to want and a single
+    # shared translation cannot express it. NICE is already English.
+    mappings = {}
+    for _title, _label, _raw, field, frame, _ignored, _hidden in built:
+        agency = FIELD_AGENCY.get(field)
+        if agency in (None, "NICE") or frame is None:
+            continue
+        mappings[field] = _englished(
+            st, [frame], ["Comparator", "On that page"], status, agency)
+    mapping = _englished(st, [pop_frame],
+                         ["Patient subgroup", "On that page"], status,
+                         "G-BA")
+
+    englished = sorted({FIELD_AGENCY[f] for f, m in mappings.items() if m})
+    if englished:
+        st.caption("Showing English for " + ", ".join(englished)
+                   + ". The original wording is in the document the Source "
+                     "column opens.")
+
     english_on = (translate_live is not None
                   and translate_live.wants_english(st))
-    if mapping:
-        st.caption("Showing English. The original wording is in the PDF the "
-                   "Source column opens.")
-    elif english_on or status.get("error"):
+    if not englished and (english_on or status.get("error")):
         # Every path that leaves the tables untranslated says so. A silent
         # failure here is indistinguishable from the feature not existing.
         detail = (status.get("error") or status.get("stage")
@@ -597,8 +678,20 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             shown = (translate_live.apply_to(
                 pop_frame, ["Patient subgroup", "On that page"], mapping)
                 if mapping else pop_frame)
-            st.dataframe(shown, hide_index=True, width="stretch", height=220,
-                         column_config=_source_config(st, "Patient subgroup"))
+            config = _source_config(st, "Patient subgroup")
+            # A G-BA subgroup is a full sentence - "Erwachsene mit
+            # mittelschwerer bis schwerer Plaque-Psoriasis, die für eine
+            # systemische Therapie in Frage kommen" - and the qualifying
+            # clause is the part that distinguishes one subgroup from
+            # another, so it must not be the part that gets cut off.
+            config["Patient subgroup"] = st.column_config.TextColumn(
+                "Patient subgroup", width="large")
+            picked_pop = st.dataframe(
+                shown, hide_index=True, width="stretch", height=260,
+                column_config=config, on_select="rerun",
+                selection_mode="single-row", key=f"w_{key}_pop_tbl")
+            _population_detail(st, report.get("population") or [],
+                               picked_pop, data, page_only)
 
     shown_any = False
     for title, label, raw, field, frame, ignored, hidden in built:
@@ -611,8 +704,9 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             continue
         shown_any = True
         st.markdown(f"**{title}**")
+        own = mappings.get(field)
         display = (translate_live.apply_to(frame, [label, "On that page"],
-                                           mapping) if mapping else frame)
+                                           own) if own else frame)
         chosen = st.dataframe(
             display, hide_index=True, width="stretch",
             column_config=_source_config(st, label),
