@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09i"
+PANEL_BUILD = "2026-12-09j"
 
 try:
     import translate_live
@@ -579,6 +579,10 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         report = sim.simulate(data, comparators, drug=drug.strip() or None,
                               indication=condition.strip() or None, top=8,
                               population=population.strip() or None)
+        # Kept so a caller can still ground a chat after one of the early
+        # returns below - a spent quota or a result with no matches - where
+        # render exits before handing the report back.
+        st.session_state["_pico_last_report"] = report
     except Exception as exc:
         st.warning(f"Could not build a PICO profile: {type(exc).__name__}")
         return

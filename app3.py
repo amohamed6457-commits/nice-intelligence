@@ -3648,7 +3648,8 @@ def render_pico_chat(report):
                 "this app's Streamlit secrets.")
         return
     if not report:
-        st.caption("Run a search first, then ask about what came back.")
+        st.caption("Run a search above, then ask about what came back. "
+                   f"(panel build {getattr(pico_panel, 'PANEL_BUILD', '?')})")
         return
 
     signature = json.dumps(report.get("query") or {}, sort_keys=True)
