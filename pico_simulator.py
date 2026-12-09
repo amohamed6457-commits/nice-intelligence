@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 13
+SCHEMA = 14
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -749,6 +749,18 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                                        & {atc_class(c) for c in (l or [])}))]
                     report["has_matched_on"] = (
                         f"ATC class via G-BA ({', '.join(sorted(bridge))})")
+
+    # The appraisals each agency matched, whether or not a comparator could
+    # be extracted from them. A count tile saying 7 with nothing listed is a
+    # dead end; the identifiers turn it into a starting point.
+    report["matched_ids"] = {
+        "G-BA": [str(x) for x in g_rows.get(
+            "appraisal_id", pd.Series(dtype=str)).dropna().astype(str)][:60],
+        "NICE": [str(x) for x in n_rows.get(
+            "appraisal_id", pd.Series(dtype=str)).dropna().astype(str)][:60],
+        "HAS": [str(x) for x in h_rows.get(
+            "appraisal_id", pd.Series(dtype=str)).dropna().astype(str)][:60],
+    }
 
     report["counts"] = {"gba_subgroups": int(len(g_rows)),
                         "nice_appraisals": int(len(n_rows)),

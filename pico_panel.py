@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09j"
+PANEL_BUILD = "2026-12-09k"
 
 try:
     import translate_live
@@ -171,6 +171,58 @@ def _lookup(frame, ids):
     keyed["_k"] = keyed["appraisal_id"].astype(str).str.strip().str.upper()
     keyed = keyed[keyed["_k"].isin({str(i).strip().upper() for i in ids})]
     return {k: g.iloc[0] for k, g in keyed.groupby("_k")}
+
+
+def _matched_records(st, report, data, agency, key):
+    """The appraisals an agency matched, listed even when no comparator
+    could be extracted from them.
+
+    A tile reading "HAS appraisals 7" with an empty comparator table reads
+    as a bug. The seven records are real and findable; it is the comparator
+    extraction that does not reach them, and listing them lets a reader go
+    and read the opinions."""
+    ids = (report.get("matched_ids") or {}).get(agency) or []
+    if not ids:
+        return
+    frame = (data or {}).get({"G-BA": "gba", "NICE": "nice",
+                              "HAS": "has"}[agency])
+    found = _lookup(frame, ids)
+    indication_col = {"G-BA": "appraised_indication"}.get(agency,
+                                                          "indication")
+    verdict_col = {"G-BA": "benefit_extent", "NICE": "decision_simple",
+                   "HAS": "SMR_rating"}[agency]
+    url_col = "url" if agency == "NICE" else "official_source_url"
+    def clean(value):
+        text = str(value or "").strip()
+        if text.lower() in ("nan", "none", "n/a"):
+            return ""
+        return " ".join(text.split())
+
+    rows = []
+    for aid in dict.fromkeys(ids):
+        record = found.get(str(aid).strip().upper())
+        if record is None:
+            rows.append({"Appraisal": aid, "Product": "", "Indication": "",
+                         "Verdict": "", "Source": ""})
+            continue
+        rows.append({
+            "Appraisal": aid,
+            "Product": clean(sim.BOILER.sub(
+                "", str(record.get("generic_name", "")))),
+            "Indication": clean(record.get(indication_col, "")),
+            "Verdict": clean(record.get(verdict_col, "")),
+            "Source": clean(record.get(url_col, "")),
+        })
+    with st.expander(f"The {len(rows)} {agency} appraisal(s) this matched",
+                     expanded=False):
+        st.dataframe(
+            pd.DataFrame(rows), hide_index=True, width="stretch",
+            column_config={
+                "Source": st.column_config.LinkColumn(
+                    "Source", display_text="Open \u2197"),
+                "Indication": st.column_config.TextColumn("Indication",
+                                                          width="large")})
+
 
 
 def _population_detail(st, rows, event, data, page_only):
@@ -612,11 +664,13 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
 
     counts = report["counts"]
     tiles = st.columns(4)
-    tiles[0].metric("Mode", "Precedent" if report["mode"] == "precedent"
-                    else "Analogue",
+    tiles[0].metric("Mode", {"precedent": "Precedent", "class": "Drug class",
+                             "analogue": "Analogue"}.get(report["mode"],
+                                                         "Analogue"),
                     help="Precedent when this molecule has been appraised. "
-                         "Analogue when it has not, matching on drug class "
-                         "and indication text.")
+                         "Drug class when the intervention was stated as "
+                         "classes. Analogue when neither, matching on "
+                         "indication text alone.")
     tiles[1].metric("G-BA subgroups", f"{counts['gba_subgroups']:,}")
     tiles[2].metric("NICE appraisals", f"{counts['nice_appraisals']:,}")
     tiles[3].metric("HAS appraisals", f"{counts['has_appraisals']:,}")
@@ -750,6 +804,9 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             st.caption("; ".join(notes) + ".")
     if not shown_any:
         st.caption("No comparator was recorded for the matched appraisals.")
+
+    for agency in ("G-BA", "NICE", "HAS"):
+        _matched_records(st, report, data, agency, key)
 
     has_note = report.get("has_source")
     if has_note and not (report.get("comparator_has") or []):
