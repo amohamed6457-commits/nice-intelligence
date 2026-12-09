@@ -796,6 +796,15 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
             for comp, n in comparators.get(norm, {}).items():
                 for _ in range(n):
                     pairs.append((comp, aid, link, False))
+        # Three different reasons produce an empty HAS table and they need
+        # different answers: the endpoint file absent, the file present but
+        # not covering these appraisals, or no comparator named in them.
+        ids = {re.sub(r"[^A-Za-z0-9]+", "", str(x)).upper()
+               for x in h_rows["appraisal_id"].dropna().astype(str)}
+        report["has_source"] = {
+            "file": bool(comparators),
+            "records": int(len(h_rows)),
+            "covered": int(len(ids & set(comparators or {})))}
         if pairs:
             report["comparator_has"] = tally(pairs, drug, top)
         if "ASMR_rating" in h_rows.columns:

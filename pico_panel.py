@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09g"
+PANEL_BUILD = "2026-12-09h"
 
 try:
     import translate_live
@@ -746,6 +746,22 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             st.caption("; ".join(notes) + ".")
     if not shown_any:
         st.caption("No comparator was recorded for the matched appraisals.")
+
+    has_note = report.get("has_source")
+    if has_note and not (report.get("comparator_has") or []):
+        if not has_note["file"]:
+            st.warning("HAS comparators are unavailable: the endpoint "
+                       "extraction file is not deployed beside app3.py "
+                       f"(build {PANEL_BUILD}).")
+        elif not has_note["covered"]:
+            st.info(f"HAS matched {has_note['records']} appraisal(s), but "
+                    "none of them are in the endpoint extraction, so no "
+                    "comparator could be shown. The extraction covers "
+                    "2,548 of 12,370 HAS appraisals.")
+        else:
+            st.info(f"HAS matched {has_note['records']} appraisal(s), "
+                    f"{has_note['covered']} of them extracted, but no "
+                    "comparator was named in those opinions.")
 
     if report.get("outcomes_gba"):
         st.markdown("**O — endpoint categories, and where the evidence ran out**")
