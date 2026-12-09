@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09l"
+PANEL_BUILD = "2026-12-09m"
 
 try:
     import translate_live
@@ -171,6 +171,92 @@ def _lookup(frame, ids):
     keyed["_k"] = keyed["appraisal_id"].astype(str).str.strip().str.upper()
     keyed = keyed[keyed["_k"].isin({str(i).strip().upper() for i in ids})]
     return {k: g.iloc[0] for k, g in keyed.groupby("_k")}
+
+
+DATE_FIELD = {"G-BA": "decision_date", "HAS": "decision_date",
+              "NICE": "year_start"}
+
+
+def _latest_appraisal(report, data):
+    """The newest appraisal among those matched, with its comparator.
+
+    NICE records only a year while the G-BA and HAS record a full date, so a
+    NICE appraisal is read as 1 January of its year and can lose to a German
+    or French one from the same year. The banner says which date it is
+    showing rather than implying the three are directly comparable."""
+    best = None
+    for agency, field in DATE_FIELD.items():
+        ids = (report.get("matched_ids") or {}).get(agency) or []
+        if not ids:
+            continue
+        frame = (data or {}).get({"G-BA": "gba", "NICE": "nice",
+                                  "HAS": "has"}[agency])
+        found = _lookup(frame, ids)
+        for aid, record in found.items():
+            raw = str(record.get(field, "") or "").strip()
+            if not raw or raw.lower() == "nan":
+                continue
+            stamp = raw if len(raw) >= 8 else f"{raw[:4]}-01-01"
+            exact = len(raw) >= 8
+            if best is None or stamp > best["stamp"]:
+                best = {"agency": agency, "id": aid, "stamp": stamp,
+                        "shown": raw[:10], "exact": exact,
+                        "record": record}
+    if not best:
+        return None
+
+    field_for = {"G-BA": "comparator_gba", "NICE": "comparator_nice",
+                 "HAS": "comparator_has"}[best["agency"]]
+    named, url = [], ""
+    for entry in report.get(field_for) or []:
+        if entry.get("self"):
+            continue
+        for source in entry.get("sources") or []:
+            if str(source.get("id", "")).strip().upper() == best["id"]:
+                text = str(entry.get("comparator", "")).strip()
+                if text and text not in named:
+                    named.append(text)
+                url = url or str(source.get("url") or "")
+    if not named:
+        # The panel shows the top rows only, so an appraisal can be matched
+        # and still not appear among them. Read its own comparator field
+        # rather than reporting that none exists.
+        own = {"G-BA": "comparator_therapy", "NICE": "comparator",
+               "HAS": "comparator"}[best["agency"]]
+        text = " ".join(str(best["record"].get(own, "") or "").split())
+        if text and text.lower() not in ("nan", "none") and not \
+                text.lower().startswith("see nice"):
+            named = [text]
+    best["comparators"] = named
+    best["url"] = url or str(
+        best["record"].get("url" if best["agency"] == "NICE"
+                           else "official_source_url", "") or "")
+    return best
+
+
+def _latest_banner(st, report, data):
+    latest = _latest_appraisal(report, data)
+    if not latest:
+        return
+    record = latest["record"]
+    product = sim.BOILER.sub(
+        "", str(record.get("generic_name", ""))).strip()
+    product = " ".join(product.split())
+    when = latest["shown"] if latest["exact"] else f"{latest['shown']} (year only)"
+    head = (f"**Most recent appraisal matched** — {latest['agency']} "
+            f"{latest['id']}, {when}")
+    if product:
+        head += f" · {product}"
+    body = []
+    if latest["comparators"]:
+        body.append("**Comparator required:** "
+                    + "; ".join(latest["comparators"][:4]))
+    else:
+        body.append("_No comparator could be extracted from this one._")
+    if latest["url"]:
+        body.append(f"[Open the document \u2197]({latest['url']})")
+    st.info(head + "  \n" + "  \n".join(body))
+
 
 
 def _matched_records(st, report, data, agency, key, open_it=False):
@@ -663,6 +749,8 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             st.caption("The population box changed nothing: no agency's "
                        "indications could be separated on those terms, so "
                        "every record is still shown.")
+
+    _latest_banner(st, report, data)
 
     counts = report["counts"]
     tiles = st.columns(4)
