@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09c"
+PANEL_BUILD = "2026-12-09d"
 
 try:
     import translate_live
@@ -617,7 +617,9 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             display, hide_index=True, width="stretch",
             column_config=_source_config(st, label),
             on_select="rerun", selection_mode="single-row",
-            key=f"w_{key}_tbl_{abs(hash(title)) % 100000}")
+            # Deterministic: Python randomises hash() per process, so a
+            # key built from it is a different widget after every restart.
+            key=f"w_{key}_tbl_{field}")
         _row_sources(st, raw, chosen, label, page_only,
                      data, field)
         _every_source(st, raw, title)
