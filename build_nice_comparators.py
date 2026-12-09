@@ -225,7 +225,8 @@ def main():
 
     import divergence as dv
     import pico_simulator as sim
-    from extract_nice_comparators import (comparators_in, intervention_set,
+    from extract_nice_comparators import (basis_of, blocks, cite,
+                                           comparators_in, intervention_set,
                                            sentences)
 
     data = sim.load()
@@ -258,19 +259,24 @@ def main():
     for i, aid in enumerate(targets, 1):
         own = intervention_set(pairs[aid])
         positive, negative, quotes, where = Counter(), Counter(), {}, {}
+        section = {}
         for url, page in chapters_for(aid, args.cache, args.pause, log):
-            for sentence in sentences(body_of(page) or page):
-                good, bad = comparators_in(sentence, own, known)
-                for name in good:
-                    positive[name] += 1
-                    quotes.setdefault(name, sentence[:400])
-                    where.setdefault(name, url)
-                for name in bad:
-                    negative[name] += 1
+            for number, heading, body in blocks(body_of(page) or page):
+                for sentence in sentences(body):
+                    good, bad = comparators_in(sentence, own, known)
+                    for name in good:
+                        positive[name] += 1
+                        quotes.setdefault(name, sentence[:400])
+                        where.setdefault(name, url)
+                        section.setdefault(name, cite(number, heading))
+                    for name in bad:
+                        negative[name] += 1
         if positive:
             out[aid] = [{"comparator": name,
                          "mentions": n,
                          "ruled_out": int(negative.get(name, 0)),
+                         "basis": basis_of(quotes.get(name, "")),
+                         "section": section.get(name, ""),
                          "quote": quotes.get(name, ""),
                          "url": where.get(name, "")}
                         for name, n in positive.most_common()]

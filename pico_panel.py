@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09b"
+PANEL_BUILD = "2026-12-09c"
 
 try:
     import translate_live
@@ -155,12 +155,31 @@ def _source_config(st, label):
     }
 
 
-def _row_sources(st, rows, event, label, page_only):
-    """Every appraisal behind the clicked row, each with its own link.
+AGENCY_FIELDS = {
+    "comparator_nice": ("nice", "decision_simple", "Decision", "indication"),
+    "comparator_gba": ("gba", "benefit_extent", "Added benefit",
+                       "appraised_indication"),
+    "comparator_has": ("has", "SMR_rating", "SMR", "indication"),
+}
 
-    The Appraisals cell shows three and then "+9", and a dataframe cell can
-    hold only one link, so the other nine were visible as a number and
-    unreachable. Clicking the row lists them all."""
+
+def _lookup(frame, ids):
+    """One row per appraisal id, in the order given."""
+    if frame is None or "appraisal_id" not in frame.columns:
+        return {}
+    keyed = frame.copy()
+    keyed["_k"] = keyed["appraisal_id"].astype(str).str.strip().str.upper()
+    keyed = keyed[keyed["_k"].isin({str(i).strip().upper() for i in ids})]
+    return {k: g.iloc[0] for k, g in keyed.groupby("_k")}
+
+
+def _row_sources(st, rows, event, label, page_only, data, field):
+    """Every appraisal behind the clicked row, as a table.
+
+    The Appraisals cell shows three then "+9", and a dataframe cell holds one
+    link, so the rest were a number you could not reach. Twelve links is no
+    better than nine hidden ones, so this joins each appraisal to what it
+    decided, for which product, and where in the document it says so."""
     try:
         picked = list(event.selection.rows)
     except Exception:
@@ -178,25 +197,67 @@ def _row_sources(st, rows, event, label, page_only):
     if not sources:
         st.caption("No source documents recorded for that row.")
         return
-    st.markdown(f"**{row.get('comparator', label)}** — "
-                f"{len(sources)} appraisal(s)")
-    seen = set()
+
+    key, decision_col, decision_label, indication_col = AGENCY_FIELDS.get(
+        field, ("nice", "decision_simple", "Decision", "indication"))
+    frame = (data or {}).get(key)
+    ids, seen = [], set()
     for source in sources:
-        aid = source.get("id")
-        if aid in seen:
+        aid = str(source.get("id")).strip().upper()
+        if aid not in seen:
+            seen.add(aid)
+            ids.append(aid)
+    found = _lookup(frame, ids)
+    extracted = (data or {}).get("nice_extracted") or {}
+    comparator = row.get("comparator", "")
+
+    table = []
+    for source in sources:
+        aid = str(source.get("id")).strip().upper()
+        if aid in {t["Appraisal"] for t in table}:
             continue
-        seen.add(aid)
-        url, page = source.get("url"), source.get("page")
-        where = f" — page {int(page)}" if page else ""
-        if url:
-            st.markdown(f"- [{aid}]({url}){where}")
-        else:
-            st.markdown(f"- {aid}{where} — no document link recorded")
-    missing = int(row.get("appraisals", len(sources))) - len(seen)
+        record = found.get(aid)
+        detail = {}
+        for item in (extracted.get(aid) or []):
+            if str(item.get("comparator", "")) == str(comparator):
+                detail = item
+                break
+        page = source.get("page")
+        where = detail.get("section") or (f"page {int(page)}" if page else "")
+        table.append({
+            "Appraisal": aid,
+            "Product": sim.BOILER.sub(
+                "", str(record.get("generic_name", ""))).strip()
+            if record is not None else "",
+            "Indication": str(record.get(indication_col, "")) if record is
+            not None else "",
+            decision_label: str(record.get(decision_col, "")) if record is
+            not None else "",
+            "Basis": detail.get("basis", ""),
+            "Where it says so": where,
+            "What it says": detail.get("quote") or source.get("passage", ""),
+            "Source": source.get("url", ""),
+        })
+
+    st.markdown(f"**{comparator}** — {len(table)} appraisal(s)")
+    st.dataframe(
+        pd.DataFrame(table), hide_index=True, width="stretch",
+        column_config={
+            "Source": st.column_config.LinkColumn("Source",
+                                                  display_text="Open \u2197"),
+            "What it says": st.column_config.TextColumn("What it says",
+                                                        width="large"),
+            "Indication": st.column_config.TextColumn("Indication",
+                                                      width="medium"),
+            "Basis": st.column_config.TextColumn(
+                "Basis", help="Whether the agency designated this comparator "
+                              "in scope, saw trial evidence against it, or "
+                              "modelled against it."),
+        })
+    missing = int(row.get("appraisals", len(table))) - len(table)
     if missing > 0:
         st.caption(f"{missing} further appraisal(s) counted in Times but "
                    "carrying no source record.")
-
 
 
 def _every_source(st, rows, title):
@@ -505,12 +566,12 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         rows = report.get(field)
         if not rows:
             continue
-        built.append((title, label, rows) + _cited(rows, "comparator",
-                                                   label, page_only))
+        built.append((title, label, rows, field) + _cited(
+            rows, "comparator", label, page_only))
 
     status = {}
     mapping = _englished(
-        st, [pop_frame] + [b[3] for b in built],
+        st, [pop_frame] + [b[4] for b in built],
         ["Patient subgroup", "Comparator", "On that page"], status)
     english_on = (translate_live is not None
                   and translate_live.wants_english(st))
@@ -540,7 +601,7 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                          column_config=_source_config(st, "Patient subgroup"))
 
     shown_any = False
-    for title, label, raw, frame, ignored, hidden in built:
+    for title, label, raw, field, frame, ignored, hidden in built:
         if frame is None:
             if hidden:
                 shown_any = True
@@ -557,7 +618,8 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             column_config=_source_config(st, label),
             on_select="rerun", selection_mode="single-row",
             key=f"w_{key}_tbl_{abs(hash(title)) % 100000}")
-        _row_sources(st, raw, chosen, label, page_only)
+        _row_sources(st, raw, chosen, label, page_only,
+                     data, field)
         _every_source(st, raw, title)
         notes = []
         if ignored:

@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 11
+SCHEMA = 12
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -470,7 +470,15 @@ def narrow(frame, column, phrase, floor=0.5, common=0.6):
     telling = {w for w, df in frequency.items() if 0 < df <= common * n}
     if not telling:
         return frame, False
-    scores = have.map(lambda row: len(telling & row) / len(telling))
+    # Weighted by rarity, not counted equally. "moderate to severe plaque
+    # psoriasis" has four terms, and two of them are severity words shared
+    # with every other moderate-to-severe indication: counted equally, a
+    # rheumatoid arthritis appraisal matches two of four and clears a
+    # one-half floor on no disease term at all.
+    weight = {w: 1.0 / frequency[w] for w in telling}
+    total = sum(weight.values())
+    scores = have.map(
+        lambda row: sum(weight[w] for w in telling & row) / total)
     kept = frame[scores >= floor]
     if kept.empty or len(kept) == n:
         return frame, False

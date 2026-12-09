@@ -151,6 +151,40 @@ def owners(blob):
     return index
 
 
+SECTION = re.compile(r"(?:^|\n|\s)(\d{1,2}\.\d{1,3})(?=\s)")
+HEADING_LINE = re.compile(r"^[A-Z][^.\n]{6,80}$")
+
+
+def blocks(text):
+    """(section number, heading, body) for a chapter.
+
+    NICE numbers every paragraph - 3.2, 3.11 - under a named heading such as
+    "Cost effectiveness". Carrying both means a quote can be cited the way a
+    reader would cite it rather than as an anonymous sentence."""
+    body = str(text or "")
+    marks = list(SECTION.finditer(body))
+    if not marks:
+        yield "", "", body
+        return
+    heading = ""
+    for i, mark in enumerate(marks):
+        start = mark.end()
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(body)
+        before = body[:mark.start()]
+        for line in reversed(before.split("\n")[-6:]):
+            line = line.strip()
+            if line and HEADING_LINE.match(line) and not SECTION.search(line):
+                heading = line
+                break
+        yield mark.group(1), heading, body[start:end]
+
+
+def cite(number, heading):
+    """How a reader would refer to it: "Cost effectiveness 3.2"."""
+    parts = [p for p in (heading.strip(), number.strip()) if p]
+    return " ".join(parts)
+
+
 def sentences(text):
     return [s.strip() for s in SENTENCE.split(text.translate(DASH))
             if len(s.strip()) > 30]
@@ -206,6 +240,36 @@ CLASS = re.compile(
     r"(?:inhibitors?|antagonists?|agonists?|blockers?|analogues?|"
     r"immunotherapy|chemotherapy|radiotherapy|endocrine\s+therapy|"
     r"biologics?|corticosteroids?|regimens?))\b")
+
+
+# What the comparator was being used FOR. An agency routinely designates one
+# comparator in scope, sees trial evidence against another, and accepts an
+# economic model against a third; reporting them in one undivided list is a
+# standard way to misread a precedent.
+ECONOMIC = re.compile(
+    r"\b(?:ICER|cost[- ]effectiv\w*|incremental cost|QALY|economic model|"
+    r"base case|cost per|list price|budget impact|cost comparison)\b", re.I)
+CLINICAL = re.compile(
+    r"\b(?:hazard ratio|confidence interval|trial|randomis\w+|"
+    r"progression[- ]free|overall survival|response rate|head[- ]to[- ]head|"
+    r"indirect treatment comparison|network meta|efficacy)\b", re.I)
+IN_SCOPE = re.compile(
+    r"\b(?:scope|relevant comparators?|appropriate comparators?|"
+    r"comparators? for this (?:evaluation|appraisal))\b", re.I)
+
+
+def basis_of(quote):
+    """scope, clinical, economic, or unclear - from the sentence it came
+    from. Scope wins: a sentence that designates the comparator says what
+    the agency required, which is the question a precedent search asks."""
+    text = str(quote or "")
+    if IN_SCOPE.search(text):
+        return "scope"
+    if ECONOMIC.search(text):
+        return "economic"
+    if CLINICAL.search(text):
+        return "clinical"
+    return "unclear"
 
 
 def surface_forms(span, stems):
