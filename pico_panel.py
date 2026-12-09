@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09h"
+PANEL_BUILD = "2026-12-09i"
 
 try:
     import translate_live
@@ -795,3 +795,6 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
 
     st.caption(CAVEAT)
     _feedback(st, "pico panel", "pico_panel", "Was this useful?")
+    # Returned so a caller can ground a chat in what this search actually
+    # produced, rather than asking a model to guess at an empty table.
+    return report
