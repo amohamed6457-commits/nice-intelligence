@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09k"
+PANEL_BUILD = "2026-12-09l"
 
 try:
     import translate_live
@@ -173,7 +173,7 @@ def _lookup(frame, ids):
     return {k: g.iloc[0] for k, g in keyed.groupby("_k")}
 
 
-def _matched_records(st, report, data, agency, key):
+def _matched_records(st, report, data, agency, key, open_it=False):
     """The appraisals an agency matched, listed even when no comparator
     could be extracted from them.
 
@@ -213,8 +213,10 @@ def _matched_records(st, report, data, agency, key):
             "Verdict": clean(record.get(verdict_col, "")),
             "Source": clean(record.get(url_col, "")),
         })
-    with st.expander(f"The {len(rows)} {agency} appraisal(s) this matched",
-                     expanded=False):
+    title = f"The {len(rows)} {agency} appraisal(s) this matched"
+    if open_it:
+        title += " — no comparator could be extracted from these"
+    with st.expander(title, expanded=open_it):
         st.dataframe(
             pd.DataFrame(rows), hide_index=True, width="stretch",
             column_config={
@@ -805,8 +807,14 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
     if not shown_any:
         st.caption("No comparator was recorded for the matched appraisals.")
 
+    # Opened by default where that agency produced no comparator rows: the
+    # records are the only thing left to show, so hiding them behind a
+    # closed expander leaves a count tile pointing at nothing.
+    empty = {"G-BA": not (report.get("comparator_gba") or []),
+             "NICE": not (report.get("comparator_nice") or []),
+             "HAS": not (report.get("comparator_has") or [])}
     for agency in ("G-BA", "NICE", "HAS"):
-        _matched_records(st, report, data, agency, key)
+        _matched_records(st, report, data, agency, key, empty[agency])
 
     has_note = report.get("has_source")
     if has_note and not (report.get("comparator_has") or []):
