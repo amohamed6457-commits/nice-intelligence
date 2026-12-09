@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09a"
+PANEL_BUILD = "2026-12-09b"
 
 try:
     import translate_live
@@ -153,6 +153,50 @@ def _source_config(st, label):
             "Source", display_text="open",
             help="Opens the source for the first appraisal listed."),
     }
+
+
+def _row_sources(st, rows, event, label, page_only):
+    """Every appraisal behind the clicked row, each with its own link.
+
+    The Appraisals cell shows three and then "+9", and a dataframe cell can
+    hold only one link, so the other nine were visible as a number and
+    unreachable. Clicking the row lists them all."""
+    try:
+        picked = list(event.selection.rows)
+    except Exception:
+        return
+    if not picked:
+        return
+    live = [r for r in rows if not r.get("self")]
+    if page_only:
+        live = [r for r in live if r.get("page_cited")]
+    at = picked[0]
+    if at >= len(live):
+        return
+    row = live[at]
+    sources = [s for s in (row.get("sources") or []) if s.get("id")]
+    if not sources:
+        st.caption("No source documents recorded for that row.")
+        return
+    st.markdown(f"**{row.get('comparator', label)}** — "
+                f"{len(sources)} appraisal(s)")
+    seen = set()
+    for source in sources:
+        aid = source.get("id")
+        if aid in seen:
+            continue
+        seen.add(aid)
+        url, page = source.get("url"), source.get("page")
+        where = f" — page {int(page)}" if page else ""
+        if url:
+            st.markdown(f"- [{aid}]({url}){where}")
+        else:
+            st.markdown(f"- {aid}{where} — no document link recorded")
+    missing = int(row.get("appraisals", len(sources))) - len(seen)
+    if missing > 0:
+        st.caption(f"{missing} further appraisal(s) counted in Times but "
+                   "carrying no source record.")
+
 
 
 def _every_source(st, rows, title):
@@ -508,8 +552,12 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         st.markdown(f"**{title}**")
         display = (translate_live.apply_to(frame, [label, "On that page"],
                                            mapping) if mapping else frame)
-        st.dataframe(display, hide_index=True, width="stretch",
-                     column_config=_source_config(st, label))
+        chosen = st.dataframe(
+            display, hide_index=True, width="stretch",
+            column_config=_source_config(st, label),
+            on_select="rerun", selection_mode="single-row",
+            key=f"w_{key}_tbl_{abs(hash(title)) % 100000}")
+        _row_sources(st, raw, chosen, label, page_only)
         _every_source(st, raw, title)
         notes = []
         if ignored:
