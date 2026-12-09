@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 10
+SCHEMA = 11
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -512,6 +512,83 @@ def _nice_pairs(rows, extracted):
     return pairs, covered
 
 
+CLASS_SPLIT = re.compile(r"[,;/]| and | or |\n")
+CLASS_NOISE = re.compile(
+    r"\b(?:any|all|systemic|targeted|synthetic|therapy|therapies|agent|"
+    r"agents|drug|drugs|treatment|inhibitors?|pathway|class|biologics?|"
+    r"biological)\b", re.I)
+
+
+def class_labels(data):
+    """The mechanism vocabulary NICE records, which is populated on every
+    row and written in the words people actually use for a drug class."""
+    frame = data.get("nice")
+    if frame is None or "mechanism_of_action" not in frame:
+        return []
+    out = set()
+    for value in frame["mechanism_of_action"]:
+        text = str(value or "").strip()
+        if text and text.lower() != "nan":
+            out.add(text)
+    return sorted(out)
+
+
+def _class_key(text):
+    body = CLASS_NOISE.sub(" ", str(text or "").lower())
+    body = re.sub(r"[^a-z0-9]+", " ", body)
+    return {w for w in body.split() if len(w) > 1}
+
+
+def classes_in(data, phrase):
+    """Mechanism labels a free-text intervention description refers to.
+
+    "TNF inhibitors, IL-17, IL-23 and IL-12/23 inhibitors, PDE4 inhibitors,
+    TYK2 inhibitors, JAK inhibitors" is how a protocol states an
+    intervention, and it names six classes at once. Each fragment is matched
+    against the vocabulary separately, so one unrecognised fragment does not
+    sink the rest."""
+    vocabulary = class_labels(data)
+    if not vocabulary:
+        return []
+    keyed = [(label, _class_key(label)) for label in vocabulary]
+    matched = []
+    for fragment in CLASS_SPLIT.split(str(phrase or "")):
+        wanted = _class_key(fragment)
+        if not wanted:
+            continue
+        for label, key in keyed:
+            if key and key <= wanted and label not in matched:
+                matched.append(label)
+    return matched
+
+
+def molecules_in_classes(data, labels):
+    """Every molecule NICE has assessed under these mechanisms.
+
+    Matching is by molecule only. Widening it by the ATC codes those
+    molecules carry looked attractive and added 573 wrong rows to HAS - PET
+    imaging agents, CAR-T, factor VIII - because the codes were harvested
+    from combination appraisals that merely shared one molecule with the
+    class."""
+    frame = data.get("nice")
+    if frame is None or not labels:
+        return set()
+    wanted = set(labels)
+    hit = frame[frame["mechanism_of_action"].astype(str).str.strip()
+                .isin(wanted)]
+    found = set()
+    for value in hit.get("molecule_set", []):
+        found |= (value or set())
+    return found
+
+
+def _by_class(frame, molecules):
+    if frame is None or frame.empty or not molecules:
+        return frame.iloc[0:0] if frame is not None else None
+    return frame[frame.molecule_set.map(
+        lambda s: bool((s or set()) & molecules))]
+
+
 def _by_molecule(frame, key):
     """Rows naming this molecule anywhere in the product, falling back to
     the old single-key column when a frame predates molecule_set."""
@@ -531,6 +608,20 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
     g_rows = _by_molecule(gba, key) if key else gba.iloc[0:0]
     n_rows = _by_molecule(nice, key) if key else nice.iloc[0:0]
     h_rows = _by_molecule(has, key) if key else has.iloc[0:0]
+
+    if drug and g_rows.empty and n_rows.empty and h_rows.empty:
+        # A protocol states its intervention as a list of drug classes, not
+        # as one molecule. Resolved through NICE's mechanism vocabulary,
+        # which is populated on every row, then matched across all three.
+        labels = classes_in(data, drug)
+        in_class = molecules_in_classes(data, labels)
+        if in_class:
+            g_rows = _by_class(gba, in_class)
+            n_rows = _by_class(nice, in_class)
+            h_rows = _by_class(has, in_class)
+            report["mode"] = "class"
+            report["classes"] = {"matched": labels,
+                                 "molecules": len(in_class)}
 
     if population and str(population).strip():
         # Narrowing happens before anything is counted, so a molecule

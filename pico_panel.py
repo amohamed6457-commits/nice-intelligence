@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-08a"
+PANEL_BUILD = "2026-12-09a"
 
 try:
     import translate_live
@@ -351,9 +351,17 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
 
     drug_seed, condition_seed = seed_from(results, query)
     left, right = st.columns(2)
-    drug = left.text_input("Molecule", value=drug_seed,
+    drug = left.text_input("Molecule or drug class", value=drug_seed,
                            key=f"w_{key}_drug",
-                           placeholder="e.g. pembrolizumab")
+                           placeholder="e.g. pembrolizumab, or TNF and "
+                                       "IL-17 inhibitors",
+                           help="A molecule name, or an intervention stated "
+                                "as drug classes the way a protocol writes "
+                                "it — \"TNF inhibitors, IL-17, IL-23 and "
+                                "IL-12/23 inhibitors, PDE4, TYK2, JAK\". "
+                                "Classes are resolved through the mechanism "
+                                "recorded on every NICE appraisal, then "
+                                "matched across all three agencies.")
     condition = right.text_input("Indication", value=condition_seed,
                                  key=f"w_{key}_condition",
                                  placeholder="e.g. advanced renal cell carcinoma")
@@ -382,6 +390,13 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
     except Exception as exc:
         st.warning(f"Could not build a PICO profile: {type(exc).__name__}")
         return
+
+    classes = report.get("classes")
+    if classes and classes.get("matched"):
+        st.caption("Read as a drug class search: "
+                   + ", ".join(classes["matched"])
+                   + f" — {classes['molecules']} molecules across the three "
+                     "agencies.")
 
     narrowing = report.get("population_filter")
     if narrowing:
