@@ -29,6 +29,71 @@ TRACE_COLUMNS = ["From your row", "Asked as"]
 TERMINATED = re.compile(r"terminat|withdraw|suspend|superseded|replaced",
                         re.I)
 
+# The three agencies say different things, so the filter groups outcomes by
+# what they mean commercially rather than listing every raw value. The raw
+# value always stays in the Agency decision column; this only decides what
+# is shown.
+OUTCOME_GROUPS = ("Positive", "Restricted", "Negative", "Terminated")
+
+OUTCOME_HELP = {
+    "Positive": "NICE recommended; G-BA any added benefit; HAS ASMR I-IV",
+    "Restricted": "NICE optimised, managed access or only in research; "
+                  "HAS ASMR V, reimbursed with no added clinical value",
+    "Negative": "NICE not recommended; G-BA no added benefit proven or "
+                "lesser benefit; HAS SMR insuffisant",
+    "Terminated": "Terminated, withdrawn or superseded appraisals",
+}
+
+_POSITIVE_NICE = re.compile(r"^recommended", re.I)
+_RESTRICTED_NICE = re.compile(r"optimis|managed access|only in research",
+                              re.I)
+_NEGATIVE_NICE = re.compile(r"not\s+recommended", re.I)
+_POSITIVE_GBA = re.compile(r"added benefit", re.I)
+_NEGATIVE_GBA = re.compile(r"no added benefit|lesser benefit", re.I)
+_ASMR = re.compile(r"asmr\s*(i{1,3}|iv|v)\b", re.I)
+
+
+def _groups_of(decisions, item):
+    key = (item["agency"], re.sub(r"[^A-Za-z0-9]+", "", item["id"]).upper())
+    return outcome_groups(item["agency"], decisions.get(key, ""))
+
+
+def outcome_groups(agency, decision):
+    """Which outcome groups a decision falls in - possibly more than one.
+
+    A G-BA resolution carrying "Considerable added benefit; No added
+    benefit proven" across its subgroups genuinely is both, and collapsing
+    it to one would hide the subgroup split that makes it interesting."""
+    text = str(decision or "")
+    if not text.strip():
+        return set()
+    found = set()
+    if TERMINATED.search(text):
+        found.add("Terminated")
+    if agency == "NICE":
+        if _NEGATIVE_NICE.search(text):
+            found.add("Negative")
+        elif _POSITIVE_NICE.search(text):
+            found.add("Positive")
+        if _RESTRICTED_NICE.search(text):
+            found.add("Restricted")
+    elif agency == "G-BA":
+        if _NEGATIVE_GBA.search(text):
+            found.add("Negative")
+        # Checked after the negative test and on the remaining text, so
+        # that "No added benefit proven" is not also read as positive.
+        if _POSITIVE_GBA.search(_NEGATIVE_GBA.sub("", text)):
+            found.add("Positive")
+    else:
+        if re.search(r"smr\s+insuffisant", text, re.I):
+            found.add("Negative")
+        for grade in _ASMR.findall(text):
+            if grade.upper() == "V":
+                found.add("Restricted")
+            else:
+                found.add("Positive")
+    return found
+
 DECISIONS = ["Include",
              "Exclude: population",
              "Exclude: intervention",
@@ -332,7 +397,7 @@ def _ask(data, comparators, molecule, indication, population, top, memo):
 
 def screen(data, comparators, frame, mapping, population="", top=8,
            allow_analogue=False, max_per_row=40, agencies=None,
-           comparator_contains="", default_indication=""):
+           comparator_contains="", default_indication="", outcomes=None):
     """Screen an uploaded list against the three agencies.
 
     Returns matched rows in the screening-sheet shape and, separately,
@@ -342,6 +407,7 @@ def screen(data, comparators, frame, mapping, population="", top=8,
     cover, or it will read 28 results as complete."""
     index = _record_index(data)
     decisions = _decision_index(data)
+    wanted_outcomes = set(outcomes or OUTCOME_GROUPS)
     rows, unmatched, memo = [], [], {}
     counter = 0
     emitted = set()
@@ -454,6 +520,13 @@ def screen(data, comparators, frame, mapping, population="", top=8,
         if needle:
             found = [f for f in found
                      if any(needle in c.lower() for c in f["comparators"])]
+        if wanted_outcomes != set(OUTCOME_GROUPS):
+            # An appraisal with no recorded decision is kept rather than
+            # dropped: the filter is about outcomes, and "not recorded" is
+            # not an outcome. Dropping it would hide records silently.
+            found = [f for f in found
+                     if not _groups_of(decisions, f)
+                     or (_groups_of(decisions, f) & wanted_outcomes)]
         if before_filters and not found:
             # Separated from a genuine miss: the corpus had something, the
             # filters excluded it. Reporting both the same way would make a
@@ -463,6 +536,8 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 bits.append("agency filter")
             if needle:
                 bits.append(f"comparator filter {comparator_contains!r}")
+            if wanted_outcomes != set(OUTCOME_GROUPS):
+                bits.append("outcome filter")
             unmatched.append({
                 "Row": line, "Asked as": asked,
                 "Why": f"{before_filters} appraisal(s) found, all excluded "
@@ -660,6 +735,14 @@ def render(st, data, comparators, key="batch"):
     chosen = [name for name, column in zip(ALL_AGENCIES, boxes)
               if column.checkbox(name, value=True,
                                  key=f"w_{key}_agency_{name}")]
+
+    st.caption("Outcome")
+    outcome_boxes = st.columns(4)
+    wanted_outcomes = [name for name, column
+                       in zip(OUTCOME_GROUPS, outcome_boxes)
+                       if column.checkbox(name, value=True,
+                                          key=f"w_{key}_outcome_{name}",
+                                          help=OUTCOME_HELP[name])]
     analogue = st.checkbox(
         "Also return similar products where a molecule has no appraisal of "
         "its own", value=False, key=f"w_{key}_analogue",
@@ -669,6 +752,9 @@ def render(st, data, comparators, key="batch"):
 
     if not chosen:
         st.info("Tick at least one agency.")
+        return
+    if not wanted_outcomes:
+        st.info("Tick at least one outcome.")
         return
     if not (mapping.get("molecule") or mapping.get("appraisal_id")):
         st.info("No column in that file looks like molecules or appraisal "
@@ -685,7 +771,8 @@ def render(st, data, comparators, key="batch"):
                         population=population, allow_analogue=analogue,
                         agencies=chosen,
                         comparator_contains=comparator_contains,
-                        default_indication=indication)
+                        default_indication=indication,
+                        outcomes=wanted_outcomes)
 
     stats = result["stats"]
     a, b, c = st.columns(3)
