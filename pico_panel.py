@@ -752,8 +752,11 @@ def _allowed(st, drug, condition, key):
     with left:
         if booking is not None and getattr(booking, "configured",
                                            lambda: False)():
+            # Not a "w_" key: app3 re-writes those on every run and
+            # Streamlit refuses that on a button, which is what broke the
+            # PICO chat input.
             booking.button(st, label="Ask about pilot access",
-                           key="w_pico_booking")
+                           key="pico_booking")
     with right:
         search_limiter.unlock_box(st, key="pico")
     _feedback(st, "pico limit reached", "pico_limit",

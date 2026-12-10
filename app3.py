@@ -378,6 +378,15 @@ except Exception:
     pico_panel = None
     _PICO_READY = False
 
+# Batch screening of an uploaded list. Depends on the PICO engine, so it is
+# only offered when that loaded.
+try:
+    import batch_screen
+    _BATCH_READY = _PICO_READY and hasattr(batch_screen, "render")
+except Exception:
+    batch_screen = None
+    _BATCH_READY = False
+
 
 # --- Visitor sign-in (optional) ----------------------------------------
 # Renders before anything else and stops the script until the visitor says
@@ -3727,17 +3736,39 @@ def render_pico_page():
                      st.session_state.get("_pico_last_report"))
 
 
+def render_batch_page():
+    """Screen a whole uploaded list rather than one molecule at a time."""
+    if not _BATCH_READY:
+        st.warning("Batch screening is not deployed in this build.")
+        return
+    version = data_version()
+    try:
+        schema = getattr(_pico_sim, "SCHEMA", 0)
+        data = load_pico_data(version, schema)
+        comparators = load_pico_comparators(version, schema)
+    except Exception as exc:
+        st.warning(f"Could not load the data: {type(exc).__name__}: {exc}")
+        return
+    batch_screen.render(st, data, comparators)
+
+
 def render_view_switcher():
     """Chooses between browsing one agency and the cross-agency PICO view."""
     st.sidebar.title("\U0001F9ED View")
     options = ["Browse by HTA body"]
     if _PICO_READY:
         options.append("\U0001F3AF PICO precedent")
+    if _BATCH_READY:
+        options.append("\U0001F4C4 Screen a list")
     choice = st.sidebar.radio("View", options, key="w_top_view",
                               label_visibility="collapsed")
     if choice.endswith("PICO precedent"):
         st.sidebar.caption("All three agencies at once. Give it a molecule, "
                            "or an indication to find analogues by.")
+    elif choice.endswith("Screen a list"):
+        st.sidebar.caption("Upload a CSV or Excel list of molecules or "
+                           "appraisal IDs and screen the whole list at "
+                           "once.")
     st.sidebar.divider()
     return choice
 
@@ -4922,8 +4953,12 @@ def render_agency_view(agency):
 # the original script; the other agencies render their own page and stop the
 # run here, so none of the NICE code executes for them.
 
-if render_view_switcher().endswith("PICO precedent"):
+_VIEW = render_view_switcher()
+if _VIEW.endswith("PICO precedent"):
     render_pico_page()
+    st.stop()
+if _VIEW.endswith("Screen a list"):
+    render_batch_page()
     st.stop()
 
 HTA_BODY = render_agency_switcher()

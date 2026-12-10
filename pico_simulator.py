@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 16
+SCHEMA = 17
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -508,6 +508,36 @@ def population_tokens(text):
             if w not in POP_STOP}
 
 
+# Words that describe a disease without identifying one. They carry real
+# weight alongside a specific term, but on their own they cannot say which
+# indication a record is about, and rarity weighting makes them dangerous:
+# among German records, the English gloss "cancer" is rare, so it scores
+# high, and "non-small cell lung cancer" then matches a colorectal
+# appraisal whose text happens to carry an English translation.
+GENERIC_DISEASE = {
+    "cancer", "cancers", "cancerous", "carcinoma", "carcinomas", "karzinom",
+    "karzinoms", "karzinome", "krebs", "tumour", "tumours", "tumor",
+    "tumors", "tumeur", "tumeurs", "neoplasm", "neoplasms", "malignant",
+    "malignancy", "malignancies", "advanced", "metastatic", "metastatique",
+    "metastasiert", "metastasierenden", "locally", "unresectable", "solid",
+    "cell", "cells", "cellule", "cellules", "small", "large",
+}
+# Severity and line-of-therapy words are deliberately NOT here. They say
+# nothing about which disease, but they are exactly what separates one
+# appraisal of a molecule from another, which is what narrowing is for.
+
+
+def _identifying(group):
+    """True when a concept can say which indication a record is about.
+
+    A concept family (lung and its French and German equivalents) always
+    can. A lone word can, unless it is one of the generic disease words
+    above."""
+    if len(group) > 1:
+        return True
+    return next(iter(group)) not in GENERIC_DISEASE
+
+
 def narrow(frame, column, phrase, floor=0.5, common=0.6):
     """Keeps the rows whose indication matches the stated population.
 
@@ -528,6 +558,15 @@ def narrow(frame, column, phrase, floor=0.5, common=0.6):
             scored.append((group, 1.0 / df))
     if not scored:
         return frame, False
+    # Scored on the concepts that identify an indication, and on those
+    # alone. Rarity weighting runs backwards across languages otherwise:
+    # among 61 German pembrolizumab records the disease term appears in the
+    # 7 that are about it, while an incidental English gloss appears in 3,
+    # so the gloss outweighs the disease and the lung rows score 0.10
+    # against a floor of 0.50. Generic words cannot rescue a record and no
+    # longer sit in the denominator dragging the real match under it.
+    specific = [(g, w) for g, w in scored if _identifying(g)]
+    scored = specific or scored
     total = sum(w for _, w in scored)
     scores = have.map(lambda row: sum(
         w for group, w in scored if group & row) / total)
