@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 15
+SCHEMA = 16
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -195,6 +195,10 @@ def tally(pairs, drug=None, top=10, field="comparator"):
                                 "page": detail.get("page"),
                                 "match": detail.get("match"),
                                 "passage": detail.get("passage", ""),
+                                # Which source it came from, so the panel
+                                # can distinguish the agency's own
+                                # comparison from the trial's.
+                                "basis": detail.get("basis", ""),
                                 "reason": detail.get("reason", "")}
     rows = []
     for key, n in counts.most_common():
@@ -202,6 +206,7 @@ def tally(pairs, drug=None, top=10, field="comparator"):
         seen = sources.get(key, {})
         cited = [{"id": a, "url": v["url"], "page": v.get("page"),
                   "match": v.get("match"), "passage": v.get("passage", ""),
+                "basis": v.get("basis", ""),
                   "reason": v.get("reason", "")}
                  for a, v in list(seen.items())[:12]]
         cited.sort(key=lambda c: (c.get("page") is None,
@@ -628,6 +633,12 @@ FR_JUNK = re.compile(
     r"r[ée]sultats?|comparateur|placebo\s*$)", re.I)
 
 
+# Sentence a comparator was read from, and which source it came from,
+# keyed by appraisal then comparator.
+QUOTES = {}
+BASIS = {}
+
+
 def french_comparator(text):
     """Comparators named in a HAS opinion's own SMR/ASMR sentence."""
     out = []
@@ -640,6 +651,19 @@ def french_comparator(text):
             continue
         if phrase not in out:
             out.append(phrase)
+    return out
+
+
+def french_quotes(text, names):
+    """The sentence each comparator was read from, so a HAS row can be
+    checked rather than taken on trust."""
+    body = " ".join(str(text or "").split())
+    out = {}
+    for name in names:
+        spot = body.lower().find(name.lower()[:28])
+        if spot < 0:
+            continue
+        out[name] = body[max(0, spot - 170):spot + len(name) + 60].strip()
     return out
 
 
@@ -665,15 +689,27 @@ def french_comparators(frame):
         bucket = out.setdefault(key, Counter())
         for name in found:
             bucket[name] += 1
+        QUOTES.setdefault(key, {}).update(french_quotes(body, found))
     return out
 
 
 def merged_has_comparators(extracted, frame):
     """Endpoint-derived comparators first, opinion-text ones filling the
-    gaps. Neither source alone reaches most of the corpus."""
+    gaps. Neither source alone reaches most of the corpus.
+
+    BASIS records which source each came from: the endpoint extraction
+    reads trial sections, so its comparators are what the study compared
+    against; the ASMR sentence is the committee's own comparison. Measured
+    at 33% and 95% agency-required respectively, so the distinction is not
+    cosmetic."""
     merged = {k: Counter(v) for k, v in (extracted or {}).items()}
+    for key, counts in (extracted or {}).items():
+        for name in counts:
+            BASIS.setdefault(key, {})[name] = "clinical (trial section)"
     for key, counts in french_comparators(frame).items():
         merged.setdefault(key, Counter()).update(counts)
+        for name in counts:
+            BASIS.setdefault(key, {})[name] = "agency conclusion (ASMR)"
     return merged
 
 
@@ -874,8 +910,11 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
             norm = re.sub(r"[^A-Za-z0-9]+", "", aid).upper()
             link = docs.get(aid) or urls.get(aid, "")
             for comp, n in comparators.get(norm, {}).items():
+                detail = {"passage": (QUOTES.get(norm) or {}).get(comp, ""),
+                          "basis": (BASIS.get(norm) or {}).get(comp, ""),
+                          "match": float(n)}
                 for _ in range(n):
-                    pairs.append((comp, aid, link, False))
+                    pairs.append((comp, aid, link, detail))
         # Three different reasons produce an empty HAS table and they need
         # different answers: the endpoint file absent, the file present but
         # not covering these appraisals, or no comparator named in them.

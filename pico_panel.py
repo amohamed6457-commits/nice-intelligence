@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-09n"
+PANEL_BUILD = "2026-12-10a"
 
 try:
     import translate_live
@@ -386,6 +386,7 @@ def _population_detail(st, rows, event, data, page_only):
 
 
 def _row_sources(st, rows, event, label, page_only, data, field):
+    agency = FIELD_AGENCY.get(field, "NICE")
     """Every appraisal behind the clicked row, as a table.
 
     The Appraisals cell shows three then "+9", and a dataframe cell holds one
@@ -436,6 +437,13 @@ def _row_sources(st, rows, event, label, page_only, data, field):
                 break
         page = source.get("page")
         where = detail.get("section") or (f"page {int(page)}" if page else "")
+        # Only NICE has a per-appraisal extraction store; G-BA and HAS carry
+        # their provenance on the source itself, and reading it only from
+        # the NICE store left both of them blank.
+        basis = detail.get("basis") or source.get("basis") or {
+            "G-BA": "designated (zVT)"}.get(agency, "")
+        says = (detail.get("quote") or source.get("passage", "")
+                or source.get("reason", ""))
         table.append({
             "Appraisal": aid,
             "Product": sim.BOILER.sub(
@@ -445,15 +453,22 @@ def _row_sources(st, rows, event, label, page_only, data, field):
             not None else "",
             decision_label: str(record.get(decision_col, "")) if record is
             not None else "",
-            "Basis": detail.get("basis", ""),
+            "Basis": basis,
             "Where it says so": where,
-            "What it says": detail.get("quote") or source.get("passage", ""),
+            "What it says": says,
             "Source": source.get("url", ""),
         })
 
     st.markdown(f"**{comparator}** — {len(table)} appraisal(s)")
+    frame_out = pd.DataFrame(table)
+    note = {}
+    mapping = _englished(st, [frame_out], ["Indication", "What it says"],
+                         note, agency)
+    if mapping:
+        frame_out = translate_live.apply_to(
+            frame_out, ["Indication", "What it says"], mapping)
     st.dataframe(
-        pd.DataFrame(table), hide_index=True, width="stretch",
+        frame_out, hide_index=True, width="stretch",
         column_config={
             "Source": st.column_config.LinkColumn("Source",
                                                   display_text="Open \u2197"),
