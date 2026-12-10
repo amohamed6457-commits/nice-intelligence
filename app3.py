@@ -3736,6 +3736,72 @@ def render_pico_page():
                      st.session_state.get("_pico_last_report"))
 
 
+BATCH_SYSTEM = (
+    "You answer questions about one batch screening run against three HTA "
+    "agencies: NICE (England), the G-BA (Germany) and HAS (France). You are "
+    "given that run's own result state: the appraisals returned with their "
+    "decision, comparator, basis and source, the entries that returned "
+    "nothing with the reason, and the filters in force. Answer only from "
+    "that state. Never invent an appraisal number, a comparator, a decision "
+    "or a figure, and never guess at a record that is not listed. When "
+    "asked why something is missing, quote the recorded reason. You do not "
+    "make eligibility decisions: if asked whether a record should be "
+    "included, say what the record shows and that the screening decision "
+    "is the analyst's."
+)
+
+
+def render_batch_chat(result):
+    """A grounded chat over the batch run that just completed."""
+    st.divider()
+    st.markdown("**Ask about this run**")
+    api_key = _anthropic_api_key()
+    if not api_key:
+        st.info("Chat isn't configured yet — needs an ANTHROPIC_API_KEY in "
+                "this app's Streamlit secrets.")
+        return
+    if not result or not isinstance(result, dict):
+        st.caption("Screen a list above, then ask about what came back.")
+        return
+
+    stats = result.get("stats") or {}
+    signature = json.dumps({"s": stats, "f": result.get("settings")},
+                           sort_keys=True, default=str)
+    if st.session_state.get("_batch_chat_sig") != signature:
+        st.session_state["_batch_chat_sig"] = signature
+        st.session_state["_batch_chat_history"] = []
+    history = st.session_state.get("_batch_chat_history") or []
+
+    for turn in history:
+        with st.chat_message(turn["role"]):
+            st.markdown(turn["content"])
+
+    st.caption("Grounded in this run's own results — what matched, what did "
+               "not and why. It will say when the run does not answer "
+               "something rather than guessing.")
+    # Plain key, never "w_": the loop at the top of this script re-writes
+    # those and Streamlit refuses that on a chat input.
+    question = st.chat_input("e.g. which of these were rejected, and why?",
+                             key="batch_chat_input")
+    if not question:
+        return
+    with st.chat_message("user"):
+        st.markdown(question)
+    with st.chat_message("assistant"):
+        with st.spinner("Reading the run..."):
+            context = batch_screen.chat_context(result,
+                                                result.get("settings"))
+            answer, error = ask_chat(api_key, context, history, question,
+                                     BATCH_SYSTEM)
+        if error:
+            st.warning(error)
+            return
+        st.markdown(answer)
+    st.session_state["_batch_chat_history"] = (
+        history + [{"role": "user", "content": question},
+                   {"role": "assistant", "content": answer}])[-12:]
+
+
 def render_batch_page():
     """Screen a whole uploaded list rather than one molecule at a time."""
     if not _BATCH_READY:
@@ -3749,7 +3815,9 @@ def render_batch_page():
     except Exception as exc:
         st.warning(f"Could not load the data: {type(exc).__name__}: {exc}")
         return
-    batch_screen.render(st, data, comparators)
+    result = batch_screen.render(st, data, comparators)
+    render_batch_chat(result if isinstance(result, dict)
+                      else st.session_state.get("_batch_last_result"))
 
 
 def render_view_switcher():

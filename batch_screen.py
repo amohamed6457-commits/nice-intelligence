@@ -132,9 +132,14 @@ def looks_like_id(value):
     return bool(ID_PATTERN.match(str(value or "").strip()))
 
 
+# "See NICE guidance evidence/committee discussion" is the placeholder on
+# 1,222 of 1,442 NICE rows - the gap the committee-text extraction exists to
+# fill. It is not a comparator and must never reach a screening sheet as
+# one.
 NICE_PLACEHOLDER = re.compile(
-    r"^\s*(?:see\s+(?:the\s+)?(?:scope|guidance)|not\s+(?:stated|reported|"
-    r"specified)|n/?a|none|unknown|tbc)\s*$", re.I)
+    r"^\s*(?:see\s+(?:the\s+)?(?:nice\s+)?(?:scope|guidance|committee)"
+    r"\b.*|not\s+(?:stated|reported|specified)|n/?a|none|unknown|tbc)\s*$",
+    re.I)
 
 
 def read_table(buffer, name=""):
@@ -646,9 +651,10 @@ def render(st, data, comparators, key="batch"):
         "*Upload a list of molecules or appraisal identifiers and get back "
         "what the three agencies required for each, with the document "
         "behind every row.*")
-    st.caption("Uploaded files are read into memory for this session only. "
-               "Nothing is written to disk, logged, or sent to the chat "
-               f"model. (batch build {BATCH_BUILD})")
+    st.caption("Uploaded files are read into memory for this session only "
+               "and never written to disk or logged. If you use the chat "
+               "below, the results of your run — not the file — "
+               f"are sent to the model. (batch build {BATCH_BUILD})")
 
     typed = st.text_area(
         "Molecules, drug classes or appraisal IDs — one per line",
@@ -807,6 +813,67 @@ def render(st, data, comparators, key="batch"):
             key=f"{key}_download")
         st.caption("Two sheets: Platform_search in the screening-workbook "
                    "column order, and Not matched.")
+
+    result["settings"] = {"indication": indication,
+                          "population": population,
+                          "comparator": comparator_contains,
+                          "agencies": chosen,
+                          "outcomes": wanted_outcomes}
+    st.session_state["_batch_last_result"] = result
+    return result
+
+
+def chat_context(result, settings=None):
+    """The run's own state, as text a model can answer questions from.
+
+    Built from the result rather than from the uploaded file: the rows that
+    matched, the rows that did not and why, and the filters in force. The
+    unmatched reasons are the valuable part, because the usual question is
+    why something is missing."""
+    settings = settings or {}
+    matched, missing = result["matched"], result["unmatched"]
+    stats = result["stats"]
+    lines = ["Batch screening run.",
+             f"Entries asked: {stats['input_rows']}; "
+             f"with results: {stats['rows_with_results']}; "
+             f"with nothing: {stats['rows_without']}; "
+             f"appraisals returned: {stats['appraisals']}."]
+    for label, value in (("Indication applied", "indication"),
+                         ("Population applied", "population"),
+                         ("Comparator filter", "comparator"),
+                         ("Agencies", "agencies"),
+                         ("Outcomes", "outcomes")):
+        shown = settings.get(value)
+        if shown:
+            if isinstance(shown, (list, tuple, set)):
+                shown = ", ".join(str(x) for x in shown)
+            lines.append(f"{label}: {shown}")
+
+    if len(matched):
+        lines.append("")
+        lines.append("Appraisals returned (agency | id | decision | "
+                     "comparator | basis | where | from which entry):")
+        for _, row in matched.head(120).iterrows():
+            basis = row["Basis (scope / clinical / economic)"] or "not stated"
+            where = row["Page or section"] or "not stated"
+            decision = row["Agency decision"] or "no decision recorded"
+            lines.append(
+                f"- {row['Agency']} | {row['Appraisal ID']} | {decision} | "
+                f"{row['Comparator(s) recorded']} | {basis} | {where} | "
+                f"{row['Asked as']}")
+        if len(matched) > 120:
+            lines.append(f"...and {len(matched) - 120} more rows not listed "
+                         "here.")
+        by_agency = matched.groupby("Agency").size().to_dict()
+        lines.append("Rows per agency: "
+                     + ", ".join(f"{k} {v}" for k, v in by_agency.items()))
+
+    if len(missing):
+        lines.append("")
+        lines.append("Entries that returned nothing, with the reason:")
+        for _, row in missing.head(60).iterrows():
+            lines.append(f"- {row['Asked as']}: {row['Why']}")
+    return "\n".join(lines)
 
 
 def to_workbook(result):
