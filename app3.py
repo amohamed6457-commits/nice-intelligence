@@ -355,7 +355,14 @@ st.set_page_config(
 # defaults are set through session state rather than value=/index= arguments,
 # which is what lets this run without widget-state warnings.
 for _state_key in [k for k in st.session_state.keys() if str(k).startswith("w_")]:
-    st.session_state[_state_key] = st.session_state[_state_key]
+    # Guarded because Streamlit refuses the write for button-like widgets
+    # (button, chat_input, file_uploader, form_submit_button). Unguarded, one
+    # mis-prefixed key stops the whole script on its first run, which is a
+    # disproportionate failure for a convenience loop.
+    try:
+        st.session_state[_state_key] = st.session_state[_state_key]
+    except Exception:
+        pass
 
 
 # --- PICO precedent panel (optional) -----------------------------------
@@ -3665,8 +3672,13 @@ def render_pico_chat(report):
     st.caption("Grounded in this search's own result state — what matched, "
                "what was narrowed, and what each agency's coverage allows. "
                "It will say when the state does not explain something.")
+    # Deliberately NOT a "w_" key. The state-preservation loop at the top of
+    # the script re-writes every "w_" key, and Streamlit refuses that on a
+    # chat input - the submitted text was being thrown away before this line
+    # could read it, so the question vanished and the page redrew from the
+    # search box. The two agency chats use plain keys for the same reason.
     question = st.chat_input("e.g. why are there no HAS comparators?",
-                             key="w_pico_chat")
+                             key="pico_chat_input")
     if not question:
         return
     with st.chat_message("user"):
