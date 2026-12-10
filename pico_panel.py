@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-10c"
+PANEL_BUILD = "2026-12-10d"
 
 try:
     import translate_live
@@ -285,6 +285,128 @@ def _banner_english(st, agency, text):
         return text
     return (mapping or {}).get(text, text)
 
+
+
+def _matched_records(st, report, data, agency, key, open_it=False):
+    """The appraisals an agency matched, listed even when no comparator
+    could be extracted from them.
+
+    A tile reading "HAS appraisals 7" with an empty comparator table reads
+    as a bug. The seven records are real and findable; it is the comparator
+    extraction that does not reach them, and listing them lets a reader go
+    and read the opinions."""
+    ids = (report.get("matched_ids") or {}).get(agency) or []
+    if not ids:
+        return
+    frame = (data or {}).get({"G-BA": "gba", "NICE": "nice",
+                              "HAS": "has"}[agency])
+    found = _lookup(frame, ids)
+    indication_col = {"G-BA": "appraised_indication"}.get(agency,
+                                                          "indication")
+    verdict_col = {"G-BA": "benefit_extent", "NICE": "decision_simple",
+                   "HAS": "SMR_rating"}[agency]
+    url_col = "url" if agency == "NICE" else "official_source_url"
+
+    def clean(value):
+        text = str(value or "").strip()
+        if text.lower() in ("nan", "none", "n/a"):
+            return ""
+        return " ".join(text.split())
+
+    rows = []
+    for aid in dict.fromkeys(ids):
+        record = found.get(str(aid).strip().upper())
+        if record is None:
+            rows.append({"Appraisal": aid, "Product": "", "Indication": "",
+                         "Verdict": "", "Source": ""})
+            continue
+        rows.append({
+            "Appraisal": aid,
+            "Product": clean(sim.BOILER.sub(
+                "", str(record.get("generic_name", "")))),
+            "Indication": clean(record.get(indication_col, "")),
+            "Verdict": clean(record.get(verdict_col, "")),
+            "Source": clean(record.get(url_col, "")),
+        })
+    title = f"The {len(rows)} {agency} appraisal(s) this matched"
+    if open_it:
+        title += " — no comparator could be extracted from these"
+    frame_out = pd.DataFrame(rows)
+    note = {}
+    mapping = _englished(st, [frame_out], ["Indication"], note, agency)
+    if mapping:
+        frame_out = translate_live.apply_to(frame_out, ["Indication"],
+                                            mapping)
+    with st.expander(title, expanded=open_it):
+        st.dataframe(
+            frame_out, hide_index=True, width="stretch",
+            column_config={
+                "Source": st.column_config.LinkColumn(
+                    "Source", display_text="Open \u2197"),
+                "Indication": st.column_config.TextColumn("Indication",
+                                                          width="large")})
+
+
+def _population_detail(st, rows, event, data, page_only):
+    """The clicked subgroup in full, with every appraisal that defined it.
+
+    The table truncates a long subgroup, and the clause it truncates -
+    "eligible for systemic therapy", "after other systemic therapies
+    including ciclosporin" - is exactly what separates one G-BA subgroup
+    from the next."""
+    try:
+        picked = list(event.selection.rows)
+    except Exception:
+        return
+    if not picked:
+        return
+    live = [r for r in rows if not r.get("self")]
+    if page_only:
+        live = [r for r in live if r.get("page_cited")]
+    at = picked[0]
+    if at >= len(live):
+        return
+    row = live[at]
+    st.markdown(f"**Population in full** — {row.get('subgroup', '')}")
+
+    gba = (data or {}).get("gba")
+    sources = [s for s in (row.get("sources") or []) if s.get("id")]
+    if not sources:
+        st.caption("No source documents recorded for that subgroup.")
+        return
+    ids, seen = [], set()
+    for source in sources:
+        aid = str(source.get("id")).strip().upper()
+        if aid not in seen:
+            seen.add(aid)
+            ids.append(aid)
+    found = _lookup(gba, ids)
+    table = []
+    for aid in ids:
+        record = found.get(aid)
+        source = next((s for s in sources
+                       if str(s.get("id")).strip().upper() == aid), {})
+        page = source.get("page")
+        table.append({
+            "Appraisal": aid,
+            "Product": " ".join(sim.BOILER.sub(
+                "", str(record.get("generic_name", ""))).split())
+            if record is not None else "",
+            "Indication": str(record.get("appraised_indication", ""))
+            if record is not None else "",
+            "Added benefit": str(record.get("benefit_extent", ""))
+            if record is not None else "",
+            "Page": f"page {int(page)}" if page else "",
+            "Source": source.get("url", ""),
+        })
+    st.dataframe(
+        pd.DataFrame(table), hide_index=True, width="stretch",
+        column_config={
+            "Source": st.column_config.LinkColumn("Source",
+                                                  display_text="Open \u2197"),
+            "Indication": st.column_config.TextColumn("Indication",
+                                                      width="large"),
+        })
 
 
 WHERE_FALLBACK = {
