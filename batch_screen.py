@@ -23,6 +23,17 @@ SHEET_COLUMNS = ["#", "Agency", "Appraisal ID", "Product",
 
 TRACE_COLUMNS = ["From your row", "Asked as"]
 
+# The same options the screening workbooks offer, so a decision made here
+# and one made there are the same value and reconcile without mapping.
+DECISIONS = ["Include",
+             "Exclude: population",
+             "Exclude: intervention",
+             "Exclude: no comparator recorded",
+             "Exclude: record type",
+             "Exclude: withdrawn, superseded or terminated",
+             "Exclude: duplicate of another record",
+             "Unclear: cannot tell from the record"]
+
 MOLECULE_HINTS = ("molecule", "drug", "product", "intervention", "inn",
                   "generic", "substance", "compound", "active")
 INDICATION_HINTS = ("indication", "population", "disease", "condition",
@@ -641,12 +652,37 @@ def render(st, data, comparators, key="batch"):
 
 
 def to_workbook(result):
-    """An .xlsx of the result, built in memory and never written to disk."""
+    """An .xlsx of the result, built in memory and never written to disk.
+
+    Screening decision ships empty, with the same dropdown the screening
+    workbooks use. Retrieval and eligibility are different jobs: the tool
+    can say what an agency recorded and where, but whether a record meets a
+    protocol's criteria is a judgement against criteria the tool has never
+    seen. Filling it in would also make any benchmark circular, since the
+    screening decision is the thing being compared."""
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.datavalidation import DataValidation
+
     buffer = io.BytesIO()
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         result["matched"].to_excel(writer, sheet_name="Platform_search",
                                    index=False)
         result["unmatched"].to_excel(writer, sheet_name="Not matched",
                                      index=False)
+        pd.DataFrame({"Screening decision": DECISIONS}).to_excel(
+            writer, sheet_name="Dropdown options", index=False)
+
+        sheet = writer.book["Platform_search"]
+        sheet.freeze_panes = "A2"
+        rows = len(result["matched"])
+        if rows:
+            letter = get_column_letter(
+                SHEET_COLUMNS.index("Screening decision") + 1)
+            rule = DataValidation(
+                type="list",
+                formula1=f"='Dropdown options'!$A$2:$A${len(DECISIONS) + 1}",
+                allow_blank=True)
+            sheet.add_data_validation(rule)
+            rule.add(f"{letter}2:{letter}{rows + 1}")
     buffer.seek(0)
     return buffer.getvalue()
