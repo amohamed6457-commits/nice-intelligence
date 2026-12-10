@@ -38,6 +38,20 @@ FRAME_OF_AGENCY = {"G-BA": "gba", "HAS": "has", "NICE": "nice"}
 INDICATION_COLUMN = {"G-BA": "appraised_indication", "HAS": "indication",
                      "NICE": "indication"}
 
+ALL_AGENCIES = ("NICE", "G-BA", "HAS")
+
+# The identifier formats the three corpora actually use: TA1206, D-624,
+# CT-15634, HAS-c_12345. Recognised by shape wherever they appear, so an
+# identifier pasted into a molecule column is still read as an identifier
+# rather than searched for as a drug name and reported as not found.
+ID_PATTERN = re.compile(
+    r"^(?:ta|hst|gid[-\s]?ta|d|ct|has[-\s]?c)[-_\s]?\d+$", re.I)
+
+
+def looks_like_id(value):
+    return bool(ID_PATTERN.match(str(value or "").strip()))
+
+
 NICE_PLACEHOLDER = re.compile(
     r"^\s*(?:see\s+(?:the\s+)?(?:scope|guidance)|not\s+(?:stated|reported|"
     r"specified)|n/?a|none|unknown|tbc)\s*$", re.I)
@@ -60,6 +74,15 @@ def read_table(buffer, name=""):
     frame = frame.fillna("")
     frame.columns = [str(c).strip() for c in frame.columns]
     return frame
+
+
+def pasted_frame(text):
+    """A typed or pasted list as a one-column frame.
+
+    Split on newlines, commas and semicolons, so a column copied out of
+    Excel and a comma-separated line both work."""
+    parts = [p.strip() for p in re.split(r"[\r\n;,]+", str(text or ""))]
+    return pd.DataFrame({"Search": [p for p in parts if p]})
 
 
 def _score(column, hints):
@@ -158,6 +181,72 @@ def _by_appraisal(report, keep_ids=None):
     return list(found.values())
 
 
+def direct_entry(data, merged, agency, row):
+    """Everything recorded against one named appraisal, read off the record.
+
+    A named appraisal is not a ranked search and must not be answered with
+    one: tally cites at most twelve appraisals per comparator, so an
+    appraisal sharing a common zVT with fifty others falls outside the
+    citation list and comes back as "no comparator recorded" when its
+    resolution states one plainly."""
+    aid = str(row.get("appraisal_id", ""))
+    norm = re.sub(r"[^A-Za-z0-9]+", "", aid).upper()
+    url = _clean(row.get("resolution_source_url")
+                 or row.get("official_source_url") or "")
+    bucket = {"agency": agency, "id": aid, "url": url, "comparators": [],
+              "basis": [], "where": [], "quotes": []}
+
+    if agency == "G-BA":
+        text = _clean(row.get("comparator_therapy"))
+        if text:
+            bucket["comparators"].append(text)
+            bucket["basis"].append("designated (zVT)")
+            located = sim.locate_page(data.get("gba_pages") or {}, aid,
+                                      text) or {}
+            page = located.get("page")
+            bucket["where"].append(
+                f"page {int(page)}" if page
+                else "zVT section of the resolution")
+            bucket["url"] = located.get("url") or bucket["url"]
+            quote = _clean(located.get("passage"), 300)
+            if quote:
+                bucket["quotes"].append(quote)
+    elif agency == "HAS":
+        for name in (merged.get(norm) or {}):
+            bucket["comparators"].append(_clean(name))
+            basis = (sim.BASIS.get(norm) or {}).get(name, "")
+            if basis and basis not in bucket["basis"]:
+                bucket["basis"].append(basis)
+            quote = _clean((sim.QUOTES.get(norm) or {}).get(name, ""), 300)
+            if quote:
+                bucket["quotes"].append(quote)
+            bucket["where"].append("SMR/ASMR conclusion")
+    else:
+        for item in ((data.get("nice_extracted") or {}).get(norm)
+                     or (data.get("nice_extracted") or {}).get(aid) or []):
+            name = _clean(item.get("comparator"))
+            if not name or NICE_PLACEHOLDER.match(name):
+                continue
+            bucket["comparators"].append(name)
+            for store, value in (("basis", _clean(item.get("basis"))),
+                                 ("where", _clean(item.get("section")))):
+                if value and value not in bucket[store]:
+                    bucket[store].append(value)
+            quote = _clean(item.get("quote"), 300)
+            if quote:
+                bucket["quotes"].append(quote)
+            bucket["url"] = bucket["url"] or _clean(item.get("url"))
+
+    seen, unique = set(), []
+    for name in bucket["comparators"]:
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            unique.append(name)
+    bucket["comparators"] = unique
+    bucket["where"] = bucket["where"][:3]
+    return bucket if bucket["comparators"] else None
+
+
 def _ask(data, comparators, molecule, indication, population, top, memo):
     """One simulate call per distinct question, cached across input rows.
 
@@ -178,7 +267,8 @@ def _ask(data, comparators, molecule, indication, population, top, memo):
 
 
 def screen(data, comparators, frame, mapping, population="", top=8,
-           allow_analogue=False, max_per_row=40):
+           allow_analogue=False, max_per_row=40, agencies=None,
+           comparator_contains=""):
     """Screen an uploaded list against the three agencies.
 
     Returns matched rows in the screening-sheet shape and, separately,
@@ -189,17 +279,27 @@ def screen(data, comparators, frame, mapping, population="", top=8,
     index = _record_index(data)
     rows, unmatched, memo = [], [], {}
     counter = 0
+    wanted_agencies = set(agencies or ALL_AGENCIES)
+    needle = _clean(comparator_contains).lower()
+    # Populates sim.QUOTES and sim.BASIS, which direct_entry reads for HAS.
+    merged = sim.merged_has_comparators(comparators, data.get("has"))
 
     for position, record in frame.iterrows():
         line = int(position) + 2
         molecule = _clean(record.get(mapping.get("molecule"), ""))
         indication = _clean(record.get(mapping.get("indication"), ""))
         given_id = _clean(record.get(mapping.get("appraisal_id"), ""))
+        # An identifier is recognised by its shape wherever it was typed.
+        # People paste a column of TA numbers under a heading like "Drug",
+        # and mapping it as a molecule turns every one of them into "not
+        # found" for a reason that has nothing to do with coverage.
+        if not given_id and looks_like_id(molecule):
+            given_id, molecule = molecule, ""
         asked = molecule or given_id or indication
         if not asked:
             continue
 
-        keep_ids, mode_note = None, ""
+        keep_ids, mode_note, direct = None, "", None
         if given_id:
             norm = re.sub(r"[^A-Za-z0-9]+", "", given_id).upper()
             hit = index.get(norm)
@@ -212,23 +312,59 @@ def screen(data, comparators, frame, mapping, population="", top=8,
             if not molecule:
                 molecule = _clean(hit[1].get("generic_name", ""))
             mode_note = f"looked up {given_id}"
+            direct = direct_entry(data, merged, hit[0], hit[1])
 
-        if not molecule:
+        if given_id:
+            # Answered off the record itself, not through the ranked
+            # search above. No simulate call, no truncation, and the
+            # answer is about the appraisal that was asked for.
+            if direct is None:
+                others = 0
+                if molecule:
+                    try:
+                        others = len(_by_appraisal(
+                            _ask(data, comparators, molecule, indication,
+                                 population, top, memo)))
+                    except Exception:
+                        others = 0
+                if hit[0] == "NICE" and not (data.get("nice_extracted")
+                                             or {}):
+                    # Distinct from "this appraisal states none". The
+                    # store being absent is a deployment fault, and
+                    # reporting it as missing coverage would send someone
+                    # looking in the wrong place.
+                    unmatched.append({
+                        "Row": line, "Asked as": asked,
+                        "Why": "the NICE comparator extraction is not "
+                               "loaded in this deployment "
+                               "(nice_comparators.json)"})
+                    continue
+                why = f"{given_id} records no comparator"
+                if others:
+                    why += (f"; {others} other appraisal(s) of {molecule} "
+                            "do — search the molecule instead")
+                unmatched.append({"Row": line, "Asked as": asked,
+                                  "Why": why})
+                continue
+            report, found, mode = {}, [direct], "precedent"
+        elif not molecule:
             unmatched.append({"Row": line, "Asked as": asked,
                               "Why": "no molecule or drug class given, and "
                                      "indication alone is not screened in "
                                      "batch"})
             continue
+        else:
+            try:
+                report = _ask(data, comparators, molecule, indication,
+                              population, top, memo)
+            except Exception as exc:
+                unmatched.append({
+                    "Row": line, "Asked as": asked,
+                    "Why": f"search failed: {type(exc).__name__}"})
+                continue
+            mode = report.get("mode")
+            found = None
 
-        try:
-            report = _ask(data, comparators, molecule, indication,
-                          population, top, memo)
-        except Exception as exc:
-            unmatched.append({"Row": line, "Asked as": asked,
-                              "Why": f"search failed: {type(exc).__name__}"})
-            continue
-
-        mode = report.get("mode")
         if mode == "analogue" and not allow_analogue:
             # Deliberately not a silent substitution. An analogue result
             # answers a different question from the one the row asked, and
@@ -240,21 +376,32 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                        "products were found"})
             continue
 
-        found = _by_appraisal(report, keep_ids)
+        if found is None:
+            found = _by_appraisal(report, keep_ids)
+        before_filters = len(found)
+        if wanted_agencies != set(ALL_AGENCIES):
+            found = [f for f in found if f["agency"] in wanted_agencies]
+        if needle:
+            found = [f for f in found
+                     if any(needle in c.lower() for c in f["comparators"])]
+        if before_filters and not found:
+            # Separated from a genuine miss: the corpus had something, the
+            # filters excluded it. Reporting both the same way would make a
+            # tick box look like missing coverage.
+            bits = []
+            if wanted_agencies != set(ALL_AGENCIES):
+                bits.append("agency filter")
+            if needle:
+                bits.append(f"comparator filter {comparator_contains!r}")
+            unmatched.append({
+                "Row": line, "Asked as": asked,
+                "Why": f"{before_filters} appraisal(s) found, all excluded "
+                       f"by the {' and '.join(bits)}"})
+            continue
         if not found:
             counts = report.get("counts") or {}
             reached = sum(int(v or 0) for v in counts.values())
-            if keep_ids:
-                # The row named one appraisal, so the answer is about that
-                # appraisal - not about how many its molecule has. Saying
-                # "7 matched but none carries a comparator" would describe
-                # a set the person never asked for.
-                others = len(_by_appraisal(report))
-                why = f"{given_id} carries no extracted comparator"
-                if others:
-                    why += (f"; {others} other appraisal(s) of {molecule} "
-                            "do — search the molecule instead")
-            elif reached:
+            if reached:
                 why = (f"{reached} appraisal(s) matched but none carries an "
                        "extracted comparator")
             else:
@@ -342,50 +489,80 @@ def render(st, data, comparators, key="batch"):
                "Nothing is written to disk, logged, or sent to the chat "
                f"model. (batch build {BATCH_BUILD})")
 
-    upload = st.file_uploader("CSV or Excel", type=["csv", "xlsx", "xlsm"],
+    typed = st.text_area(
+        "Type or paste a list — one per line",
+        key=f"w_{key}_typed", height=120,
+        placeholder="pembrolizumab\nTA1206\nD-624\nTNF and IL-17 inhibitors",
+        help="Molecules, drug classes or appraisal identifiers, mixed "
+             "freely. Identifiers are recognised by their shape, so you do "
+             "not have to say which is which.")
+    upload = st.file_uploader("...or upload a CSV or Excel list",
+                              type=["csv", "xlsx", "xlsm"],
                               key=f"{key}_file")
-    if upload is None:
-        st.info("The list needs a column of molecule names, or a column of "
-                "appraisal identifiers such as TA1206 or D-624. An "
-                "indication column is used to narrow where it can.")
+
+    frame, mapping = None, {}
+    if typed.strip():
+        frame = pasted_frame(typed)
+        mapping = {"molecule": "Search", "indication": "", "appraisal_id": ""}
+        ids = int(frame["Search"].map(looks_like_id).sum())
+        st.caption(f"{len(frame):,} entries"
+                   + (f", {ids} recognised as appraisal identifiers."
+                      if ids else "."))
+    elif upload is not None:
+        try:
+            frame = read_table(upload, upload.name)
+        except Exception as exc:
+            st.warning(f"Could not read that file: "
+                       f"{type(exc).__name__}: {exc}")
+            return
+        if frame.empty:
+            st.warning("That file has no rows.")
+            return
+        st.caption(f"{len(frame):,} rows, {len(frame.columns)} columns.")
+        st.dataframe(frame.head(5), width="stretch", hide_index=True)
+        guessed = guess_columns(frame)
+        options = [""] + list(frame.columns)
+        left, middle, right = st.columns(3)
+        mapping = {
+            "molecule": left.selectbox(
+                "Which column holds the molecule or identifier", options,
+                index=options.index(guessed["molecule"])
+                if guessed["molecule"] in options else 0,
+                key=f"w_{key}_col_molecule"),
+            "indication": middle.selectbox(
+                "Indication column (optional)", options,
+                index=options.index(guessed["indication"])
+                if guessed["indication"] in options else 0,
+                key=f"w_{key}_col_indication"),
+            "appraisal_id": right.selectbox(
+                "Separate ID column (optional)", options,
+                index=options.index(guessed["appraisal_id"])
+                if guessed["appraisal_id"] in options else 0,
+                key=f"w_{key}_col_id"),
+        }
+    else:
+        st.info("Type a list above, or upload one. Molecules, drug classes "
+                "and appraisal identifiers such as TA1206, D-624 or "
+                "CT-15634 all work, and can be mixed in the same list.")
         return
 
-    try:
-        frame = read_table(upload, upload.name)
-    except Exception as exc:
-        st.warning(f"Could not read that file: {type(exc).__name__}: {exc}")
-        return
-    if frame.empty:
-        st.warning("That file has no rows.")
-        return
-
-    st.caption(f"{len(frame):,} rows, {len(frame.columns)} columns.")
-    st.dataframe(frame.head(5), width="stretch", hide_index=True)
-
-    guessed = guess_columns(frame)
-    options = [""] + list(frame.columns)
-    left, middle, right = st.columns(3)
-    mapping = {
-        "molecule": left.selectbox(
-            "Molecule or drug class", options,
-            index=options.index(guessed["molecule"])
-            if guessed["molecule"] in options else 0,
-            key=f"w_{key}_col_molecule"),
-        "indication": middle.selectbox(
-            "Indication (optional)", options,
-            index=options.index(guessed["indication"])
-            if guessed["indication"] in options else 0,
-            key=f"w_{key}_col_indication"),
-        "appraisal_id": right.selectbox(
-            "Appraisal ID (optional)", options,
-            index=options.index(guessed["appraisal_id"])
-            if guessed["appraisal_id"] in options else 0,
-            key=f"w_{key}_col_id"),
-    }
     population = st.text_input(
         "Population or line of therapy, applied to every row (optional)",
         key=f"w_{key}_population",
         placeholder="e.g. relapsed or refractory, at least one prior therapy")
+    comparator_contains = st.text_input(
+        "Only comparators containing (optional)",
+        key=f"w_{key}_comparator",
+        placeholder="e.g. docetaxel, best supportive care, Abwarten",
+        help="Keeps only appraisals where the comparator the agency used "
+             "contains this text. Searches the comparator as the agency "
+             "wrote it, so German and French wording match too.")
+
+    st.caption("Agencies")
+    boxes = st.columns(3)
+    chosen = [name for name, column in zip(ALL_AGENCIES, boxes)
+              if column.checkbox(name, value=True,
+                                 key=f"w_{key}_agency_{name}")]
     analogue = st.checkbox(
         "Also return similar products where a molecule has no appraisal of "
         "its own", value=False, key=f"w_{key}_analogue",
@@ -393,9 +570,11 @@ def render(st, data, comparators, key="batch"):
              "from the one the row asked, so it is reported as unmatched "
              "rather than filled in silently.")
 
-    if not (mapping["molecule"] or mapping["appraisal_id"]):
-        st.info("Choose the molecule column, or the appraisal ID column, "
-                "to screen this list.")
+    if not chosen:
+        st.info("Tick at least one agency.")
+        return
+    if not (mapping.get("molecule") or mapping.get("appraisal_id")):
+        st.info("Choose which column holds the molecule or identifier.")
         return
 
     if not st.button("Screen this list", type="primary",
@@ -404,7 +583,9 @@ def render(st, data, comparators, key="batch"):
 
     with st.spinner(f"Screening {len(frame):,} rows..."):
         result = screen(data, comparators, frame, mapping,
-                        population=population, allow_analogue=analogue)
+                        population=population, allow_analogue=analogue,
+                        agencies=chosen,
+                        comparator_contains=comparator_contains)
 
     stats = result["stats"]
     a, b, c = st.columns(3)
