@@ -10,7 +10,7 @@ try:
 except ImportError:
     pico_panel = None
 
-BATCH_BUILD = "2026-12-10a"
+BATCH_BUILD = "2026-12-10b"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.

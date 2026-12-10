@@ -3820,15 +3820,52 @@ def render_batch_page():
     def ask(system_prompt, question):
         return ask_chat(api_key, "", [], question, system_prompt)
 
-    result = batch_screen.render(st, data, comparators,
-                                 ask=ask if api_key else None)
+    # Called by what the deployed batch_screen actually accepts, not by
+    # what this file expects it to. The two deploy as separate files and
+    # have landed out of step repeatedly; an older module should cost the
+    # newest feature, not the whole page.
+    try:
+        accepts = inspect.signature(batch_screen.render).parameters
+    except (TypeError, ValueError):
+        accepts = {}
+    extra = {}
+    if "ask" in accepts:
+        extra["ask"] = ask if api_key else None
+    elif api_key:
+        st.caption("PICOS suggestions need a newer batch_screen.py than "
+                   "this deployment has.")
+    result = batch_screen.render(st, data, comparators, **extra)
     render_batch_chat(result if isinstance(result, dict)
                       else st.session_state.get("_batch_last_result"))
+
+
+# The lowest build of each companion module this file needs. These deploy
+# as separate files through one git push, and have landed out of step five
+# times; a quiet caption naming the stale file turns a confusing TypeError
+# into a one-line answer.
+EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-10d"),
+                   "batch_screen": ("BATCH_BUILD", "2026-12-10b")}
+
+
+def render_build_warning():
+    behind = []
+    for name, (attribute, wanted) in EXPECTED_BUILDS.items():
+        module = globals().get(name)
+        if module is None:
+            continue
+        found = str(getattr(module, attribute, "") or "missing")
+        if found < wanted:
+            behind.append(f"{name}.py is {found}, expected {wanted}")
+    if behind:
+        st.sidebar.caption("⚠️ Deployed out of step: "
+                           + "; ".join(behind)
+                           + ". Push the remaining files.")
 
 
 def render_view_switcher():
     """Chooses between browsing one agency and the cross-agency PICO view."""
     st.sidebar.title("\U0001F9ED View")
+    render_build_warning()
     options = ["Browse by HTA body"]
     if _PICO_READY:
         options.append("\U0001F3AF PICO precedent")
