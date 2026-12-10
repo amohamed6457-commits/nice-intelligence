@@ -268,7 +268,7 @@ def _ask(data, comparators, molecule, indication, population, top, memo):
 
 def screen(data, comparators, frame, mapping, population="", top=8,
            allow_analogue=False, max_per_row=40, agencies=None,
-           comparator_contains=""):
+           comparator_contains="", default_indication=""):
     """Screen an uploaded list against the three agencies.
 
     Returns matched rows in the screening-sheet shape and, separately,
@@ -287,7 +287,11 @@ def screen(data, comparators, frame, mapping, population="", top=8,
     for position, record in frame.iterrows():
         line = int(position) + 2
         molecule = _clean(record.get(mapping.get("molecule"), ""))
-        indication = _clean(record.get(mapping.get("indication"), ""))
+        # A typed indication applies to the whole run. A file carrying its
+        # own indication column is more specific, so it wins per row, and
+        # the typed one fills the rows where that column is blank.
+        row_indication = _clean(record.get(mapping.get("indication"), ""))
+        indication = row_indication or _clean(default_indication)
         given_id = _clean(record.get(mapping.get("appraisal_id"), ""))
         # An identifier is recognised by its shape wherever it was typed.
         # People paste a column of TA numbers under a heading like "Drug",
@@ -490,13 +494,32 @@ def render(st, data, comparators, key="batch"):
                f"model. (batch build {BATCH_BUILD})")
 
     typed = st.text_area(
-        "Type or paste a list — one per line",
+        "Molecules, drug classes or appraisal IDs — one per line",
         key=f"w_{key}_typed", height=120,
         placeholder="pembrolizumab\nTA1206\nD-624\nTNF and IL-17 inhibitors",
-        help="Molecules, drug classes or appraisal identifiers, mixed "
-             "freely. Identifiers are recognised by their shape, so you do "
-             "not have to say which is which.")
-    upload = st.file_uploader("...or upload a CSV or Excel list",
+        help="Mixed freely. Identifiers are recognised by their shape, so "
+             "you do not have to say which is which.")
+
+    # Every one of these is typed, not picked. They are search terms, not
+    # column names: the earlier version offered the file's column headings
+    # here, which reads as a search box that rejects everything you type.
+    indication = st.text_input(
+        "Indication", key=f"w_{key}_indication",
+        placeholder="e.g. moderate-to-severe plaque psoriasis",
+        help="Applied to every entry in the list. Narrows a molecule "
+             "appraised across several diseases to the one you are asking "
+             "about.")
+    population = st.text_input(
+        "Population or line of therapy", key=f"w_{key}_population",
+        placeholder="e.g. relapsed or refractory, at least one prior therapy")
+    comparator_contains = st.text_input(
+        "Only comparators containing", key=f"w_{key}_comparator",
+        placeholder="e.g. docetaxel, best supportive care, Abwarten",
+        help="Keeps only appraisals where the comparator the agency used "
+             "contains this text. Searches the comparator as the agency "
+             "wrote it, so German and French wording match too.")
+
+    upload = st.file_uploader("Or upload a CSV or Excel list",
                               type=["csv", "xlsx", "xlsm"],
                               key=f"{key}_file")
 
@@ -518,45 +541,37 @@ def render(st, data, comparators, key="batch"):
         if frame.empty:
             st.warning("That file has no rows.")
             return
-        st.caption(f"{len(frame):,} rows, {len(frame.columns)} columns.")
+        # Columns are detected rather than asked about. The only question
+        # worth putting to someone is which column to read when the guess
+        # is wrong, and that belongs behind a fold, not in the search path.
+        mapping = guess_columns(frame)
+        note = f"{len(frame):,} rows."
+        if mapping.get("molecule"):
+            note += f" Reading '{mapping['molecule']}'."
+        if mapping.get("indication"):
+            note += (f" Taking the indication from '{mapping['indication']}' "
+                     "where it is filled in"
+                     + (", and the box above otherwise."
+                        if indication.strip() else "."))
+        st.caption(note)
         st.dataframe(frame.head(5), width="stretch", hide_index=True)
-        guessed = guess_columns(frame)
-        options = [""] + list(frame.columns)
-        left, middle, right = st.columns(3)
-        mapping = {
-            "molecule": left.selectbox(
-                "Which column holds the molecule or identifier", options,
-                index=options.index(guessed["molecule"])
-                if guessed["molecule"] in options else 0,
-                key=f"w_{key}_col_molecule"),
-            "indication": middle.selectbox(
-                "Indication column (optional)", options,
-                index=options.index(guessed["indication"])
-                if guessed["indication"] in options else 0,
-                key=f"w_{key}_col_indication"),
-            "appraisal_id": right.selectbox(
-                "Separate ID column (optional)", options,
-                index=options.index(guessed["appraisal_id"])
-                if guessed["appraisal_id"] in options else 0,
-                key=f"w_{key}_col_id"),
-        }
+        with st.expander("Wrong columns? Set them here"):
+            options = [""] + list(frame.columns)
+            left, middle, right = st.columns(3)
+            for field, column, label in (
+                    ("molecule", left, "Molecule or identifier column"),
+                    ("indication", middle, "Indication column"),
+                    ("appraisal_id", right, "Separate ID column")):
+                current = mapping.get(field, "")
+                mapping[field] = column.selectbox(
+                    label, options,
+                    index=options.index(current) if current in options else 0,
+                    key=f"w_{key}_col_{field}")
     else:
         st.info("Type a list above, or upload one. Molecules, drug classes "
                 "and appraisal identifiers such as TA1206, D-624 or "
                 "CT-15634 all work, and can be mixed in the same list.")
         return
-
-    population = st.text_input(
-        "Population or line of therapy, applied to every row (optional)",
-        key=f"w_{key}_population",
-        placeholder="e.g. relapsed or refractory, at least one prior therapy")
-    comparator_contains = st.text_input(
-        "Only comparators containing (optional)",
-        key=f"w_{key}_comparator",
-        placeholder="e.g. docetaxel, best supportive care, Abwarten",
-        help="Keeps only appraisals where the comparator the agency used "
-             "contains this text. Searches the comparator as the agency "
-             "wrote it, so German and French wording match too.")
 
     st.caption("Agencies")
     boxes = st.columns(3)
@@ -574,7 +589,9 @@ def render(st, data, comparators, key="batch"):
         st.info("Tick at least one agency.")
         return
     if not (mapping.get("molecule") or mapping.get("appraisal_id")):
-        st.info("Choose which column holds the molecule or identifier.")
+        st.info("No column in that file looks like molecules or appraisal "
+                "identifiers. Open \"Wrong columns?\" above and say which "
+                "one to read.")
         return
 
     if not st.button("Screen this list", type="primary",
@@ -585,7 +602,8 @@ def render(st, data, comparators, key="batch"):
         result = screen(data, comparators, frame, mapping,
                         population=population, allow_analogue=analogue,
                         agencies=chosen,
-                        comparator_contains=comparator_contains)
+                        comparator_contains=comparator_contains,
+                        default_indication=indication)
 
     stats = result["stats"]
     a, b, c = st.columns(3)
