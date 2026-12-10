@@ -16,6 +16,7 @@ BATCH_BUILD = "2026-12-10a"
 # pastes straight in without re-ordering columns.
 SHEET_COLUMNS = ["#", "Agency", "Appraisal ID", "Product",
                  "Indication as the agency words it",
+                 "Agency decision",
                  "Comparator(s) recorded",
                  "Basis (scope / clinical / economic)",
                  "Source document", "Page or section",
@@ -131,6 +132,55 @@ def guess_columns(frame):
         out["indication"] = ""
     if out["appraisal_id"] in (out["molecule"], out["indication"]):
         out["appraisal_id"] = ""
+    return out
+
+
+def _decision_index(data):
+    """Each agency's own verdict, keyed by appraisal.
+
+    G-BA records a benefit extent per patient subgroup, not per appraisal,
+    and one resolution routinely carries several. The distinct values are
+    kept together rather than the first one taken, because an appraisal
+    that proved considerable added benefit in one subgroup and none in
+    another is the case an analyst most needs to see whole."""
+    out = {}
+    nice = (data or {}).get("nice")
+    if nice is not None and "decision_simple" in getattr(nice, "columns", []):
+        for _, row in nice.iterrows():
+            aid = re.sub(r"[^A-Za-z0-9]+", "",
+                         str(row.get("appraisal_id", ""))).upper()
+            value = _clean(row.get("decision_simple"))
+            if aid and value:
+                out[("NICE", aid)] = value
+
+    gba = (data or {}).get("gba")
+    if gba is not None and "benefit_extent" in getattr(gba, "columns", []):
+        buckets = {}
+        for _, row in gba.iterrows():
+            aid = re.sub(r"[^A-Za-z0-9]+", "",
+                         str(row.get("appraisal_id", ""))).upper()
+            value = _clean(row.get("benefit_extent"))
+            if aid and value and value.lower() not in ("nan", "none"):
+                seen = buckets.setdefault(aid, [])
+                if value not in seen:
+                    seen.append(value)
+        for aid, values in buckets.items():
+            out[("G-BA", aid)] = "; ".join(values[:4])
+
+    has = (data or {}).get("has")
+    if has is not None and "appraisal_id" in getattr(has, "columns", []):
+        for _, row in has.iterrows():
+            aid = re.sub(r"[^A-Za-z0-9]+", "",
+                         str(row.get("appraisal_id", ""))).upper()
+            if not aid:
+                continue
+            smr = _clean(row.get("SMR_rating"))
+            asmr = _clean(row.get("ASMR_rating"))
+            parts = [f"SMR {smr}" if smr else "",
+                     f"ASMR {asmr}" if asmr else ""]
+            value = "; ".join(p for p in parts if p)
+            if value:
+                out[("HAS", aid)] = value
     return out
 
 
@@ -291,6 +341,7 @@ def screen(data, comparators, frame, mapping, population="", top=8,
     uploading 40 molecules needs to see which 12 the corpus does not
     cover, or it will read 28 results as complete."""
     index = _record_index(data)
+    decisions = _decision_index(data)
     rows, unmatched, memo = [], [], {}
     counter = 0
     emitted = set()
@@ -481,6 +532,9 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 "Indication as the agency words it":
                     _clean(agency_row.get(INDICATION_COLUMN[agency], ""), 300)
                     if agency_row is not None else "",
+                "Agency decision": decisions.get(
+                    (agency, re.sub(r"[^A-Za-z0-9]+", "",
+                                    item["id"]).upper()), ""),
                 "Comparator(s) recorded": "; ".join(item["comparators"]),
                 "Basis (scope / clinical / economic)":
                     "; ".join(item["basis"]),
