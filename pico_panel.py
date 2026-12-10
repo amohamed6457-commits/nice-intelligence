@@ -4,7 +4,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-10a"
+PANEL_BUILD = "2026-12-10b"
 
 try:
     import translate_live
@@ -385,6 +385,43 @@ def _population_detail(st, rows, event, data, page_only):
 
 
 
+WHERE_FALLBACK = {
+    "agency conclusion (ASMR)": "SMR/ASMR conclusion",
+    "clinical (trial section)": "clinical section",
+    "designated (zVT)": "zVT section of the resolution",
+}
+
+WHY_BLANK = {
+    "no passages published": "no page index for this resolution",
+    "discretion wording": "left to the physician, no single passage",
+    "not in extracted passages": "not found in the extracted passages",
+}
+
+
+def _where_text(source, detail, basis, agency):
+    """Always say something true about where the comparator came from.
+
+    A blank cell reads as "we do not know", when in most cases we do: the
+    page where one was located, the section of the document otherwise, and
+    the reason when even the section cannot be pinned down."""
+    section = detail.get("section")
+    if section:
+        return section
+    page = source.get("page")
+    if page:
+        return f"page {int(page)}"
+    reason = str(source.get("reason") or "").strip()
+    if reason:
+        note = WHY_BLANK.get(reason, reason)
+        base = WHERE_FALLBACK.get(basis, "")
+        return f"{base} — {note}" if base else note
+    fallback = WHERE_FALLBACK.get(basis)
+    if fallback:
+        return fallback
+    return "committee discussion" if agency == "NICE" else ""
+
+
+
 def _row_sources(st, rows, event, label, page_only, data, field):
     agency = FIELD_AGENCY.get(field, "NICE")
     """Every appraisal behind the clicked row, as a table.
@@ -435,13 +472,12 @@ def _row_sources(st, rows, event, label, page_only, data, field):
             if str(item.get("comparator", "")) == str(comparator):
                 detail = item
                 break
-        page = source.get("page")
-        where = detail.get("section") or (f"page {int(page)}" if page else "")
-        # Only NICE has a per-appraisal extraction store; G-BA and HAS carry
-        # their provenance on the source itself, and reading it only from
-        # the NICE store left both of them blank.
+        # Only NICE has a per-appraisal extraction store; G-BA and HAS
+        # carry their provenance on the source itself, and reading it only
+        # from the NICE store left both of them blank.
         basis = detail.get("basis") or source.get("basis") or {
             "G-BA": "designated (zVT)"}.get(agency, "")
+        where = _where_text(source, detail, basis, agency)
         says = (detail.get("quote") or source.get("passage", "")
                 or source.get("reason", ""))
         table.append({
