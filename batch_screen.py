@@ -25,6 +25,9 @@ TRACE_COLUMNS = ["From your row", "Asked as"]
 
 # The same options the screening workbooks offer, so a decision made here
 # and one made there are the same value and reconcile without mapping.
+TERMINATED = re.compile(r"terminat|withdraw|suspend|superseded|replaced",
+                        re.I)
+
 DECISIONS = ["Include",
              "Exclude: population",
              "Exclude: intervention",
@@ -290,6 +293,7 @@ def screen(data, comparators, frame, mapping, population="", top=8,
     index = _record_index(data)
     rows, unmatched, memo = [], [], {}
     counter = 0
+    emitted = set()
     wanted_agencies = set(agencies or ALL_AGENCIES)
     needle = _clean(comparator_contains).lower()
     # Populates sim.QUOTES and sim.BASIS, which direct_entry reads for HAS.
@@ -444,6 +448,19 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 re.sub(r"[^A-Za-z0-9]+", "", item["id"]).upper())
             agency_row = record_row[1] if record_row else None
             counter += 1
+            # Prefilled only where the exclusion is a fact already on the
+            # record, never where it is a judgement against criteria this
+            # tool has not seen. Include, and exclusions on population or
+            # intervention, stay blank for the analyst.
+            decision = ""
+            seen_key = (agency, item["id"].strip().upper())
+            if seen_key in emitted:
+                decision = "Exclude: duplicate of another record"
+            elif agency_row is not None and TERMINATED.search(
+                    str(agency_row.get("decision_simple", "") or "")):
+                decision = "Exclude: withdrawn, superseded or terminated"
+            emitted.add(seen_key)
+
             note = "; ".join(item["quotes"][:2])
             if mode == "class":
                 note = (note + " | " if note else "") + "matched as a drug "\
@@ -469,7 +486,7 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                     "; ".join(item["basis"]),
                 "Source document": item["url"],
                 "Page or section": "; ".join(item["where"][:3]),
-                "Screening decision": "",
+                "Screening decision": decision,
                 "Notes": note[:500],
                 "From your row": line,
                 "Asked as": asked,
