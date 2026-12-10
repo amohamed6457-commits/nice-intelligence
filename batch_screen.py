@@ -645,7 +645,58 @@ def screen(data, comparators, frame, mapping, population="", top=8,
     }
 
 
-def render(st, data, comparators, key="batch"):
+def _render_suggestions(st, result, criteria, ask, key):
+    """Opt-in eligibility suggestions over the rows just returned."""
+    st.divider()
+    st.markdown("**Screen against your PICOS**")
+    if ask is None:
+        st.caption("Needs an ANTHROPIC_API_KEY in this app's Streamlit "
+                   "secrets.")
+        return
+    if not criteria.strip():
+        st.caption("Paste your eligibility criteria above and this will "
+                   "suggest a decision for each record returned.")
+        return
+    st.caption("Suggestions only. Your own Screening decision column stays "
+               "empty, and the export carries an Agreement formula so "
+               "screening as you normally would measures how often these "
+               "are right. Nothing here has been validated yet — treat "
+               "a suggestion as a starting point, not a verdict.")
+    if not st.button("Suggest a decision for each record",
+                     key=f"{key}_suggest"):
+        return
+
+    status = st.empty()
+    frame, errors = suggest_decisions(
+        result["matched"], criteria, ask,
+        progress=lambda i, n: status.caption(f"Screening batch {i} of {n}..."))
+    status.empty()
+    for message in errors:
+        st.warning(message)
+    result["matched"] = frame
+    st.session_state["_batch_last_result"] = result
+
+    filled = frame[frame["Suggested decision"] != ""]
+    if not len(filled):
+        st.warning("No suggestions came back.")
+        return
+    counts = filled["Suggested decision"].value_counts()
+    st.caption(f"{len(filled)} of {len(frame)} records screened: "
+               + ", ".join(f"{n}× {d}" for d, n in counts.items()))
+    st.dataframe(
+        filled[["Agency", "Appraisal ID", "Product", "Agency decision",
+                "Suggested decision", "Why (suggested)"]],
+        width="stretch", hide_index=True)
+    st.download_button(
+        "\U0001F4E5 Download with suggestions",
+        data=to_workbook(result),
+        file_name="platform_screening_with_suggestions.xlsx",
+        mime="application/vnd.openxmlformats-officedocument."
+             "spreadsheetml.sheet",
+        key=f"{key}_download_suggested")
+
+
+def render(st, data, comparators, key="batch", ask=None):
     st.title("\U0001F4C4 Screen a list")
     st.markdown(
         "*Upload a list of molecules or appraisal identifiers and get back "
@@ -681,6 +732,20 @@ def render(st, data, comparators, key="batch"):
         help="Keeps only appraisals where the comparator the agency used "
              "contains this text. Searches the comparator as the agency "
              "wrote it, so German and French wording match too.")
+
+    criteria = st.text_area(
+        "Your PICOS eligibility criteria (optional)",
+        key=f"w_{key}_criteria", height=140,
+        placeholder="Population: adults with moderate-to-severe plaque "
+                    "psoriasis\nIntervention: any systemic biologic or "
+                    "targeted synthetic therapy\nComparator: any active "
+                    "systemic comparator or best supportive care\n"
+                    "Outcomes: PASI 75/90, ICER where reported\n"
+                    "Study design: RCT evidence\nExclude: paediatric "
+                    "populations, psoriatic arthritis",
+        help="Paste the criteria as you would write them in a protocol. "
+             "Used only if you ask for suggested decisions after the "
+             "search.")
 
     upload = st.file_uploader("Or upload a CSV or Excel list",
                               type=["csv", "xlsx", "xlsm"],
@@ -814,6 +879,9 @@ def render(st, data, comparators, key="batch"):
         st.caption("Two sheets: Platform_search in the screening-workbook "
                    "column order, and Not matched.")
 
+    if stats["appraisals"]:
+        _render_suggestions(st, result, criteria, ask, key)
+
     result["settings"] = {"indication": indication,
                           "population": population,
                           "comparator": comparator_contains,
@@ -821,6 +889,118 @@ def render(st, data, comparators, key="batch"):
                           "outcomes": wanted_outcomes}
     st.session_state["_batch_last_result"] = result
     return result
+
+
+SUGGESTION_COLUMNS = ["Suggested decision", "Why (suggested)"]
+
+PICOS_SYSTEM = (
+    "You screen HTA appraisal records against a reviewer's PICOS "
+    "eligibility criteria. You are given the criteria and a numbered list "
+    "of records, each with its agency, identifier, product, the indication "
+    "in the agency's own words, the agency's decision and the comparator "
+    "it recorded.\n"
+    "Judge each record only on what its line states. Never assume a detail "
+    "that is not there - not the line of therapy, not the population's "
+    "severity, not the trial design. A record whose line does not carry "
+    "enough to decide is 'Unclear: cannot tell from the record', and that "
+    "is the correct answer rather than a weak guess: a reviewer can check "
+    "an unclear record in a minute, but a wrong include or exclude is only "
+    "caught by redoing the work.\n"
+    "Reply with one line per record and nothing else, in the form:\n"
+    "<number> | <decision> | <reason in at most 15 words>\n"
+    "The decision must be exactly one of:\n"
+    + "\n".join(DECISIONS) +
+    "\nThe reason must point at what in the record's own line decided it."
+)
+
+
+def suggestion_prompt(criteria, chunk):
+    """The criteria and one batch of records, as the model will see them."""
+    lines = ["PICOS eligibility criteria, as the reviewer wrote them:",
+             str(criteria).strip(), "", "Records to screen:"]
+    for number, (_, row) in enumerate(chunk.iterrows(), 1):
+        lines.append(
+            f"{number} | {row['Agency']} {row['Appraisal ID']} | "
+            f"product: {row['Product'] or 'not stated'} | "
+            f"indication: {row['Indication as the agency words it'] or 'not stated'} | "
+            f"agency decision: {row['Agency decision'] or 'not recorded'} | "
+            f"comparator: {row['Comparator(s) recorded'] or 'none recorded'}")
+    return "\n".join(lines)
+
+
+def _nearest_decision(text):
+    """Map a returned decision onto the reviewer's own vocabulary.
+
+    Anything that does not land on one of their values becomes Unclear
+    rather than a near-miss string, so the column only ever holds values
+    their dropdown offers and a miscommunication never reads as a verdict."""
+    cleaned = " ".join(str(text or "").split()).strip().strip(".")
+    for option in DECISIONS:
+        if cleaned.lower() == option.lower():
+            return option
+    for option in DECISIONS:
+        if cleaned.lower().startswith(option.lower()[:18]):
+            return option
+    return "Unclear: cannot tell from the record"
+
+
+def parse_suggestions(text, chunk):
+    """Model output back onto appraisal identifiers.
+
+    Keyed by the record's position in the batch, which is what the model
+    was given. A line it did not return simply has no suggestion; nothing
+    is carried over from a neighbouring record."""
+    out = {}
+    ids = [row["Appraisal ID"] for _, row in chunk.iterrows()]
+    agencies = [row["Agency"] for _, row in chunk.iterrows()]
+    for line in str(text or "").splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) < 2:
+            continue
+        head = re.match(r"^\D*(\d+)", parts[0] or "")
+        if not head:
+            continue
+        position = int(head.group(1)) - 1
+        if not 0 <= position < len(ids):
+            continue
+        why = " ".join(parts[2].split()) if len(parts) > 2 else ""
+        out[(agencies[position], ids[position])] = (
+            _nearest_decision(parts[1]), why[:160])
+    return out
+
+
+def suggest_decisions(matched, criteria, ask, batch=20, progress=None):
+    """Suggested eligibility for every returned record.
+
+    Returns (frame, errors). The reviewer's own Screening decision column
+    is never touched: a suggestion sits beside it so the two can be
+    compared, which is the only way to find out how often this is right."""
+    frame = matched.copy()
+    for column in SUGGESTION_COLUMNS:
+        if column not in frame.columns:
+            frame[column] = ""
+    errors = []
+    if frame.empty:
+        return frame, []
+    if not str(criteria or "").strip():
+        return frame, ["No criteria given."]
+
+    total = (len(frame) + batch - 1) // batch
+    for index in range(total):
+        chunk = frame.iloc[index * batch:(index + 1) * batch]
+        if progress:
+            progress(index + 1, total)
+        answer, error = ask(PICOS_SYSTEM,
+                            suggestion_prompt(criteria, chunk))
+        if error:
+            errors.append(f"Batch {index + 1} of {total}: {error}")
+            continue
+        for (agency, aid), (decision, why) in parse_suggestions(
+                answer, chunk).items():
+            mask = (frame["Agency"] == agency) & (frame["Appraisal ID"] == aid)
+            frame.loc[mask, "Suggested decision"] = decision
+            frame.loc[mask, "Why (suggested)"] = why
+    return frame, errors
 
 
 def chat_context(result, settings=None):
@@ -899,15 +1079,31 @@ def to_workbook(result):
 
         sheet = writer.book["Platform_search"]
         sheet.freeze_panes = "A2"
-        rows = len(result["matched"])
-        if rows:
-            letter = get_column_letter(
-                SHEET_COLUMNS.index("Screening decision") + 1)
+        matched = result["matched"]
+        rows = len(matched)
+        headers = list(matched.columns)
+        if rows and "Screening decision" in headers:
+            mine = get_column_letter(headers.index("Screening decision") + 1)
             rule = DataValidation(
                 type="list",
                 formula1=f"='Dropdown options'!$A$2:$A${len(DECISIONS) + 1}",
                 allow_blank=True)
             sheet.add_data_validation(rule)
-            rule.add(f"{letter}2:{letter}{rows + 1}")
+            rule.add(f"{mine}2:{mine}{rows + 1}")
+
+            # Agreement is computed in the sheet rather than here, because
+            # the reviewer's column is empty at export. Screening as usual
+            # then measures the suggestions as a by-product, which is the
+            # only honest way to find out how good they are.
+            if "Suggested decision" in headers:
+                theirs = get_column_letter(
+                    headers.index("Suggested decision") + 1)
+                column = len(headers) + 1
+                sheet.cell(row=1, column=column).value = "Agreement"
+                for line in range(2, rows + 2):
+                    sheet.cell(row=line, column=column).value = (
+                        f'=IF(OR(${mine}{line}="",${theirs}{line}=""),"",'
+                        f'IF(EXACT(${mine}{line},${theirs}{line}),'
+                        f'"agree","disagree"))')
     buffer.seek(0)
     return buffer.getvalue()

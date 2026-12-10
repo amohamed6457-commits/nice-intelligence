@@ -3815,7 +3815,13 @@ def render_batch_page():
     except Exception as exc:
         st.warning(f"Could not load the data: {type(exc).__name__}: {exc}")
         return
-    result = batch_screen.render(st, data, comparators)
+    api_key = _anthropic_api_key()
+
+    def ask(system_prompt, question):
+        return ask_chat(api_key, "", [], question, system_prompt)
+
+    result = batch_screen.render(st, data, comparators,
+                                 ask=ask if api_key else None)
     render_batch_chat(result if isinstance(result, dict)
                       else st.session_state.get("_batch_last_result"))
 
