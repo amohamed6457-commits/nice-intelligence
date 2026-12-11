@@ -127,11 +127,19 @@ def render(st, ids, key="itc", title="Indirect comparison methods"):
     Returns silently when the store is missing, so a deployment without
     nice_itc_methods.json simply does not show the section rather than
     showing an empty chart that reads as "no methods were used"."""
-    store = load()
-    if not store:
-        return
     ids = [i for i in ids if _key(i)]
     if not ids:
+        return
+    store = load()
+    if not store:
+        # Said out loud rather than rendered as nothing. Hiding the section
+        # when the store is absent looked identical to "these appraisals
+        # used no methods", and cost a quarter of an hour of wondering why
+        # a chart would not appear when the only fault was an uncommitted
+        # data file.
+        st.caption(f"Indirect comparison methods are not shown: {STORE} is "
+                   "not in this deployment. Build it with "
+                   "build_itc_methods.py and commit the file.")
         return
 
     import pandas as pd
