@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 17
+SCHEMA = 18
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -199,6 +199,9 @@ def tally(pairs, drug=None, top=10, field="comparator"):
                                 # can distinguish the agency's own
                                 # comparison from the trial's.
                                 "basis": detail.get("basis", ""),
+                                # Where in the document it was said, so a
+                                # quote can be checked against the source.
+                                "section": detail.get("section", ""),
                                 "reason": detail.get("reason", "")}
     rows = []
     for key, n in counts.most_common():
@@ -207,6 +210,7 @@ def tally(pairs, drug=None, top=10, field="comparator"):
         cited = [{"id": a, "url": v["url"], "page": v.get("page"),
                   "match": v.get("match"), "passage": v.get("passage", ""),
                 "basis": v.get("basis", ""),
+                  "section": v.get("section", ""),
                   "reason": v.get("reason", "")}
                  for a, v in list(seen.items())[:12]]
         cited.sort(key=lambda c: (c.get("page") is None,
@@ -782,7 +786,15 @@ def _nice_pairs(rows, extracted):
                           # match is a numeric confidence everywhere else in
                           # tally, and is sorted on; mentions is the closest
                           # honest equivalent for an extracted row.
+                          # section and basis come straight from the
+                          # extraction and were being dropped here, so the
+                          # panel and the export could show a committee's
+                          # exact words with no way to find them again -
+                          # "committee discussion" where the JSON held
+                          # "Cost effectiveness 3.2".
                           {"passage": item.get("quote", ""),
+                           "section": item.get("section", ""),
+                           "basis": item.get("basis", ""),
                            "match": float(item.get("mentions") or 0)}))
     return pairs, covered
 

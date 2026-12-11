@@ -1,10 +1,11 @@
 import os
+import re
 
 import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-10d"
+PANEL_BUILD = "2026-12-11a"
 
 try:
     import translate_live
@@ -428,7 +429,10 @@ def _where_text(source, detail, basis, agency):
     A blank cell reads as "we do not know", when in most cases we do: the
     page where one was located, the section of the document otherwise, and
     the reason when even the section cannot be pinned down."""
-    section = detail.get("section")
+    # Either dict may carry it: the panel passes a detail, the batch
+    # screener has only the source. Reading one and not the other is how
+    # "Cost effectiveness 3.2" became "committee discussion".
+    section = detail.get("section") or source.get("section")
     if section:
         return section
     page = source.get("page")
@@ -442,7 +446,14 @@ def _where_text(source, detail, basis, agency):
     fallback = WHERE_FALLBACK.get(basis)
     if fallback:
         return fallback
-    return "committee discussion" if agency == "NICE" else ""
+    if agency == "NICE":
+        # Name the chapter at least. A bare "committee discussion" sends a
+        # reader to a document with no idea which part of it to open.
+        chapter = re.search(r"/chapter/(\d+)",
+                            str(source.get("url") or ""), re.I)
+        return (f"committee discussion, chapter {chapter.group(1)}"
+                if chapter else "committee discussion")
+    return ""
 
 
 
