@@ -387,6 +387,16 @@ except Exception:
     batch_screen = None
     _BATCH_READY = False
 
+# Indirect comparison methods. Optional: without nice_itc_methods.json the
+# section simply does not appear, rather than drawing an empty chart that
+# would read as "no methods were used".
+try:
+    import itc_chart
+    _ITC_READY = bool(itc_chart.load())
+except Exception:
+    itc_chart = None
+    _ITC_READY = False
+
 
 # --- Visitor sign-in (optional) ----------------------------------------
 # Renders before anything else and stops the script until the visitor says
@@ -3835,6 +3845,19 @@ def render_batch_page():
         st.caption("PICOS suggestions need a newer batch_screen.py than "
                    "this deployment has.")
     result = batch_screen.render(st, data, comparators, **extra)
+
+    shown = result if isinstance(result, dict) \
+        else st.session_state.get("_batch_last_result")
+    if _ITC_READY and isinstance(shown, dict):
+        matched = shown.get("matched")
+        if matched is not None and len(matched):
+            nice_ids = matched[matched["Agency"] == "NICE"]["Appraisal ID"]
+            if len(nice_ids):
+                st.divider()
+                itc_chart.render(
+                    st, nice_ids.tolist(), key="batch_itc",
+                    title="Indirect comparison methods in the NICE "
+                          "appraisals on this list")
     render_batch_chat(result if isinstance(result, dict)
                       else st.session_state.get("_batch_last_result"))
 
@@ -5240,6 +5263,12 @@ if nice_attributes.available():
     st.caption(_note)
 
 st.divider()
+
+if _ITC_READY:
+    itc_chart.render(st, filtered_df["appraisal_id"].tolist(),
+                     key="nice_itc",
+                     title="Indirect comparison methods in these appraisals")
+    st.divider()
 
 export_cols = [c for c in filtered_df.columns if c != "search_blob"]
 buffer = io.BytesIO()
