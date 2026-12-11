@@ -1,4 +1,6 @@
 import io
+import json
+import os
 import re
 
 import pandas as pd
@@ -14,6 +16,24 @@ try:
     import itc_chart
 except ImportError:
     itc_chart = None
+
+_RATIONALE = {}
+
+
+def rationale_store(path="nice_rationale.json"):
+    """The committee's stated reasons, keyed by appraisal, if deployed."""
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return {}
+    if _RATIONALE.get("stamp") != stamp:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                _RATIONALE["data"] = json.load(fh)
+        except Exception:
+            _RATIONALE["data"] = {}
+        _RATIONALE["stamp"] = stamp
+    return _RATIONALE.get("data") or {}
 
 # The NICE decision values as the corpus records them, commonest first.
 # Grouped so that the three Terminated spellings and the two casings of
@@ -951,7 +971,7 @@ def render(st, data, comparators, key="batch", ask=None):
         st.dataframe(result["matched"], width="stretch", hide_index=True,
                      column_config={"Source document": st.column_config
                                     .LinkColumn("Source document")})
-        if methods_available():
+        if itc_chart is not None:
             nice_ids = result["matched"]
             nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
             if len(nice_ids):
@@ -959,10 +979,11 @@ def render(st, data, comparators, key="batch", ask=None):
                     st, nice_ids.tolist(), key=f"{key}_itc",
                     title="Indirect comparison methods in these NICE "
                           "appraisals")
-                st.caption("NICE only — the method store is built from "
-                           "NICE committee chapters, so a blank Comparison "
-                           "method on a G-BA or HAS row means not "
-                           "extracted, not none used.")
+                if methods_available():
+                    st.caption("NICE only — the method store is built "
+                               "from NICE committee chapters, so a blank "
+                               "Comparison method on a G-BA or HAS row "
+                               "means not extracted, not none used.")
 
     # Shown whether or not anything matched, and never collapsed: a list
     # that returns 28 of 40 rows and says nothing about the other 12 reads
@@ -1138,22 +1159,59 @@ def chat_context(result, settings=None):
 
     if len(matched):
         lines.append("")
-        lines.append("Appraisals returned (agency | id | decision | "
-                     "comparator | basis | where | from which entry):")
-        for _, row in matched.head(120).iterrows():
+        lines.append("Appraisals returned. Each entry gives agency, id, "
+                     "decision, comparison method, comparator, basis, "
+                     "where it says so, which list entry it came from, "
+                     "and then the agency's own words where they were "
+                     "captured:")
+        for _, row in matched.head(80).iterrows():
             basis = row["Basis (scope / clinical / economic)"] or "not stated"
             where = row["Page or section"] or "not stated"
             decision = row["Agency decision"] or "no decision recorded"
+            method = row.get("Comparison method") or "not extracted"
             lines.append(
                 f"- {row['Agency']} | {row['Appraisal ID']} | {decision} | "
-                f"{row['Comparator(s) recorded']} | {basis} | {where} | "
-                f"{row['Asked as']}")
+                f"method: {method} | {row['Comparator(s) recorded']} | "
+                f"{basis} | {where} | {row['Asked as']}")
+            # The agency's own sentence, which the context used to drop.
+            # Without it the model had the comparator but never the
+            # wording behind it, so it could not quote a committee even
+            # where the quote was sitting in the row it was reading.
+            quote = " ".join(str(row.get("Notes") or "").split())
+            if quote:
+                lines.append(f"    said: {quote[:400]}")
+            suggested = str(row.get("Suggested decision") or "").strip()
+            if suggested:
+                lines.append(f"    suggested screening decision: "
+                             f"{suggested} ({row.get('Why (suggested)')})")
         if len(matched) > 120:
             lines.append(f"...and {len(matched) - 120} more rows not listed "
                          "here.")
         by_agency = matched.groupby("Agency").size().to_dict()
         lines.append("Rows per agency: "
                      + ", ".join(f"{k} {v}" for k, v in by_agency.items()))
+
+    # The committee's own stated reasons, for the NICE appraisals in this
+    # run. This is the only part of an appraisal that says why a decision
+    # went the way it did, so without it the chat can report an Optimised
+    # decision but never what the optimisation was.
+    reasons = rationale_store()
+    if reasons and len(matched):
+        nice_ids = [i for i in matched[matched["Agency"] == "NICE"]
+                    ["Appraisal ID"].tolist()]
+        shown = []
+        for aid in dict.fromkeys(nice_ids):
+            entry = reasons.get(re.sub(r"[^A-Za-z0-9]+", "", aid).upper())
+            if entry and entry.get("rationale"):
+                shown.append((aid, entry))
+        if shown:
+            lines.append("")
+            lines.append("Why the NICE committee made these "
+                         "recommendations, in its own words:")
+            for aid, entry in shown[:25]:
+                lines.append(f"- {aid}: {entry['rationale'][:1500]}")
+                for note in entry.get("restrictions") or []:
+                    lines.append(f"    restriction: {note}")
 
     if len(missing):
         lines.append("")
