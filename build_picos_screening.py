@@ -148,6 +148,7 @@ SEARCH_COLS = [
     ("Indication as the agency wrote it", 46),
     ("Agency decision", 30),
     ("Comparison method", 26),
+    ("How many comparators", 8),
     ("Comparator(s) recorded", 42),
     ("Basis (scope / clinical / economic)", 24),
     ("Source document", 40),

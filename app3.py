@@ -3857,7 +3857,7 @@ def render_batch_page():
 # times; a quiet caption naming the stale file turns a confusing TypeError
 # into a one-line answer.
 EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-11a"),
-                   "batch_screen": ("BATCH_BUILD", "2026-12-11a")}
+                   "batch_screen": ("BATCH_BUILD", "2026-12-11b")}
 
 
 def render_build_warning():

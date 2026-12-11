@@ -87,7 +87,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-11a"
+BATCH_BUILD = "2026-12-11b"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -95,6 +95,7 @@ SHEET_COLUMNS = ["#", "Agency", "Appraisal ID", "Product",
                  "Indication as the agency words it",
                  "Agency decision",
                  "Comparison method",
+                 "How many comparators",
                  "Comparator(s) recorded",
                  "Basis (scope / clinical / economic)",
                  "Source document", "Page or section",
@@ -712,7 +713,12 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 # for that agency, not that no method was used.
                 "Comparison method": _methods_used(methods, agency,
                                                    item["id"]),
-                "Comparator(s) recorded": "; ".join(item["comparators"]),
+                # Newline-separated, not a semicolon run-on. Excel and the
+                # results table both wrap on newlines, so eleven
+                # comparators read as eleven lines instead of one
+                # unreadable paragraph in a cell.
+                "Comparator(s) recorded": "\n".join(item["comparators"]),
+                "How many comparators": len(item["comparators"]),
                 "Basis (scope / clinical / economic)":
                     "; ".join(item["basis"]),
                 "Source document": item["url"],
@@ -968,9 +974,22 @@ def render(st, data, comparators, key="batch", ask=None):
 
     if stats["appraisals"]:
         st.markdown("**Matched**")
-        st.dataframe(result["matched"], width="stretch", hide_index=True,
-                     column_config={"Source document": st.column_config
-                                    .LinkColumn("Source document")})
+        st.dataframe(
+            result["matched"], width="stretch", hide_index=True,
+            column_config={
+                "Source document":
+                    st.column_config.LinkColumn("Source document"),
+                # Wraps, so a long comparator list is readable in place
+                # rather than cut off at the column edge.
+                "Comparator(s) recorded":
+                    st.column_config.TextColumn("Comparator(s) recorded",
+                                                width="large"),
+                "How many comparators":
+                    st.column_config.NumberColumn("#", width="small",
+                                                  help="How many distinct "
+                                                       "comparators this "
+                                                       "appraisal records"),
+            })
         if itc_chart is not None:
             nice_ids = result["matched"]
             nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
@@ -1169,10 +1188,17 @@ def chat_context(result, settings=None):
             where = row["Page or section"] or "not stated"
             decision = row["Agency decision"] or "no decision recorded"
             method = row.get("Comparison method") or "not extracted"
+            names = [c for c in
+                     str(row["Comparator(s) recorded"]).split("\n") if c]
             lines.append(
                 f"- {row['Agency']} | {row['Appraisal ID']} | {decision} | "
-                f"method: {method} | {row['Comparator(s) recorded']} | "
-                f"{basis} | {where} | {row['Asked as']}")
+                f"method: {method} | {basis} | {where} | "
+                f"{row['Asked as']}")
+            # Listed rather than run together, so the model can name one
+            # comparator without reciting the whole string back.
+            lines.append("    comparators recorded ("
+                         + str(len(names)) + "): "
+                         + "; ".join(names))
             # The agency's own sentence, which the context used to drop.
             # Without it the model had the comparator but never the
             # wording behind it, so it could not quote a committee even
