@@ -87,7 +87,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-11b"
+BATCH_BUILD = "2026-12-11c"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -349,6 +349,31 @@ def _record_index(data):
     return out
 
 
+def _fold(name):
+    """One comparator's identity, ignoring case, plural and punctuation.
+
+    "TNF-alpha inhibitor", "TNF-alpha inhibitors" and "Tnf-Alpha
+    Inhibitors" are one comparator written three ways, and listing all
+    three makes an appraisal look like it had more comparators than it
+    did."""
+    text = re.sub(r"[^a-z0-9 ]+", " ", str(name or "").lower())
+    words = [w[:-1] if len(w) > 4 and w.endswith("s") else w
+             for w in text.split()]
+    return " ".join(words)
+
+
+def dedupe(names):
+    """Distinct comparators, first spelling kept."""
+    seen, out = set(), []
+    for name in names:
+        text = " ".join(str(name or "").split())
+        key = _fold(text)
+        if text and key not in seen:
+            seen.add(key)
+            out.append(text)
+    return out
+
+
 def _clean(value, limit=0):
     text = " ".join(str(value or "").split())
     return text[:limit] if limit and len(text) > limit else text
@@ -383,8 +408,7 @@ def _by_appraisal(report, keep_ids=None):
                     "comparators": [], "basis": [], "where": [],
                     "quotes": []})
                 bucket["url"] = bucket["url"] or _clean(source.get("url"))
-                if name not in bucket["comparators"]:
-                    bucket["comparators"].append(name)
+                bucket["comparators"].append(name)
                 for store, value in (("basis", basis), ("where", where)):
                     if value and value not in bucket[store]:
                         bucket[store].append(value)
@@ -450,12 +474,7 @@ def direct_entry(data, merged, agency, row):
                 bucket["quotes"].append(quote)
             bucket["url"] = bucket["url"] or _clean(item.get("url"))
 
-    seen, unique = set(), []
-    for name in bucket["comparators"]:
-        if name.lower() not in seen:
-            seen.add(name.lower())
-            unique.append(name)
-    bucket["comparators"] = unique
+    bucket["comparators"] = dedupe(bucket["comparators"])
     bucket["where"] = bucket["where"][:3]
     return bucket if bucket["comparators"] else None
 
@@ -717,8 +736,9 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 # results table both wrap on newlines, so eleven
                 # comparators read as eleven lines instead of one
                 # unreadable paragraph in a cell.
-                "Comparator(s) recorded": "\n".join(item["comparators"]),
-                "How many comparators": len(item["comparators"]),
+                "Comparator(s) recorded": "\n".join(
+                    dedupe(item["comparators"])),
+                "How many comparators": len(dedupe(item["comparators"])),
                 "Basis (scope / clinical / economic)":
                     "; ".join(item["basis"]),
                 "Source document": item["url"],
@@ -765,19 +785,27 @@ def _render_suggestions(st, result, criteria, ask, key):
                "screening as you normally would measures how often these "
                "are right. Nothing here has been validated yet — treat "
                "a suggestion as a starting point, not a verdict.")
-    if not st.button("Suggest a decision for each record",
-                     key=f"{key}_suggest"):
+    frame = result["matched"]
+    already = ("Suggested decision" in frame.columns
+               and (frame["Suggested decision"] != "").any())
+    pressed = st.button("Suggest a decision for each record",
+                        key=f"{key}_suggest")
+    if pressed:
+        status = st.empty()
+        frame, errors = suggest_decisions(
+            result["matched"], criteria, ask,
+            progress=lambda i, n: status.caption(
+                f"Screening batch {i} of {n}..."))
+        status.empty()
+        for message in errors:
+            st.warning(message)
+        result["matched"] = frame
+        st.session_state["_batch_last_result"] = result
+    elif not already:
         return
-
-    status = st.empty()
-    frame, errors = suggest_decisions(
-        result["matched"], criteria, ask,
-        progress=lambda i, n: status.caption(f"Screening batch {i} of {n}..."))
-    status.empty()
-    for message in errors:
-        st.warning(message)
-    result["matched"] = frame
-    st.session_state["_batch_last_result"] = result
+    # Suggestions already made are redrawn rather than recomputed. They
+    # cost an API call each, so a rerun caused by a chat question must not
+    # quietly buy them again.
 
     filled = frame[frame["Suggested decision"] != ""]
     if not len(filled):
@@ -953,18 +981,43 @@ def render(st, data, comparators, key="batch", ask=None):
                 "one to read.")
         return
 
-    if not st.button("Screen this list", type="primary",
-                     key=f"{key}_run"):
-        return
+    # Everything the run depended on. Anything typed into the chat below
+    # reruns this whole script, and a button reports False on a rerun it
+    # did not cause - so without a stored result the screen emptied itself
+    # and the page snapped back to the search box every time a question
+    # was asked.
+    signature = json.dumps({
+        "rows": frame.to_csv(index=False), "map": mapping,
+        "indication": indication, "population": population,
+        "comparator": comparator_contains, "agencies": chosen,
+        "outcomes": wanted_outcomes, "nice": chosen_nice,
+        "analogue": analogue}, sort_keys=True, default=str)
 
-    with st.spinner(f"Screening {len(frame):,} rows..."):
-        result = screen(data, comparators, frame, mapping,
-                        population=population, allow_analogue=analogue,
-                        agencies=chosen,
-                        comparator_contains=comparator_contains,
-                        default_indication=indication,
-                        outcomes=wanted_outcomes,
-                        nice_decisions=chosen_nice)
+    pressed = st.button("Screen this list", type="primary",
+                        key=f"{key}_run")
+    stored = st.session_state.get("_batch_last_result")
+    same_inputs = (isinstance(stored, dict)
+                   and stored.get("signature") == signature)
+
+    if pressed:
+        with st.spinner(f"Screening {len(frame):,} rows..."):
+            result = screen(data, comparators, frame, mapping,
+                            population=population, allow_analogue=analogue,
+                            agencies=chosen,
+                            comparator_contains=comparator_contains,
+                            default_indication=indication,
+                            outcomes=wanted_outcomes,
+                            nice_decisions=chosen_nice)
+        result["signature"] = signature
+    elif same_inputs:
+        # Redrawn from the stored run, so asking a question does not throw
+        # the results away.
+        result = stored
+    else:
+        if isinstance(stored, dict):
+            st.caption("Inputs have changed since the last run. Press "
+                       "Screen this list to search again.")
+        return
 
     stats = result["stats"]
     a, b, c = st.columns(3)
@@ -1029,11 +1082,13 @@ def render(st, data, comparators, key="batch", ask=None):
     if stats["appraisals"]:
         _render_suggestions(st, result, criteria, ask, key)
 
+    result["signature"] = signature
     result["settings"] = {"indication": indication,
                           "population": population,
                           "comparator": comparator_contains,
                           "agencies": chosen,
-                          "outcomes": wanted_outcomes}
+                          "outcomes": wanted_outcomes,
+                          "nice decisions": chosen_nice}
     st.session_state["_batch_last_result"] = result
     return result
 

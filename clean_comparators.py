@@ -19,6 +19,29 @@ CARRIER = {"plus", "and", "with", "alone", "monotherapy", "therapy",
            "combination", "the"}
 
 
+# Relative-clause and qualifier words that get swept up when a comparator
+# is cut out of a sentence: "people for whom TNF-alpha inhibitors were
+# contraindicated" becomes "Whom Tnf-Alpha Inhibitors", and "had prior
+# TNF-alpha inhibitors" becomes "Prior Tnf-Alpha Inhibitors". Three
+# spellings of one comparator, none of them a drug name.
+LEADING = re.compile(
+    r"^(?:whom|who|whose|which|that|had|has|have|prior|previous|previously|"
+    r"received|receiving|taking|taken|on|after|following|given|used|using|"
+    r"with|without|other|another|the|a|an|both|either|all|any|people|"
+    r"patients|adults|those)\b[\s,]*", re.I)
+
+
+def strip_qualifiers(name):
+    """A comparator with the sentence scaffolding taken off its front."""
+    text = " ".join(str(name or "").split())
+    for _ in range(4):
+        shorter = LEADING.sub("", text).strip(" ,;-")
+        if shorter == text:
+            break
+        text = shorter
+    return text
+
+
 def actives(name):
     """The distinct active ingredients a regimen names."""
     return [p.strip() for p in JOIN.split(str(name or "")) if p.strip()]
@@ -55,12 +78,13 @@ def split_collapsed(name):
 
 def clean_entry(name, intervention_tokens):
     """[] when the entry should be dropped, else the comparators it means."""
-    stripped = strip_intervention(name, intervention_tokens)
+    stripped = strip_intervention(strip_qualifiers(name),
+                                  intervention_tokens)
     if not stripped.strip():
         return []
     out = []
     for piece in split_collapsed(stripped):
-        text = " ".join(str(piece).split()).strip(" ;,")
+        text = strip_qualifiers(" ".join(str(piece).split()).strip(" ;,"))
         if not text:
             continue
         words = set(re.findall(r"[a-z]{4,}", text.lower()))
