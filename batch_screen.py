@@ -10,13 +10,71 @@ try:
 except ImportError:
     pico_panel = None
 
-BATCH_BUILD = "2026-12-10b"
+try:
+    import itc_chart
+except ImportError:
+    itc_chart = None
+
+# The NICE decision values as the corpus records them, commonest first.
+# Grouped so that the three Terminated spellings and the two casings of
+# Not recommended are one tick each rather than five.
+NICE_DECISIONS = {
+    "Recommended": ("recommended",),
+    "Optimised": ("optimised",),
+    "Not recommended": ("not recommended",),
+    "Managed access": ("managed access",),
+    "Only in research": ("only in research",),
+    "Terminated": ("terminated",),
+}
+
+
+def methods_available():
+    """True when the indirect comparison store is deployed and non-empty."""
+    return bool(itc_chart is not None and itc_chart.load())
+
+
+def _methods_used(store, agency, appraisal_id):
+    """The comparison methods one appraisal actually used.
+
+    Only the used rows: a chapter that says a network meta-analysis was
+    not feasible has not used one, and listing it here would put a method
+    in a screening sheet that the submission never ran."""
+    if agency != "NICE" or not store or itc_chart is None:
+        return ""
+    key = re.sub(r"[^A-Za-z0-9]+", "", str(appraisal_id or "")).upper()
+    entries = [e for e in (store.get(key) or [])
+               if e.get("status") in itc_chart.DID_USE]
+    names = []
+    for entry in itc_chart.collapse(entries):
+        name = entry.get("method", "")
+        if name and name not in names:
+            names.append(name)
+    return "; ".join(names)
+
+
+def nice_decision_group(value):
+    """Which tick a NICE decision belongs to.
+
+    "Not recommended" is tested before "Recommended" because the second is
+    a substring of the first, and getting that order wrong would file
+    every rejection as a recommendation."""
+    text = " ".join(str(value or "").split()).lower()
+    if not text:
+        return ""
+    for label in ("Terminated", "Not recommended", "Managed access",
+                  "Only in research", "Optimised", "Recommended"):
+        if any(needle in text for needle in NICE_DECISIONS[label]):
+            return label
+    return ""
+
+BATCH_BUILD = "2026-12-11a"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
 SHEET_COLUMNS = ["#", "Agency", "Appraisal ID", "Product",
                  "Indication as the agency words it",
                  "Agency decision",
+                 "Comparison method",
                  "Comparator(s) recorded",
                  "Basis (scope / clinical / economic)",
                  "Source document", "Page or section",
@@ -402,7 +460,8 @@ def _ask(data, comparators, molecule, indication, population, top, memo):
 
 def screen(data, comparators, frame, mapping, population="", top=8,
            allow_analogue=False, max_per_row=40, agencies=None,
-           comparator_contains="", default_indication="", outcomes=None):
+           comparator_contains="", default_indication="", outcomes=None,
+           nice_decisions=None):
     """Screen an uploaded list against the three agencies.
 
     Returns matched rows in the screening-sheet shape and, separately,
@@ -413,6 +472,11 @@ def screen(data, comparators, frame, mapping, population="", top=8,
     index = _record_index(data)
     decisions = _decision_index(data)
     wanted_outcomes = set(outcomes or OUTCOME_GROUPS)
+    # Applies to NICE rows only. G-BA and HAS have no equivalent vocabulary
+    # and pass through untouched rather than being filtered by a tick that
+    # cannot mean anything for them.
+    wanted_nice = set(nice_decisions) if nice_decisions else None
+    methods = itc_chart.load() if itc_chart is not None else {}
     rows, unmatched, memo = [], [], {}
     counter = 0
     emitted = set()
@@ -525,6 +589,12 @@ def screen(data, comparators, frame, mapping, population="", top=8,
         if needle:
             found = [f for f in found
                      if any(needle in c.lower() for c in f["comparators"])]
+        if wanted_nice is not None:
+            found = [f for f in found
+                     if f["agency"] != "NICE"
+                     or nice_decision_group(decisions.get(
+                         ("NICE", re.sub(r"[^A-Za-z0-9]+", "", f["id"])
+                          .upper()), "")) in wanted_nice]
         if wanted_outcomes != set(OUTCOME_GROUPS):
             # An appraisal with no recorded decision is kept rather than
             # dropped: the filter is about outcomes, and "not recorded" is
@@ -543,6 +613,8 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 bits.append(f"comparator filter {comparator_contains!r}")
             if wanted_outcomes != set(OUTCOME_GROUPS):
                 bits.append("outcome filter")
+            if wanted_nice is not None:
+                bits.append("NICE decision filter")
             unmatched.append({
                 "Row": line, "Asked as": asked,
                 "Why": f"{before_filters} appraisal(s) found, all excluded "
@@ -615,6 +687,11 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 "Agency decision": decisions.get(
                     (agency, re.sub(r"[^A-Za-z0-9]+", "",
                                     item["id"]).upper()), ""),
+                # NICE only: the method store is built from NICE committee
+                # chapters. Blank on a G-BA or HAS row means not extracted
+                # for that agency, not that no method was used.
+                "Comparison method": _methods_used(methods, agency,
+                                                   item["id"]),
                 "Comparator(s) recorded": "; ".join(item["comparators"]),
                 "Basis (scope / clinical / economic)":
                     "; ".join(item["basis"]),
@@ -814,6 +891,23 @@ def render(st, data, comparators, key="batch", ask=None):
                        if column.checkbox(name, value=True,
                                           key=f"w_{key}_outcome_{name}",
                                           help=OUTCOME_HELP[name])]
+    chosen_nice = None
+    if "NICE" in chosen:
+        st.caption("NICE decision — applies to NICE rows only")
+        labels = list(NICE_DECISIONS)
+        picked = []
+        for row_start in (0, 3):
+            cols = st.columns(3)
+            for label, column in zip(labels[row_start:row_start + 3], cols):
+                if column.checkbox(label, value=True,
+                                   key=f"w_{key}_nice_{label}"):
+                    picked.append(label)
+        if not picked:
+            st.info("Tick at least one NICE decision.")
+            return
+        if len(picked) < len(labels):
+            chosen_nice = picked
+
     analogue = st.checkbox(
         "Also return similar products where a molecule has no appraisal of "
         "its own", value=False, key=f"w_{key}_analogue",
@@ -843,7 +937,8 @@ def render(st, data, comparators, key="batch", ask=None):
                         agencies=chosen,
                         comparator_contains=comparator_contains,
                         default_indication=indication,
-                        outcomes=wanted_outcomes)
+                        outcomes=wanted_outcomes,
+                        nice_decisions=chosen_nice)
 
     stats = result["stats"]
     a, b, c = st.columns(3)
@@ -856,6 +951,18 @@ def render(st, data, comparators, key="batch", ask=None):
         st.dataframe(result["matched"], width="stretch", hide_index=True,
                      column_config={"Source document": st.column_config
                                     .LinkColumn("Source document")})
+        if methods_available():
+            nice_ids = result["matched"]
+            nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
+            if len(nice_ids):
+                itc_chart.render(
+                    st, nice_ids.tolist(), key=f"{key}_itc",
+                    title="Indirect comparison methods in these NICE "
+                          "appraisals")
+                st.caption("NICE only — the method store is built from "
+                           "NICE committee chapters, so a blank Comparison "
+                           "method on a G-BA or HAS row means not "
+                           "extracted, not none used.")
 
     # Shown whether or not anything matched, and never collapsed: a list
     # that returns 28 of 40 rows and says nothing about the other 12 reads

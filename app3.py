@@ -3844,20 +3844,10 @@ def render_batch_page():
     elif api_key:
         st.caption("PICOS suggestions need a newer batch_screen.py than "
                    "this deployment has.")
+    # The chart for this page is drawn inside batch_screen, directly under
+    # the matched table where it belongs, not appended after the unmatched
+    # rows and the download.
     result = batch_screen.render(st, data, comparators, **extra)
-
-    shown = result if isinstance(result, dict) \
-        else st.session_state.get("_batch_last_result")
-    if _ITC_READY and isinstance(shown, dict):
-        matched = shown.get("matched")
-        if matched is not None and len(matched):
-            nice_ids = matched[matched["Agency"] == "NICE"]["Appraisal ID"]
-            if len(nice_ids):
-                st.divider()
-                itc_chart.render(
-                    st, nice_ids.tolist(), key="batch_itc",
-                    title="Indirect comparison methods in the NICE "
-                          "appraisals on this list")
     render_batch_chat(result if isinstance(result, dict)
                       else st.session_state.get("_batch_last_result"))
 
@@ -3867,7 +3857,7 @@ def render_batch_page():
 # times; a quiet caption naming the stale file turns a confusing TypeError
 # into a one-line answer.
 EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-10d"),
-                   "batch_screen": ("BATCH_BUILD", "2026-12-10b")}
+                   "batch_screen": ("BATCH_BUILD", "2026-12-11a")}
 
 
 def render_build_warning():
