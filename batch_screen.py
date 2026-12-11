@@ -951,7 +951,7 @@ def render(st, data, comparators, key="batch", ask=None):
         st.dataframe(result["matched"], width="stretch", hide_index=True,
                      column_config={"Source document": st.column_config
                                     .LinkColumn("Source document")})
-        if itc_chart is not None:
+        if methods_available():
             nice_ids = result["matched"]
             nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
             if len(nice_ids):
@@ -959,11 +959,10 @@ def render(st, data, comparators, key="batch", ask=None):
                     st, nice_ids.tolist(), key=f"{key}_itc",
                     title="Indirect comparison methods in these NICE "
                           "appraisals")
-                if methods_available():
-                    st.caption("NICE only — the method store is built "
-                               "from NICE committee chapters, so a blank "
-                               "Comparison method on a G-BA or HAS row "
-                               "means not extracted, not none used.")
+                st.caption("NICE only — the method store is built from "
+                           "NICE committee chapters, so a blank Comparison "
+                           "method on a G-BA or HAS row means not "
+                           "extracted, not none used.")
 
     # Shown whether or not anything matched, and never collapsed: a list
     # that returns 28 of 40 rows and says nothing about the other 12 reads
