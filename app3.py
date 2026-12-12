@@ -6470,73 +6470,75 @@ Possible next steps:
     )
 
     # ── Chat over this retrieved set ─────────────────────
-    # NICE precedent, and it augments the context with committee section
-    # text, so it is the most NICE-heavy model surface in the app.
+    # NICE precedent, and it augments the context with committee
+    # section text, so it is the most NICE-heavy model surface in the
+    # app. Wrapped rather than guarded by an early return: this block
+    # sits at module level inside an if, not in a function, so a
+    # `return` here is a SyntaxError that only appears on import.
     if not AI_ON_NICE:
         st.markdown("---")
         st.caption(AI_OFF_NOTE)
-        return
-
-    st.markdown("---")
-    st.markdown("### 💬 Ask about this precedent set")
-
-    try:
-        api_key = st.secrets.get("ANTHROPIC_API_KEY")
-    except Exception:
-        # Raised when no secrets.toml exists at all, not just when the key
-        # is absent from it — this is the expected state before secrets
-        # are configured, so it must degrade gracefully, not crash.
-        api_key = None
-
-    if not api_key:
-        st.info(
-            "Chat isn't configured yet — needs an ANTHROPIC_API_KEY in this app's Streamlit "
-            "secrets."
-        )
     else:
-        st.caption(
-            "Ask questions about the appraisals retrieved above — e.g. \"what's driving the "
-            "rejections here?\" Answers are grounded only in this specific retrieved set and "
-            "will say so if something isn't covered by it, rather than guessing."
-        )
+        st.markdown("---")
+        st.markdown("### 💬 Ask about this precedent set")
 
-        turns_used = len(st.session_state.chat_history) // 2
-        st.caption(f"{turns_used}/{CHAT_MAX_TURNS} questions used for this query.")
+        try:
+            api_key = st.secrets.get("ANTHROPIC_API_KEY")
+        except Exception:
+            # Raised when no secrets.toml exists at all, not just when the key
+            # is absent from it — this is the expected state before secrets
+            # are configured, so it must degrade gracefully, not crash.
+            api_key = None
 
-        for msg in st.session_state.chat_history:
-            with st.chat_message(msg["role"]):
-                st.markdown(msg["content"])
-
-        if turns_used >= CHAT_MAX_TURNS:
-            st.warning(
-                "Question limit reached for this query. Run a new search above to reset it."
+        if not api_key:
+            st.info(
+                "Chat isn't configured yet — needs an ANTHROPIC_API_KEY in this app's Streamlit "
+                "secrets."
             )
         else:
-            user_question = st.chat_input("Ask a question about these results...")
-            if user_question:
-                st.session_state.chat_history.append(
-                    {"role": "user", "content": user_question})
-                with st.chat_message("user"):
-                    st.markdown(user_question)
+            st.caption(
+                "Ask questions about the appraisals retrieved above — e.g. \"what's driving the "
+                "rejections here?\" Answers are grounded only in this specific retrieved set and "
+                "will say so if something isn't covered by it, rather than guessing."
+            )
 
-                context = build_chat_context(
-                    similar, drug_name, indication, icer_provided, cost_display,
-                    threshold, comparator)
-                # Deepens the existing retrieved set with the committee's own
-                # words; returns the context untouched if nothing is indexed.
-                context = nice_sections.augment_context(
-                    context, similar["appraisal_id"], user_question)
-                with st.chat_message("assistant"):
-                    with st.spinner("Checking the retrieved precedent..."):
-                        answer, error = ask_chat(
-                            api_key, context, st.session_state.chat_history[:-1], user_question)
-                    if error:
-                        st.error(error)
-                        st.session_state.chat_history.pop()  # don't count a failed turn
-                    else:
-                        st.markdown(answer)
-                        st.session_state.chat_history.append(
-                            {"role": "assistant", "content": answer})
+            turns_used = len(st.session_state.chat_history) // 2
+            st.caption(f"{turns_used}/{CHAT_MAX_TURNS} questions used for this query.")
+
+            for msg in st.session_state.chat_history:
+                with st.chat_message(msg["role"]):
+                    st.markdown(msg["content"])
+
+            if turns_used >= CHAT_MAX_TURNS:
+                st.warning(
+                    "Question limit reached for this query. Run a new search above to reset it."
+                )
+            else:
+                user_question = st.chat_input("Ask a question about these results...")
+                if user_question:
+                    st.session_state.chat_history.append(
+                        {"role": "user", "content": user_question})
+                    with st.chat_message("user"):
+                        st.markdown(user_question)
+
+                    context = build_chat_context(
+                        similar, drug_name, indication, icer_provided, cost_display,
+                        threshold, comparator)
+                    # Deepens the existing retrieved set with the committee's own
+                    # words; returns the context untouched if nothing is indexed.
+                    context = nice_sections.augment_context(
+                        context, similar["appraisal_id"], user_question)
+                    with st.chat_message("assistant"):
+                        with st.spinner("Checking the retrieved precedent..."):
+                            answer, error = ask_chat(
+                                api_key, context, st.session_state.chat_history[:-1], user_question)
+                        if error:
+                            st.error(error)
+                            st.session_state.chat_history.pop()  # don't count a failed turn
+                        else:
+                            st.markdown(answer)
+                            st.session_state.chat_history.append(
+                                {"role": "assistant", "content": answer})
 
 st.divider()
 st.caption(
