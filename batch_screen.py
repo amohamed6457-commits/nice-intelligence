@@ -17,6 +17,10 @@ try:
 except ImportError:
     itc_chart = None
 
+# The app sets this when model features are off for a licensing reason
+# rather than a configuration one.
+AI_NOTE = ""
+
 _RATIONALE = {}
 
 
@@ -87,18 +91,23 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-11c"
+BATCH_BUILD = "2026-12-12a"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
 SHEET_COLUMNS = ["#", "Agency", "Appraisal ID", "Product",
-                 "Indication as the agency words it",
+                 "Indication as the agency wrote it",
                  "Agency decision",
                  "Comparison method",
                  "How many comparators",
                  "Comparator(s) recorded",
                  "Basis (scope / clinical / economic)",
                  "Source document", "Page or section",
+                 # The passage is the evidence, not an annotation. In Notes
+                 # it sat beside mode warnings and got truncated together
+                 # with them; a reader checking a comparator against its
+                 # source needs it as its own field.
+                 "Quote supporting the comparator",
                  "Screening decision", "Notes"]
 
 TRACE_COLUMNS = ["From your row", "Asked as"]
@@ -704,7 +713,10 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 decision = "Exclude: withdrawn, superseded or terminated"
             emitted.add(seen_key)
 
-            note = "; ".join(item["quotes"][:2])
+            # Notes now carries only the warnings. The passage moved to its
+            # own column, and repeating it here would push a mode warning
+            # past the 500-character cut on exactly the rows that need it.
+            note = ""
             if mode == "class":
                 note = (note + " | " if note else "") + "matched as a drug "\
                     "class, not this exact molecule"
@@ -721,7 +733,7 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 "Appraisal ID": item["id"],
                 "Product": _clean(agency_row.get("generic_name", ""))
                 if agency_row is not None else molecule,
-                "Indication as the agency words it":
+                "Indication as the agency wrote it":
                     _clean(agency_row.get(INDICATION_COLUMN[agency], ""), 300)
                     if agency_row is not None else "",
                 "Agency decision": decisions.get(
@@ -743,6 +755,8 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                     "; ".join(item["basis"]),
                 "Source document": item["url"],
                 "Page or section": "; ".join(item["where"][:3]),
+                "Quote supporting the comparator":
+                    "\n".join(item["quotes"][:2]),
                 "Screening decision": decision,
                 "Notes": note[:500],
                 "From your row": line,
@@ -773,8 +787,11 @@ def _render_suggestions(st, result, criteria, ask, key):
     st.divider()
     st.markdown("**Screen against your PICOS**")
     if ask is None:
-        st.caption("Needs an ANTHROPIC_API_KEY in this app's Streamlit "
-                   "secrets.")
+        # Set by the app when a licence, not a missing key, is the reason.
+        # Saying "needs an API key" when the real answer is a licence sends
+        # someone to fix the wrong thing.
+        st.caption(AI_NOTE or "Needs an ANTHROPIC_API_KEY in this app's "
+                              "Streamlit secrets.")
         return
     if not criteria.strip():
         st.caption("Paste your eligibility criteria above and this will "
@@ -1124,7 +1141,7 @@ def suggestion_prompt(criteria, chunk):
         lines.append(
             f"{number} | {row['Agency']} {row['Appraisal ID']} | "
             f"product: {row['Product'] or 'not stated'} | "
-            f"indication: {row['Indication as the agency words it'] or 'not stated'} | "
+            f"indication: {row['Indication as the agency wrote it'] or 'not stated'} | "
             f"agency decision: {row['Agency decision'] or 'not recorded'} | "
             f"comparator: {row['Comparator(s) recorded'] or 'none recorded'}")
     return "\n".join(lines)

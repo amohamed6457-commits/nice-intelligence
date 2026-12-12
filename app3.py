@@ -343,6 +343,17 @@ def _read_sheet(version, sheet_name):
 # data sources, never as part of the brand: a title reading like a NICE
 # product implies an endorsement that does not exist, and NICE content is
 # reused under licence rather than supplied by them.
+# NICE's open content licence does not cover using AI on its content: that
+# needs a Syndication API licence, which has not been granted. So every
+# surface that would send NICE material to a model is off. Flip this to
+# True once the licence is in place - the code is intact, not deleted, and
+# the cross-agency surfaces come back with it because they carry NICE rows.
+AI_ON_NICE = False
+
+AI_OFF_NOTE = ("AI features over NICE content are switched off pending a "
+               "NICE Syndication API licence. NICE's open content licence "
+               "does not cover AI use in a platform.")
+
 PRODUCT_NAME = "HTA Precedent Explorer"
 ORG_NAME = "Precedent Health Economics"
 NOT_AFFILIATED = (f"A {ORG_NAME} tool. Not affiliated with, endorsed by, "
@@ -3676,6 +3687,10 @@ def render_pico_chat(report):
     the answer - which agency was narrowed, whether the HAS extraction
     covers these records, whether a class resolved. That state is the
     grounding, so the model explains rather than guesses."""
+    # Cross-agency: every PICO result carries NICE rows, so this is off
+    # with the NICE AI features rather than per agency.
+    if not AI_ON_NICE:
+        return
     st.divider()
     st.markdown("**Ask about this result**")
     api_key = _anthropic_api_key()
@@ -3773,6 +3788,9 @@ BATCH_SYSTEM = (
 
 def render_batch_chat(result):
     """A grounded chat over the batch run that just completed."""
+    # A screened list spans all three agencies, so the same rule applies.
+    if not AI_ON_NICE:
+        return
     st.divider()
     st.markdown("**Ask about this run**")
     api_key = _anthropic_api_key()
@@ -3848,9 +3866,12 @@ def render_batch_page():
         accepts = inspect.signature(batch_screen.render).parameters
     except (TypeError, ValueError):
         accepts = {}
+    # PICOS suggestions send NICE indications and comparators to a model,
+    # so they are off for the same reason the chats are.
+    setattr(batch_screen, "AI_NOTE", "" if AI_ON_NICE else AI_OFF_NOTE)
     extra = {}
     if "ask" in accepts:
-        extra["ask"] = ask if api_key else None
+        extra["ask"] = ask if (api_key and AI_ON_NICE) else None
     elif api_key:
         st.caption("PICOS suggestions need a newer batch_screen.py than "
                    "this deployment has.")
@@ -3866,8 +3887,8 @@ def render_batch_page():
 # as separate files through one git push, and have landed out of step five
 # times; a quiet caption naming the stale file turns a confusing TypeError
 # into a one-line answer.
-EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-11a"),
-                   "batch_screen": ("BATCH_BUILD", "2026-12-11c")}
+EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-11b"),
+                   "batch_screen": ("BATCH_BUILD", "2026-12-12a")}
 
 
 def render_build_warning():
@@ -4655,6 +4676,11 @@ def build_agency_chat_context(agency, frame, matches):
 def render_agency_chat(agency, frame, matches):
     cfg = AGENCY_CONFIG[agency]
     slug = cfg["slug"]
+    # G-BA and HAS are separate rights holders and their own terms govern
+    # them; only the NICE surface is switched off here.
+    if agency == "NICE" and not AI_ON_NICE:
+        st.caption(AI_OFF_NOTE)
+        return
     st.markdown(f"**Ask AI about the {len(frame):,} {cfg['noun']} your search found**")
 
     api_key = _anthropic_api_key()
@@ -6444,6 +6470,13 @@ Possible next steps:
     )
 
     # ── Chat over this retrieved set ─────────────────────
+    # NICE precedent, and it augments the context with committee section
+    # text, so it is the most NICE-heavy model surface in the app.
+    if not AI_ON_NICE:
+        st.markdown("---")
+        st.caption(AI_OFF_NOTE)
+        return
+
     st.markdown("---")
     st.markdown("### 💬 Ask about this precedent set")
 

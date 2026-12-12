@@ -73,6 +73,31 @@ TOPICS = {
                             "appraisal; PARP inhibitors; antibody-drug "
                             "conjugates; HER2-targeted therapy.",
     },
+    "rcc": {
+        "question": "Across NICE, G-BA and HAS, what comparators have been "
+                    "required for systemic therapy in advanced or "
+                    "metastatic renal cell carcinoma in patients who have "
+                    "already had at least one prior systemic therapy?",
+        "population": "Adults with advanced or metastatic renal cell "
+                      "carcinoma, predominantly clear cell, who have "
+                      "received at least one prior systemic therapy. "
+                      "Record which prior therapy the appraisal assumes - "
+                      "the agencies set different comparators after a "
+                      "VEGF-targeted therapy than after immunotherapy, and "
+                      "that distinction is the point of this question.",
+        "population_out": "Untreated or first-line populations; adjuvant "
+                          "or neoadjuvant settings; non-clear-cell "
+                          "histology appraised separately; localised "
+                          "disease.",
+        "intervention": "Any systemic therapy appraised in the "
+                        "previously-treated setting: VEGF and multikinase "
+                        "inhibitors, mTOR inhibitors, PD-1 and PD-L1 "
+                        "inhibitors, and combinations of these.",
+        "intervention_out": "Surgery, ablation or radiotherapy as the "
+                            "technology; first-line-only appraisals; "
+                            "supportive care as the technology under "
+                            "appraisal.",
+    },
 }
 
 
@@ -153,6 +178,7 @@ SEARCH_COLS = [
     ("Basis (scope / clinical / economic)", 24),
     ("Source document", 40),
     ("Page or section", 15),
+    ("Quote supporting the comparator", 60),
     ("Screening decision", 34),
     ("Notes", 38),
 ]
