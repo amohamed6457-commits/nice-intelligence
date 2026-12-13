@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 18
+SCHEMA = 19
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -116,8 +116,48 @@ def load():
         frame["atc_list"] = frame.get("ATC_codes", "").map(atc_codes)
     return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has,
             "gba_pages": page_index(passages),
+            "has_pages": has_page_index(),
             "nice_extracted": nice_comparators(),
             "documents": document_urls(gba_top, passages, has_docs)}
+
+
+HAS_PAGES = "has_pages.json"
+
+
+def has_page_index(path=None):
+    """appraisal_id -> [(page, tokens, url, text)] for HAS avis PDFs.
+
+    The same shape page_index builds for the G-BA, so locate_page works on
+    HAS without a second code path. Absent file means an empty index and
+    HAS behaves exactly as before, rather than failing to load."""
+    raw = None
+    for candidate in ([path] if path else [HAS_PAGES + ".gz", HAS_PAGES]):
+        try:
+            if str(candidate).endswith(".gz"):
+                import gzip
+                with gzip.open(candidate, "rt", encoding="utf-8") as fh:
+                    raw = json.load(fh)
+            else:
+                with open(candidate, encoding="utf-8") as fh:
+                    raw = json.load(fh)
+            break
+        except Exception:
+            continue
+    if raw is None:
+        return {}
+    index = {}
+    for aid, entries in (raw or {}).items():
+        rows = []
+        for entry in entries or []:
+            if not isinstance(entry, (list, tuple)) or len(entry) < 3:
+                continue
+            page, url, text = entry[0], entry[1], entry[2]
+            if not str(text or "").strip():
+                continue
+            rows.append((page, content_tokens(text), url, text))
+        if rows:
+            index[str(aid).strip()] = rows
+    return index
 
 
 def has_comparators(path=ENDPOINTS):
@@ -810,6 +850,7 @@ def _by_molecule(frame, key):
 def simulate(data, comparators, drug=None, indication=None, atc=None,
              top=10, population=None):
     nice, gba, has = data["nice"], data["gba"], data["has"]
+    has_pages = data.get("has_pages") or {}
     comparators = merged_has_comparators(comparators, has)
     key = molecule(drug) if drug else None
     report = {"query": {"drug": drug, "indication": indication, "atc": atc,
@@ -964,6 +1005,18 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                 detail = {"passage": (QUOTES.get(norm) or {}).get(comp, ""),
                           "basis": (BASIS.get(norm) or {}).get(comp, ""),
                           "match": float(n)}
+                # Cite the page of the avis where the comparator is stated,
+                # the way a G-BA row cites the resolution. Without the
+                # index this is a no-op and HAS behaves as before; with it,
+                # the most accurate arm stops being the one that cannot
+                # show a reader where to look.
+                located = locate_page(has_pages, aid, comp) if has_pages \
+                    else None
+                if located:
+                    detail["page"] = located.get("page")
+                    detail["url"] = located.get("url")
+                    detail["passage"] = (detail["passage"]
+                                         or located.get("passage", ""))
                 for _ in range(n):
                     pairs.append((comp, aid, link, detail))
         # Three different reasons produce an empty HAS table and they need
