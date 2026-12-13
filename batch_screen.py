@@ -22,6 +22,27 @@ except ImportError:
 AI_NOTE = ""
 
 _RATIONALE = {}
+_STORES = {}
+
+
+def _json_store(path):
+    """A JSON file, reloaded only when it changes on disk.
+
+    Same shape as rationale_store, which predates it; a deployment
+    missing the file degrades to an empty dict rather than failing."""
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return {}
+    cached = _STORES.get(path)
+    if not cached or cached[0] != stamp:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except Exception:
+            data = {}
+        _STORES[path] = (stamp, data if isinstance(data, dict) else {})
+    return _STORES[path][1]
 
 
 def rationale_store(path="nice_rationale.json"):
@@ -162,6 +183,134 @@ def render_gba_detail(st, data, appraisal_id, key):
                         st.write(value)
 
 
+TREATMENT_LABEL = {
+    "immature": "data immature",
+    "uncertain": "uncertain",
+    "accepted": "accepted by the committee",
+    "surrogate": "treated as a surrogate",
+    "crossover-adjusted": "adjusted for crossover",
+}
+
+
+def _key(appraisal_id):
+    return re.sub(r"[^A-Za-z0-9]+", "", str(appraisal_id or "")).upper()
+
+
+def render_nice_detail(st, appraisal_id, key, store=None):
+    """Outcomes, design and the committee's reasons for one NICE appraisal.
+
+    Three stores feed this and each may be absent independently, so every
+    section says when its own store is missing rather than rendering an
+    empty panel that reads as 'this appraisal has no outcomes'."""
+    found = (store if store is not None
+             else _json_store("nice_endpoints.json")).get(_key(appraisal_id))
+    reasons = rationale_store().get(_key(appraisal_id)) or {}
+    st.markdown(f"**{appraisal_id}**")
+
+    if not found and not reasons:
+        st.caption(
+            f"Nothing extracted for {appraisal_id}. If nice_endpoints.json "
+            "is not deployed beside app3.py this is a missing store, not an "
+            "appraisal without outcomes — run build_nice_endpoints.py.")
+        return
+
+    if found:
+        design = found.get("study_design") or []
+        phases = found.get("phases") or []
+        trials = found.get("trials") or []
+        bits = []
+        if design:
+            bits.append("**Design.** " + ", ".join(design))
+        if phases:
+            bits.append("**Phase.** " + ", ".join(phases))
+        if trials:
+            bits.append("**Trials named.** " + ", ".join(trials[:6]))
+        for line in bits:
+            st.markdown(line)
+        if "Non-randomised" in design:
+            st.caption("The committee text states explicitly that a study "
+                       "was not randomised.")
+
+        outcomes = found.get("outcomes") or []
+        if outcomes:
+            st.markdown("**Outcomes the committee discussed**")
+            rows = []
+            for record in outcomes:
+                notes = [TREATMENT_LABEL.get(n, n)
+                         for n in record.get("committee_treatment") or []]
+                rows.append({
+                    "Outcome": record.get("outcome", ""),
+                    "How the committee treated it": "; ".join(notes),
+                    "Times discussed": record.get("mentions", 0),
+                })
+            st.dataframe(
+                pd.DataFrame(rows), width="stretch", hide_index=True,
+                column_config={
+                    "How the committee treated it":
+                        st.column_config.TextColumn(
+                            "How the committee treated it", width="large"),
+                    "Times discussed":
+                        st.column_config.NumberColumn("Mentions",
+                                                      width="small")})
+            quoted = [r for r in outcomes if r.get("quotes")]
+            if quoted:
+                with st.expander("The sentences those verdicts come from"):
+                    for record in quoted:
+                        st.markdown(f"**{record['outcome']}**")
+                        for quote in record["quotes"]:
+                            st.markdown(f"> {quote}")
+            st.caption("A blank verdict means the outcome was discussed "
+                       "without the committee stating immaturity, "
+                       "uncertainty or acceptance in the same place — "
+                       "not that it raised no concern.")
+
+    methods = _methods_used(itc_chart.load() if itc_chart else {},
+                            "NICE", appraisal_id)
+    if methods:
+        st.markdown(f"**Comparison method.** {methods}")
+
+    if reasons.get("rationale"):
+        with st.expander("Why the committee made these recommendations",
+                         expanded=not found):
+            st.write(reasons["rationale"])
+        if reasons.get("restrictions"):
+            st.caption("States a restriction on the recommendation.")
+
+
+def render_has_detail(st, appraisal_id, key):
+    """Study design for one HAS appraisal, from has_design.json."""
+    found = _json_store("has_design.json").get(_key(appraisal_id))
+    st.markdown(f"**{appraisal_id}**")
+    if not found:
+        st.caption(
+            f"No study design extracted for {appraisal_id}. Renewal and "
+            "re-registration avis describe no trial, so this is often "
+            "correct rather than missing — but if has_design.json is "
+            "not deployed, nothing here will ever resolve.")
+        return
+    design = found.get("study_design") or []
+    if design:
+        st.markdown("**Design.** " + ", ".join(design))
+    if found.get("phases"):
+        st.markdown("**Phase.** " + ", ".join(found["phases"]))
+    if found.get("patients_enrolled") is not None:
+        st.markdown(f"**Patients enrolled.** "
+                    f"{found['patients_enrolled']:,}")
+    if found.get("quote"):
+        st.markdown(f"> {found['quote']}")
+        sources = found.get("sources") or []
+        if sources:
+            # Whether a design came from a methods section or a result
+            # sentence changes how much it is worth, so it is shown.
+            where = ("the avis methods section"
+                     if any("pdf" in s for s in sources)
+                     else "a quoted result passage")
+            st.caption(f"From {where}.")
+    if "Non-randomised" in design:
+        st.caption("The avis states explicitly that a study was not "
+                   "randomised.")
+
+
 def _ticked(st, frame, key, label="Endpoints"):
     """Show a table with a tick column and return the rows ticked.
 
@@ -182,25 +331,33 @@ def _ticked(st, frame, key, label="Endpoints"):
 
 
 def _render_picked(st, data, picked, key):
-    """Endpoint findings for every ticked row, G-BA first.
+    """Findings for every ticked row, whichever agency it came from.
 
-    NICE and HAS get a line saying what a tick cannot yet give them: a
-    blank panel under a tick looks like a fault, and silence about the
-    gap is what makes a demo fall over when someone ticks the wrong row."""
+    Each agency publishes a different thing, so each panel shows what that
+    agency actually states rather than forcing one shape on all three:
+    G-BA gives per-subgroup endpoint verdicts, NICE gives outcomes with the
+    committee's treatment of them, HAS gives study design. Rendered in a
+    fixed agency order so a mixed tick set reads the same way every time."""
     if not len(picked):
         return
-    gba = picked[picked["Agency"] == "G-BA"]["Appraisal ID"]
-    for appraisal_id in dict.fromkeys(gba.astype(str)):
-        st.divider()
-        render_gba_detail(st, data, appraisal_id, f"{key}_{appraisal_id}")
-    others = picked[picked["Agency"] != "G-BA"]
+    agency_column = picked["Agency"].astype(str)
+    nice_store = _json_store("nice_endpoints.json")
+    renderers = (
+        ("G-BA", lambda aid, k: render_gba_detail(st, data, aid, k)),
+        ("NICE", lambda aid, k: render_nice_detail(st, aid, k, nice_store)),
+        ("HAS", lambda aid, k: render_has_detail(st, aid, k)),
+    )
+    seen = set()
+    for agency, render_one in renderers:
+        rows = picked[agency_column == agency]["Appraisal ID"]
+        for appraisal_id in dict.fromkeys(rows.astype(str)):
+            st.divider()
+            render_one(appraisal_id, f"{key}_{_key(appraisal_id)}")
+        seen.add(agency)
+    others = picked[~agency_column.isin(seen)]
     if len(others):
         agencies = ", ".join(sorted(set(others["Agency"].astype(str))))
-        st.caption(f"Endpoint findings are extracted for G-BA only. The "
-                   f"{agencies} rows you ticked carry a comparator, a "
-                   f"decision and a source document, but their endpoint "
-                   f"text has not been extracted yet \u2014 open the "
-                   f"source document for those.")
+        st.caption(f"No detail panel exists for {agencies}.")
 
 
 def methods_available():
@@ -242,7 +399,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-13d"
+BATCH_BUILD = "2026-12-13e"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.

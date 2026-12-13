@@ -9,8 +9,15 @@ exists, and stores them for the app to render beside the passage.
 
 All of the table repair and the safety gates live in pilot_gba_tables.py and
 are imported rather than copied, so there is one definition of what counts as
-a trustworthy table. A table that fails any gate is simply not stored, and
-the app falls back to the passage and the page link — which are never wrong.
+a trustworthy table. A table that fails any gate is not stored, and the app
+falls back to the passage and the page link — which are never wrong.
+
+Every rejection is now recorded in gba_tables_rejected.json with the gate
+that rejected it, the reason that gate gave, and a preview of the table.
+Rejections that look like endpoint results are counted separately, because
+those are the ones worth loosening a gate for. Without this the gates were
+silent: a dropped endpoints table was indistinguishable from a resolution
+that never had one.
 
 Resumable. Interrupt it and run it again; appraisals already in the output
 are skipped unless --refresh is passed. PDFs are cached in gba_pdfs/ and
@@ -27,12 +34,24 @@ overnight; it writes after every appraisal, so stopping it loses nothing.
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import traceback
 
 OUT = "gba_tables.json"
 ERRORS = "gba_tables_errors.json"
+REJECTED = "gba_tables_rejected.json"
+
+# What an endpoint results table says and a cost or patient-count table does
+# not. Matched against the whole table, headers and body, because a
+# continuation page carries the endpoint names without the header.
+ENDPOINT_WORDS = re.compile(
+    r"endpunkt|mortalit\u00e4t|morbidit\u00e4t|lebensqualit\u00e4t|"
+    r"nebenwirkung|unerw\u00fcnschte|effektsch\u00e4tzer|hazard\s*ratio|"
+    r"\bhr\b|\brr\b|\bor\b|95\s*%[-\s]*ki|konfidenzintervall|"
+    r"p[-\s]*wert|median|gesamt\u00fcberleben|progressionsfrei|"
+    r"responder|sae\b|\bitt\b", re.I)
 
 try:
     from pilot_gba_tables import (CACHE, SETTINGS, alignment_ok, clean, fetch,
@@ -60,11 +79,42 @@ def save(path, payload):
     os.replace(tmp, path)          # atomic: a crash mid-write cannot corrupt
 
 
+def _reason(value):
+    """A gate's reason as a short string, whatever shape it returns it in."""
+    if value is None:
+        return "no reason given"
+    if isinstance(value, (list, tuple, set)):
+        return "; ".join(str(v) for v in value if v) or "no reason given"
+    if isinstance(value, dict):
+        return "; ".join(f"{k}={v}" for k, v in value.items()) or "unknown"
+    return str(value).strip() or "no reason given"
+
+
+def _rejection(page_no, gate, why, body):
+    """One dropped table, with enough of it to judge the gate by.
+
+    Three rows is enough to see whether a header and its columns line up,
+    and keeps the audit file a readable size across 1,000 resolutions."""
+    flat = " ".join(" ".join(str(c or "") for c in row) for row in body)
+    return {
+        "page": page_no,
+        "gate": gate,
+        "reason": _reason(why),
+        "rows": len(body),
+        "columns": max((len(r) for r in body), default=0),
+        "endpoint_like": bool(ENDPOINT_WORDS.search(flat)),
+        "preview": [[str(c or "")[:60] for c in row] for row in body[:3]],
+    }
+
+
 def tables_in(pdf_path):
-    """Every trustworthy table in one PDF, as {page, header, rows, notes}."""
+    """Every trustworthy table in one PDF, plus what was dropped.
+
+    Returns (kept, rejected): kept as {page, header, rows, notes} for the
+    app, rejected as audit records that never reach it."""
     import pdfplumber
 
-    found = []
+    found, rejects = [], []
     with pdfplumber.open(pdf_path) as pdf:
         for page_no, page in enumerate(pdf.pages, 1):
             try:
@@ -80,11 +130,15 @@ def tables_in(pdf_path):
                 if not body:
                     continue
                 body = merge_split_columns(body)
-                ok, _ = looks_like_data(body)
+                ok, why = looks_like_data(body)
                 if not ok:
+                    rejects.append(_rejection(page_no, "looks_like_data",
+                                              why, body))
                     continue
-                aligned, _ = alignment_ok(body)
+                aligned, why = alignment_ok(body)
                 if not aligned:
+                    rejects.append(_rejection(page_no, "alignment_ok",
+                                              why, body))
                     continue
                 # A header row is one that is not itself data.
                 from pilot_gba_tables import _numeric_count
@@ -96,7 +150,7 @@ def tables_in(pdf_path):
                     "rows": body[1:] if has_header else body,
                     "notes": notes,
                 })
-    return found
+    return found, rejects
 
 
 def main():
@@ -133,6 +187,7 @@ def main():
 
     out = load(OUT)
     errors = load(ERRORS)
+    rejected = load(REJECTED)
     todo = [k for k in pairs if args.refresh or k not in out]
     if args.limit:
         todo = todo[:args.limit]
@@ -152,11 +207,18 @@ def main():
         url = str(pairs[appraisal])
         try:
             path = fetch(url, appraisal)
-            tables = tables_in(path)
+            tables, rejects = tables_in(path)
             out[appraisal] = tables
+            if rejects:
+                rejected[appraisal] = rejects
+            else:
+                rejected.pop(appraisal, None)
             errors.pop(appraisal, None)
             kept_total += len(tables)
-            status = f"{len(tables)} table(s)"
+            missed = sum(1 for r in rejects if r["endpoint_like"])
+            status = f"{len(tables)} kept, {len(rejects)} dropped"
+            if missed:
+                status += f" ({missed} endpoint-like)"
         except KeyboardInterrupt:
             print("\ninterrupted — progress is saved, re-run to continue.")
             break
@@ -166,9 +228,10 @@ def main():
             status = f"FAILED {type(exc).__name__}"
         save(OUT, out)
         save(ERRORS, errors)
+        save(REJECTED, rejected)
         rate = (time.time() - started) / i
         left = (len(todo) - i) * rate
-        print(f"[{i:>4}/{len(todo)}] {appraisal:<9} {status:<22} "
+        print(f"[{i:>4}/{len(todo)}] {appraisal:<9} {status:<34} "
               f"~{left/60:.0f} min left")
         if args.pause:
             time.sleep(args.pause)
@@ -178,6 +241,41 @@ def main():
         print(f"{len(errors)} failure(s) recorded in {ERRORS} — re-run to retry them.")
     with_tables = sum(1 for v in out.values() if v)
     print(f"{with_tables:,} of {len(out):,} resolutions have at least one table.")
+    report(rejected)
+
+
+def report(rejected):
+    """What the gates dropped, worst offender first.
+
+    The endpoint-like count is the number that matters: a dropped cost
+    table costs nothing, a dropped results table is the thing the user
+    came for."""
+    from collections import Counter
+    records = [r for rows in rejected.values() for r in rows]
+    if not records:
+        print("\nNo tables were dropped by the gates.")
+        return
+    endpoint = [r for r in records if r["endpoint_like"]]
+    print(f"\n{len(records):,} table(s) dropped across "
+          f"{len(rejected):,} resolution(s) \u2014 "
+          f"{len(endpoint):,} of them look like endpoint results.")
+    print(f"Written to {REJECTED} with page, gate, reason and a preview.\n")
+    for gate in ("looks_like_data", "alignment_ok"):
+        rows = [r for r in records if r["gate"] == gate]
+        if not rows:
+            continue
+        hits = sum(1 for r in rows if r["endpoint_like"])
+        print(f"  {gate}: {len(rows):,} dropped, {hits:,} endpoint-like")
+        for reason, count in Counter(
+                r["reason"] for r in rows if r["endpoint_like"]).most_common(6):
+            print(f"      {count:>5}  {reason[:72]}")
+    if endpoint:
+        print("\n  Worst resolutions by endpoint-like tables dropped:")
+        worst = Counter({a: sum(1 for r in rows if r["endpoint_like"])
+                         for a, rows in rejected.items()})
+        for appraisal, count in worst.most_common(8):
+            if count:
+                print(f"      {count:>3}  {appraisal}")
 
 
 if __name__ == "__main__":
