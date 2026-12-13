@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 20
+SCHEMA = 21
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -407,8 +407,14 @@ def document_urls(gba_top, passages, has_docs=None):
 
 
 def with_source(frame, column, url_column="official_source_url",
-                id_column="appraisal_id", index=None, documents=None):
-    """Yields (value, appraisal_id, url) for every non-blank row."""
+                id_column="appraisal_id", index=None, documents=None,
+                basis=""):
+    """Yields (value, appraisal_id, url) for every non-blank row.
+
+    basis says where the value came from, for callers whose source is
+    known by construction. A G-BA comparator is the zVT the committee
+    designated - that is not an unknown provenance to be worked out from
+    the text, it is what the field is."""
     if frame is None or column not in frame.columns:
         return []
     ids = (frame[id_column] if id_column in frame.columns
@@ -421,9 +427,11 @@ def with_source(frame, column, url_column="official_source_url",
             continue
         cited = locate_page(index, aid, value) if index else None
         fallback = (documents or {}).get(str(aid)) or url
-        detail = cited or {}
+        detail = dict(cited) if cited else {}
         if not cited and index is not None:
             detail = {"reason": why_no_page(index, aid, value)}
+        if basis:
+            detail.setdefault("basis", basis)
         out.append((value, aid, (cited or {}).get("url") or fallback,
                     detail))
     return out
@@ -997,7 +1005,8 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                         documents=docs), None, top, field="subgroup")
         report["comparator_gba"] = tally(
             with_source(g_rows, "comparator_therapy", index=pages,
-                        documents=docs), drug, top)
+                        documents=docs, basis="designated (zVT)"),
+            drug, top)
         report["outcomes_gba"] = gap_profile(g_rows)
         report["verdicts_gba"] = dict(
             Counter(g_rows.benefit_extent.dropna().astype(str)).most_common())

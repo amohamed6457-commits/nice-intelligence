@@ -52,6 +52,26 @@ NICE_DECISIONS = {
 }
 
 
+def _columns(st):
+    """Shared column settings, so the three tables read identically."""
+    return {
+        "Source document": st.column_config.LinkColumn("Source document"),
+        # Wraps, so a long comparator list is readable in place rather than
+        # cut off at the column edge.
+        "Comparator(s) recorded":
+            st.column_config.TextColumn("Comparator(s) recorded",
+                                        width="large"),
+        "How many comparators":
+            st.column_config.NumberColumn("#", width="small",
+                                          help="How many distinct "
+                                               "comparators this appraisal "
+                                               "records"),
+        "Why it needs review":
+            st.column_config.TextColumn("Why it needs review",
+                                        width="large"),
+    }
+
+
 def methods_available():
     """True when the indirect comparison store is deployed and non-empty."""
     return bool(itc_chart is not None and itc_chart.load())
@@ -91,7 +111,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-12a"
+BATCH_BUILD = "2026-12-13a"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -356,6 +376,55 @@ def _record_index(data):
             if aid and aid not in out:
                 out[aid] = (agency, row)
     return out
+
+
+CLEAR_BASIS = ("scope", "clinical", "economic", "designated (zvt)",
+               "agency conclusion (asmr)")
+
+REVIEW_REASONS = [
+    ("the basis of the comparator is unclear",
+     lambda r: not any(b in str(r.get(
+         "Basis (scope / clinical / economic)", "")).lower()
+         for b in CLEAR_BASIS)),
+    # Only where the comparator was read out of prose. The G-BA publishes
+    # its zVT as a field: a missing passage there costs a page citation,
+    # not the fact itself, and flagging all 32 of them would bury the most
+    # authoritative comparators in the platform under a review queue.
+    ("no supporting passage was captured",
+     lambda r: r.get("Agency") != "G-BA"
+     and not str(r.get("Quote supporting the comparator", "")).strip()),
+    ("the indication could not be applied to this agency",
+     lambda r: "indication not applied" in str(r.get("Notes", "")).lower()),
+    ("matched as a drug class, not this exact molecule",
+     lambda r: "matched as a drug class" in str(r.get("Notes", "")).lower()),
+    ("a trial comparator, not one the agency required",
+     lambda r: "trial section" in str(r.get(
+         "Basis (scope / clinical / economic)", "")).lower()),
+]
+
+
+def review_reason(row):
+    """Why a matched row needs a human eye before it is used, or "".
+
+    Everything the platform cannot stand behind on its own goes here
+    rather than into the included table. A row with no passage, or whose
+    basis could not be read, is not wrong - it is unverified, and those
+    are different things that an analyst needs kept apart."""
+    hits = [why for why, test in REVIEW_REASONS if test(row)]
+    return "; ".join(hits)
+
+
+def split_results(matched):
+    """(included, needs review) from the matched rows."""
+    if matched is None or not len(matched):
+        empty = matched if matched is not None else pd.DataFrame()
+        return empty, empty
+    reasons = matched.apply(review_reason, axis=1)
+    flagged = matched.copy()
+    flagged.insert(len(flagged.columns), "Why it needs review", reasons)
+    included = flagged[reasons == ""].drop(columns=["Why it needs review"])
+    review = flagged[reasons != ""]
+    return included, review
 
 
 def _fold(name):
@@ -1043,23 +1112,24 @@ def render(st, data, comparators, key="batch", ask=None):
     c.metric("Rows with nothing", stats["rows_without"])
 
     if stats["appraisals"]:
-        st.markdown("**Matched**")
-        st.dataframe(
-            result["matched"], width="stretch", hide_index=True,
-            column_config={
-                "Source document":
-                    st.column_config.LinkColumn("Source document"),
-                # Wraps, so a long comparator list is readable in place
-                # rather than cut off at the column edge.
-                "Comparator(s) recorded":
-                    st.column_config.TextColumn("Comparator(s) recorded",
-                                                width="large"),
-                "How many comparators":
-                    st.column_config.NumberColumn("#", width="small",
-                                                  help="How many distinct "
-                                                       "comparators this "
-                                                       "appraisal records"),
-            })
+        included, review = split_results(result["matched"])
+        result["included"], result["review"] = included, review
+
+        if len(included):
+            st.markdown(f"**Included — {len(included)} appraisal(s)**")
+            st.caption("A comparator with a supporting passage and a basis "
+                       "the extraction could read.")
+            st.dataframe(included, width="stretch", hide_index=True,
+                         column_config=_columns(st))
+
+        if len(review):
+            st.markdown(f"**Needs review — {len(review)} "
+                        "appraisal(s)**")
+            st.caption("Found, but not something the platform can stand "
+                       "behind on its own. The last column says why for "
+                       "each row. Unverified is not the same as wrong.")
+            st.dataframe(review, width="stretch", hide_index=True,
+                         column_config=_columns(st))
         if itc_chart is not None:
             nice_ids = result["matched"]
             nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
