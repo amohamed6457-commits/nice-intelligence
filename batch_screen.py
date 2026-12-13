@@ -111,7 +111,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-13b"
+BATCH_BUILD = "2026-12-13c"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -427,6 +427,48 @@ def split_results(matched):
     return included, review
 
 
+# Words that join a regimen rather than name anything in it. Dropped from
+# both sides so "Pomalidomide plus dexamethasone" matches "Dexamethasone
+# plus Pomalidomide": a comparator is a set of ingredients, and the order
+# an agency happens to write them in carries no meaning.
+JOINERS = {"plus", "and", "with", "the", "alone", "monotherapy", "therapy",
+           "combination", "association", "und", "mit", "oder", "avec",
+           "seul", "seule", "een", "der", "des", "les", "las"}
+
+
+def _letters(text):
+    """Content words of a comparator, accents folded.
+
+    HAS writes dexaméthasone where NICE writes dexamethasone. Without
+    folding, the same drug fails to match itself across two agencies."""
+    import unicodedata
+    flat = unicodedata.normalize("NFKD", str(text or "").lower())
+    flat = "".join(c for c in flat if not unicodedata.combining(c))
+    return {w for w in re.findall(r"[a-z0-9]{3,}", flat)
+            if w not in JOINERS}
+
+
+def comparator_query(text):
+    """A comparator filter as alternatives of required words.
+
+    "A plus B OR C" means every record naming both A and B, plus every
+    record naming C. Splitting on OR first keeps the two independent."""
+    out = []
+    for part in re.split(r"\s+OR\s+|\s*\|\s*", str(text or ""), flags=re.I):
+        words = _letters(part)
+        if words:
+            out.append(words)
+    return out
+
+
+def query_matches(name, query):
+    """True when a comparator satisfies any alternative in the query."""
+    if not query:
+        return True
+    have = _letters(name)
+    return any(words <= have for words in query)
+
+
 def _fold(name):
     """One comparator's identity, ignoring case, plural and punctuation.
 
@@ -599,7 +641,8 @@ def screen(data, comparators, frame, mapping, population="", top=8,
     counter = 0
     emitted = set()
     wanted_agencies = set(agencies or ALL_AGENCIES)
-    needle = _clean(comparator_contains).lower()
+    query = comparator_query(comparator_contains)
+    needle = _clean(comparator_contains)
     # Populates sim.QUOTES and sim.BASIS, which direct_entry reads for HAS.
     merged = sim.merged_has_comparators(comparators, data.get("has"))
 
@@ -704,9 +747,10 @@ def screen(data, comparators, frame, mapping, population="", top=8,
         before_filters = len(found)
         if wanted_agencies != set(ALL_AGENCIES):
             found = [f for f in found if f["agency"] in wanted_agencies]
-        if needle:
+        if query:
             found = [f for f in found
-                     if any(needle in c.lower() for c in f["comparators"])]
+                     if any(query_matches(c, query)
+                            for c in f["comparators"])]
         if wanted_nice is not None:
             found = [f for f in found
                      if f["agency"] != "NICE"
@@ -727,7 +771,7 @@ def screen(data, comparators, frame, mapping, population="", top=8,
             bits = []
             if wanted_agencies != set(ALL_AGENCIES):
                 bits.append("agency filter")
-            if needle:
+            if query:
                 bits.append(f"comparator filter {comparator_contains!r}")
             if wanted_outcomes != set(OUTCOME_GROUPS):
                 bits.append("outcome filter")
@@ -735,7 +779,7 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 bits.append("NICE decision filter")
             why = (f"{before_filters} appraisal(s) found, all excluded "
                    f"by the {' and '.join(bits)}")
-            if needle:
+            if query:
                 # Say what was actually there. "Nothing found" and "found,
                 # but your text did not match these" are different answers,
                 # and only one of them tells you what to type instead.
@@ -958,10 +1002,12 @@ def render(st, data, comparators, key="batch", ask=None):
         placeholder="e.g. relapsed or refractory, at least one prior therapy")
     comparator_contains = st.text_input(
         "Only comparators containing", key=f"w_{key}_comparator",
-        placeholder="e.g. docetaxel, best supportive care, Abwarten",
-        help="Keeps only appraisals where the comparator the agency used "
-             "contains this text. Searches the comparator as the agency "
-             "wrote it, so German and French wording match too.")
+        placeholder="e.g. pomalidomide plus dexamethasone OR teclistamab",
+        help="Every word must appear in the comparator, in any order, so "
+             "\"pomalidomide plus dexamethasone\" also finds "
+             "\"dexamethasone plus pomalidomide\". OR separates "
+             "alternatives. Accents are ignored, so dexamethasone matches "
+             "the French dexam\u00e9thasone.")
 
     criteria = st.text_area(
         "Your PICOS eligibility criteria (optional)",
