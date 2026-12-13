@@ -1,0 +1,323 @@
+import argparse
+import collections
+import json
+import os
+import re
+import sys
+
+# Page text is kept only where a comparator could plausibly be stated.
+# These documents run to dozens of pages and few carry the comparator, so
+# indexing everything would produce a file too large to deploy for no gain
+# in citations.
+FRENCH = re.compile(
+    r"par\s+rapport\s+(?:aux|au|à|a)\b|\bversus\b|\bcomparateurs?\b"
+    r"|\bcomparaison\b|strat[ée]gie\s+th[ée]rapeutique"
+    r"|place\s+dans\s+la\s+strat[ée]gie", re.I)
+
+# The zVT is the G-BA's own term for the comparator it designated, so it
+# is the strongest signal in a Beschluss. "im Vergleich zu" and
+# "gegenüber" carry the comparison wording in the Tragende Gründe.
+GERMAN = re.compile(
+    r"zweckm[äa][ßs]ige\w*\s+Vergleichstherapie|\bVergleichstherapie\b"
+    r"|\bzVT\b|im\s+Vergleich\s+zu|\bgegen[üu]ber\b|\bKomparator"
+    r"|patientenindividuelle\s+Therapie", re.I)
+
+RELEVANT = FRENCH
+# Deliberately NOT matching bare SMR, ASMR or "service médical rendu".
+# Those run through every page of an avis, including headers, so they
+# filtered almost nothing: a first run kept 14 pages per appraisal. The
+# conclusions that actually name a comparator say "ASMR IV par rapport
+# au ..." and are still caught by the comparison wording above.
+
+# Identifier shapes that appear in filenames, most specific first. Not \b
+# anywhere: an underscore counts as a word character, so \b fails on the
+# commonest filename shapes, "avis_c_399787_ct.pdf" and "beschluss_D-754".
+HAS_IDS = [
+    re.compile(r"(CT_AP[-_]?\d+)", re.I),
+    re.compile(r"(CT[-_]?\d+)", re.I),
+    re.compile(r"(HAS[-_][cp]_\d+)", re.I),
+    re.compile(r"(?<![A-Za-z0-9])(c_\d{5,})(?![0-9])", re.I),
+]
+
+GBA_IDS = [
+    # The full dossier number first: it is the least ambiguous thing in a
+    # G-BA filename, and matching it avoids reading a stray D-number out
+    # of a drug name or a date.
+    re.compile(r"(\d{4}[-_]\d{2}[-_]\d{2}[-_]D[-_]?\d{1,4})", re.I),
+    re.compile(r"(?<![A-Za-z0-9])(D[-_]\d{1,4})(?![0-9])", re.I),
+    re.compile(r"(?<![A-Za-z0-9])(D\d{2,4})(?![0-9])", re.I),
+]
+
+AGENCIES = {
+    "has": {"frame": "has", "relevant": FRENCH, "ids": HAS_IDS,
+            "dirs": ["has_pdfs", "has_ct_pdfs"],
+            "out": "has_pages.json.gz"},
+    "gba": {"frame": "gba", "relevant": GERMAN, "ids": GBA_IDS,
+            "dirs": ["gba_pdfs", "gba_reasoning_pdfs"],
+            "out": "gba_pages.json.gz"},
+}
+
+ID_PATTERNS = HAS_IDS
+
+WINDOW = 520
+
+
+def around_matches(text, relevant, limit=2):
+    """The parts of a page near its comparison wording.
+
+    Keeping the first 2,200 characters of a page was both wasteful and
+    wrong: on a page whose comparator sentence sits near the bottom, the
+    head of the page is the one part guaranteed not to contain it. Windows
+    centred on the matches hold the sentence that matters and roughly
+    halve the file."""
+    spans = []
+    for found in relevant.finditer(text):
+        start = max(0, found.start() - WINDOW // 2)
+        end = min(len(text), found.end() + WINDOW // 2)
+        if spans and start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
+        else:
+            spans.append((start, end))
+        if len(spans) >= limit:
+            break
+    if not spans:
+        return ""
+    return " … ".join(text[a:b] for a, b in spans)
+
+
+def _norm(value):
+    return re.sub(r"[^A-Za-z0-9]+", "", str(value or "")).upper()
+
+
+def _variants(value):
+    """Every spelling of one identifier that should be treated as equal.
+
+    The G-BA writes the same appraisal two ways: appraisal_id holds D-3
+    while dossier_number and the published filenames hold D-003. Matching
+    on the literal text misses nearly half of them, so leading zeros are
+    collapsed on both sides."""
+    plain = _norm(value)
+    out = {plain}
+    stripped = re.sub(r"([A-Z]+)0+(\d)", r"\1\2", plain)
+    out.add(stripped)
+    tail = re.search(r"(D)0*(\d+)$", plain)
+    if tail:
+        out.add(f"{tail.group(1)}{tail.group(2)}")
+    return {v for v in out if v}
+
+
+def id_map(frame):
+    """Every way an appraisal might be named, mapped to its real id.
+
+    HAS files are named inconsistently - some by CT number, some by the
+    jcms identifier that only appears inside the source URL - so both
+    routes are built up front rather than guessed per file."""
+    out = {}
+    for _, row in frame.iterrows():
+        aid = str(row.get("appraisal_id", "") or "").strip()
+        if not aid:
+            continue
+        for spelling in _variants(aid):
+            out.setdefault(spelling, aid)
+        url = str(row.get("official_source_url", "") or "")
+        found = re.search(r"/(c_\d+|p_\d+)/", url)
+        if found:
+            out.setdefault(_norm(found.group(1)), aid)
+        # The G-BA dossier number carries the same appraisal in the form
+        # the published filenames use: 2011-04-15-D-003 for D-3.
+        dossier = str(row.get("dossier_number", "") or "").strip()
+        if dossier:
+            for spelling in _variants(dossier):
+                out.setdefault(spelling, aid)
+            part = re.search(r"(D-?\d+)\s*$", dossier)
+            if part:
+                for spelling in _variants(part.group(1)):
+                    out.setdefault(spelling, aid)
+    return out
+
+
+def appraisal_for(filename, mapping, patterns):
+    stem = os.path.basename(str(filename))
+    for pattern in patterns:
+        for candidate in pattern.findall(stem):
+            for spelling in _variants(candidate):
+                hit = mapping.get(spelling)
+                if hit:
+                    return hit
+    return ""
+
+
+def pages_of(path, relevant, keep_all=False):
+    """[(page number, text)] for the pages worth indexing."""
+    import pdfplumber
+    out = []
+    with pdfplumber.open(path) as book:
+        for number, page in enumerate(book.pages, start=1):
+            try:
+                text = page.extract_text() or ""
+            except Exception:
+                continue
+            text = " ".join(text.split())
+            if len(text) < 80:
+                continue
+            if keep_all:
+                out.append((number, text[:4000]))
+                continue
+            kept = around_matches(text, relevant)
+            if kept:
+                out.append((number, kept))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="Per-page text index for HAS avis PDFs, so a HAS "
+                    "comparator can cite a page the way a G-BA one does.")
+    ap.add_argument("--agency", choices=sorted(AGENCIES), default="has",
+                    help="Which corpus to index. Sets the comparator "
+                         "wording, the identifier shapes, the default "
+                         "folders and the output name.")
+    ap.add_argument("--dirs", nargs="+", default=None)
+    ap.add_argument("--out", default=None,
+                    help="Ending in .gz writes it compressed, "
+                         "which is the default and what the "
+                         "loader prefers.")
+    ap.add_argument("--all-pages", action="store_true",
+                    help="Index every page, not only those that mention a "
+                         "comparator or an SMR/ASMR conclusion. Much "
+                         "larger; use only if citations are being missed.")
+    ap.add_argument("--only-with-comparators", action="store_true",
+                    default=True,
+                    help="Index only appraisals that have a comparator to "
+                         "cite. On by default: the rest cannot produce a "
+                         "citation, so indexing them adds size and "
+                         "nothing else.")
+    ap.add_argument("--everything", dest="only_with_comparators",
+                    action="store_false")
+    ap.add_argument("--limit", type=int, default=0)
+    args = ap.parse_args()
+    cfg = AGENCIES[args.agency]
+    relevant = cfg["relevant"]
+    patterns = cfg["ids"]
+    args.dirs = args.dirs or cfg["dirs"]
+    args.out = args.out or cfg["out"]
+
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) or ".")
+    import pico_simulator as sim
+
+    data = sim.load()
+    frame = data[cfg["frame"]]
+    mapping = id_map(frame)
+    print(f"{len(mapping)} identifier spellings mapped from "
+          f"{len(frame):,} {args.agency.upper()} records")
+
+    wanted = None
+    if args.only_with_comparators:
+        if args.agency == "has":
+            # HAS states its comparator in the avis text, so only the
+            # appraisals the extraction found one in can be cited.
+            merged = sim.merged_has_comparators(sim.has_comparators(),
+                                                frame)
+            wanted = {_norm(k) for k in merged}
+        else:
+            # The G-BA publishes the zVT as a field, so the appraisals
+            # worth indexing are simply those that have one.
+            wanted = {_norm(row.get("appraisal_id"))
+                      for _, row in frame.iterrows()
+                      if str(row.get("comparator_therapy", "") or "").strip()}
+        print(f"{len(wanted)} appraisals carry a comparator and will be "
+              "indexed")
+
+    urls = {}
+    for _, row in frame.iterrows():
+        aid = str(row.get("appraisal_id", "") or "").strip()
+        if aid:
+            urls.setdefault(aid, str(row.get("official_source_url", "") or ""))
+
+    files = []
+    for folder in args.dirs:
+        if not os.path.isdir(folder):
+            print(f"  (no folder {folder})")
+            continue
+        for name in sorted(os.listdir(folder)):
+            if name.lower().endswith(".pdf"):
+                files.append(os.path.join(folder, name))
+    if not files:
+        print("No PDFs found. Point --dirs at the folders holding them.")
+        return 1
+    if args.limit:
+        files = files[:args.limit]
+    print(f"{len(files)} PDF(s) to read\n")
+
+    log = collections.Counter()
+    index = collections.defaultdict(list)
+    for position, path in enumerate(files, start=1):
+        if position % 200 == 0:
+            print(f"  {position}/{len(files)}...", flush=True)
+        aid = appraisal_for(path, mapping, patterns)
+        if not aid:
+            # Two very different misses, and reporting them as one sent me
+            # hunting filename patterns when the real answer was that the
+            # appraisal simply is not in the workbook.
+            name = os.path.basename(path)
+            read = [c for pattern in patterns for c in pattern.findall(name)]
+            if read:
+                log["identifier_not_in_dataset"] += 1
+                if log["identifier_not_in_dataset"] <= 5:
+                    print(f"    {read[0]} read from {name}, but no such "
+                          "appraisal in the workbook")
+            else:
+                log["no_identifier_in_filename"] += 1
+                if log["no_identifier_in_filename"] <= 5:
+                    print(f"    no identifier in: {name}")
+            continue
+        if wanted is not None and _norm(aid) not in wanted:
+            log["no_comparator_to_cite"] += 1
+            continue
+        try:
+            found = pages_of(path, relevant, args.all_pages)
+        except Exception as exc:
+            log[f"unreadable_{type(exc).__name__}"] += 1
+            continue
+        if not found:
+            log["no_relevant_page"] += 1
+            continue
+        url = urls.get(aid, "")
+        for number, text in found:
+            index[aid].append([number, url, text])
+        log["indexed"] += 1
+
+    # Gzipped by default. The index is one large JSON blob of French prose
+    # that git cannot delta between versions, so every push would carry
+    # another full copy; compressed it is a quarter of the size and the
+    # loader reads it without a decompression step of its own.
+    if str(args.out).endswith(".gz"):
+        import gzip
+        with gzip.open(args.out, "wt", encoding="utf-8") as fh:
+            json.dump(index, fh, ensure_ascii=False)
+    else:
+        with open(args.out, "w", encoding="utf-8") as fh:
+            json.dump(index, fh, ensure_ascii=False)
+    size = os.path.getsize(args.out) / 1_048_576
+
+    pages = sum(len(v) for v in index.values())
+    print(f"\n{pages:,} pages across {len(index):,} appraisals "
+          f"-> {args.out} ({size:.1f} MB)")
+    for key, count in log.most_common():
+        print(f"  {key:28} {count:6}")
+    if log["no_identifier_in_filename"]:
+        shapes = ("a CT number, a CT_AP number, or the jcms c_ identifier"
+                  if args.agency == "has"
+                  else "a D number (D-754, D_754) or a dossier number "
+                       "(2011-04-15-D-003)")
+        print("\nFilenames that could not be placed are the thing to check "
+              f"first: the identifier has to appear in the filename, as "
+              f"{shapes}.")
+    if size > 40:
+        print("\nOver 40 MB. Re-run without --all-pages, or keep "
+              "--only-with-comparators on, before committing it.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

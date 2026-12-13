@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 19
+SCHEMA = 20
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -115,23 +115,50 @@ def load():
     for frame in (gba, has):
         frame["atc_list"] = frame.get("ATC_codes", "").map(atc_codes)
     return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has,
-            "gba_pages": page_index(passages),
+            "gba_pages": merge_indexes(page_index(passages),
+                                       page_file_index(GBA_PAGES)),
             "has_pages": has_page_index(),
             "nice_extracted": nice_comparators(),
             "documents": document_urls(gba_top, passages, has_docs)}
 
 
 HAS_PAGES = "has_pages.json"
+GBA_PAGES = "gba_pages.json"
 
 
-def has_page_index(path=None):
+def merge_indexes(first, second):
+    """Both page indexes for an agency, as one.
+
+    The G-BA already had an index built from a passages sheet covering 83%
+    of appraisals at a median of four pages each. The PDF index is added
+    to it rather than replacing it: more pages to match against is
+    strictly better for locate_page, which takes the best overlap and
+    ignores the rest. Pages already present are not duplicated."""
+    if not second:
+        return first
+    out = {aid: list(rows) for aid, rows in (first or {}).items()}
+    for aid, rows in second.items():
+        seen = {(r[0], r[3][:60]) for r in out.get(aid, [])}
+        for row in rows:
+            if (row[0], row[3][:60]) not in seen:
+                out.setdefault(aid, []).append(row)
+    return out
+
+
+def page_file_index(stem):
+    """A page index written by build_pages.py, compressed or not."""
+    return has_page_index(None, stem)
+
+
+def has_page_index(path=None, stem=None):
     """appraisal_id -> [(page, tokens, url, text)] for HAS avis PDFs.
 
     The same shape page_index builds for the G-BA, so locate_page works on
     HAS without a second code path. Absent file means an empty index and
     HAS behaves exactly as before, rather than failing to load."""
+    base = stem or HAS_PAGES
     raw = None
-    for candidate in ([path] if path else [HAS_PAGES + ".gz", HAS_PAGES]):
+    for candidate in ([path] if path else [base + ".gz", base]):
         try:
             if str(candidate).endswith(".gz"):
                 import gzip
