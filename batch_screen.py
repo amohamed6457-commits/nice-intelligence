@@ -72,6 +72,137 @@ def _columns(st):
     }
 
 
+# The G-BA endpoint record, in the order the Beschluss argues it: what the
+# comparator was, what each endpoint category showed, then what the
+# committee concluded from them. Reading order matters here - the
+# conclusion is only interpretable after the four categories above it.
+GBA_FIELDS = [
+    ("patient_subgroup", "Patient subgroup"),
+    ("comparator_therapy", "Comparator (zVT)"),
+    ("mortality", "Mortality"),
+    ("morbidity", "Morbidity"),
+    ("quality_of_life", "Quality of life"),
+    ("adverse_events", "Adverse events"),
+    ("benefit_extent", "Added benefit"),
+    ("certainty_raw", "Certainty of evidence"),
+    ("benefit_conclusion", "Benefit conclusion"),
+]
+
+# Long prose. Shown behind their own expanders so they do not bury the
+# endpoint categories, which are what a screener is reading for.
+GBA_LONG = [
+    ("committee_reasoning", "What the committee concluded"),
+    ("additional_data_requirement", "Data collection required"),
+    ("quality_assured_use", "Quality-assured use"),
+]
+
+
+def _text(value):
+    """A field's text, with pandas' nan floats read as empty."""
+    text = str(value if value is not None else "").strip()
+    return "" if text.lower() in ("nan", "none", "<na>") else text
+
+
+def gba_endpoints(data, appraisal_id):
+    """Every subgroup G-BA assessed under one appraisal, with endpoints.
+
+    A Beschluss splits its population into subgroups and reaches a
+    separate benefit verdict for each, so one appraisal carries several
+    endpoint records and collapsing them to one would lose the verdict
+    that applies to the user's population."""
+    frame = data.get("gba")
+    if frame is None or not len(frame):
+        return []
+    wanted = str(appraisal_id or "").strip().upper()
+    if not wanted:
+        return []
+    ids = frame["appraisal_id"].astype(str).str.strip().str.upper()
+    rows = frame[ids == wanted]
+    if not len(rows):
+        # D-003 and D-3 are the same decision written two ways.
+        bare = re.sub(r"^([A-Z]+-)0*", r"\1", wanted)
+        rows = frame[ids.str.replace(r"^([A-Z]+-)0*", r"\1", regex=True)
+                     == bare]
+    out = []
+    for _, row in rows.iterrows():
+        out.append({label: _text(row.get(field))
+                    for field, label in GBA_FIELDS + GBA_LONG})
+    return out
+
+
+def render_gba_detail(st, data, appraisal_id, key):
+    """The endpoint findings behind one G-BA row of a screening table."""
+    groups = gba_endpoints(data, appraisal_id)
+    if not groups:
+        st.caption(f"{appraisal_id}: no subgroup record found in the G-BA "
+                   "sheet.")
+        return
+    plural = "subgroup" if len(groups) == 1 else "subgroups"
+    st.markdown(f"**{appraisal_id} — {len(groups)} assessed "
+                f"{plural}**")
+    st.caption("Verbatim from the Beschluss. G-BA reaches a separate "
+               "verdict per subgroup, so read the one matching your "
+               "population rather than the appraisal as a whole.")
+    for number, group in enumerate(groups, start=1):
+        head = group.get("Patient subgroup") or f"Subgroup {number}"
+        extent = group.get("Added benefit")
+        with st.expander(f"{number}. {head}"
+                         + (f" — {extent}" if extent else ""),
+                         expanded=len(groups) == 1):
+            for _field, label in GBA_FIELDS:
+                if label == "Patient subgroup":
+                    continue
+                value = group.get(label)
+                if value:
+                    st.markdown(f"**{label}.** {value}")
+            for _field, label in GBA_LONG:
+                value = group.get(label)
+                if value:
+                    with st.expander(label):
+                        st.write(value)
+
+
+def _ticked(st, frame, key, label="Endpoints"):
+    """Show a table with a tick column and return the rows ticked.
+
+    st.data_editor cannot disable a checkbox per row, so every row gets
+    one and the caller says what a tick yields for each agency."""
+    shown = frame.copy()
+    shown.insert(0, label, False)
+    edited = st.data_editor(
+        shown, width="stretch", hide_index=True, key=key,
+        disabled=[c for c in shown.columns if c != label],
+        column_config=dict(
+            _columns(st),
+            **{label: st.column_config.CheckboxColumn(
+                label, width="small",
+                help="Tick to pull the endpoint findings for this "
+                     "appraisal in below the table")}))
+    return edited[edited[label]]
+
+
+def _render_picked(st, data, picked, key):
+    """Endpoint findings for every ticked row, G-BA first.
+
+    NICE and HAS get a line saying what a tick cannot yet give them: a
+    blank panel under a tick looks like a fault, and silence about the
+    gap is what makes a demo fall over when someone ticks the wrong row."""
+    if not len(picked):
+        return
+    gba = picked[picked["Agency"] == "G-BA"]["Appraisal ID"]
+    for appraisal_id in dict.fromkeys(gba.astype(str)):
+        st.divider()
+        render_gba_detail(st, data, appraisal_id, f"{key}_{appraisal_id}")
+    others = picked[picked["Agency"] != "G-BA"]
+    if len(others):
+        agencies = ", ".join(sorted(set(others["Agency"].astype(str))))
+        st.caption(f"Endpoint findings are extracted for G-BA only. The "
+                   f"{agencies} rows you ticked carry a comparator, a "
+                   f"decision and a source document, but their endpoint "
+                   f"text has not been extracted yet \u2014 open the "
+                   f"source document for those.")
+
+
 def methods_available():
     """True when the indirect comparison store is deployed and non-empty."""
     return bool(itc_chart is not None and itc_chart.load())
@@ -111,7 +242,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-13c"
+BATCH_BUILD = "2026-12-13d"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -1182,8 +1313,8 @@ def render(st, data, comparators, key="batch", ask=None):
                        "PICOS \u2014 whether a row meets your criteria is "
                        "the Screening decision column, and the PICOS panel "
                        "below suggests one.")
-            st.dataframe(included, width="stretch", hide_index=True,
-                         column_config=_columns(st))
+            picked = _ticked(st, included, f"{key}_inc_tick")
+            _render_picked(st, data, picked, f"{key}_inc")
 
         if len(review):
             st.markdown(f"**Needs review — {len(review)} "
@@ -1191,8 +1322,8 @@ def render(st, data, comparators, key="batch", ask=None):
             st.caption("Found, but not something the platform can stand "
                        "behind on its own. The last column says why for "
                        "each row. Unverified is not the same as wrong.")
-            st.dataframe(review, width="stretch", hide_index=True,
-                         column_config=_columns(st))
+            picked = _ticked(st, review, f"{key}_rev_tick")
+            _render_picked(st, data, picked, f"{key}_rev")
         if itc_chart is not None:
             nice_ids = result["matched"]
             nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
