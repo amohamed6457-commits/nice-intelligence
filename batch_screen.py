@@ -111,7 +111,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-13a"
+BATCH_BUILD = "2026-12-13b"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -733,10 +733,23 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 bits.append("outcome filter")
             if wanted_nice is not None:
                 bits.append("NICE decision filter")
-            unmatched.append({
-                "Row": line, "Asked as": asked,
-                "Why": f"{before_filters} appraisal(s) found, all excluded "
-                       f"by the {' and '.join(bits)}"})
+            why = (f"{before_filters} appraisal(s) found, all excluded "
+                   f"by the {' and '.join(bits)}")
+            if needle:
+                # Say what was actually there. "Nothing found" and "found,
+                # but your text did not match these" are different answers,
+                # and only one of them tells you what to type instead.
+                had = []
+                for item in _by_appraisal(report, keep_ids) \
+                        if not given_id else [direct]:
+                    for name in (item or {}).get("comparators", []):
+                        if name not in had:
+                            had.append(name)
+                if had:
+                    why += (". Comparators on those appraisals: "
+                            + "; ".join(had[:8])
+                            + ("; …" if len(had) > 8 else ""))
+            unmatched.append({"Row": line, "Asked as": asked, "Why": why})
             continue
         if not found:
             counts = report.get("counts") or {}
@@ -1117,8 +1130,12 @@ def render(st, data, comparators, key="batch", ask=None):
 
         if len(included):
             st.markdown(f"**Included — {len(included)} appraisal(s)**")
-            st.caption("A comparator with a supporting passage and a basis "
-                       "the extraction could read.")
+            st.caption("A comparator with readable provenance: a basis "
+                       "the extraction could place, and a passage behind "
+                       "it. This is about the evidence, not about your "
+                       "PICOS \u2014 whether a row meets your criteria is "
+                       "the Screening decision column, and the PICOS panel "
+                       "below suggests one.")
             st.dataframe(included, width="stretch", hide_index=True,
                          column_config=_columns(st))
 
