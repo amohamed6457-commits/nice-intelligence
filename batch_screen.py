@@ -240,12 +240,18 @@ def render_nice_detail(st, appraisal_id, key, store=None):
                          for n in record.get("committee_treatment") or []]
                 rows.append({
                     "Outcome": record.get("outcome", ""),
+                    "Measured in": ", ".join(record.get("trials") or []),
                     "How the committee treated it": "; ".join(notes),
                     "Times discussed": record.get("mentions", 0),
                 })
             st.dataframe(
                 pd.DataFrame(rows), width="stretch", hide_index=True,
                 column_config={
+                    "Measured in":
+                        st.column_config.TextColumn(
+                            "Measured in", width="medium",
+                            help="The trial named in the same paragraph as "
+                                 "this outcome"),
                     "How the committee treated it":
                         st.column_config.TextColumn(
                             "How the committee treated it", width="large"),
@@ -399,7 +405,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-13e"
+BATCH_BUILD = "2026-12-13f"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.

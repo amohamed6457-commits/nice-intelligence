@@ -228,6 +228,46 @@ CASES = [
         "treatment": None,
     },
     {
+        "name": "an outcome carries the trial from its own paragraph",
+        "text": "3.2 The PACE trial was a randomised phase 3 study. "
+                "Overall survival was the primary outcome and the "
+                "committee concluded the data were immature. 3.6 In the "
+                "ASCEND-4 trial, health-related quality of life was "
+                "measured. The committee accepted these values.",
+        "outcomes": {"Overall survival",
+                     "Health-related quality of life"},
+        "designs": {"Randomised controlled trial"},
+        "phases": {"Phase 3"},
+        "trials": {"PACE", "ASCEND-4"},
+        "treatment": ("Overall survival", "immature"),
+        "outcome_trials": {"Overall survival": {"PACE"},
+                           "Health-related quality of life": {"ASCEND-4"}},
+    },
+    {
+        "name": "a verdict does not cross a paragraph boundary",
+        "text": "3.21 It is unlikely to affect quality of life. 3.23 The "
+                "committee considered that all matching analyses were "
+                "associated with high levels of uncertainty.",
+        "outcomes": {"Health-related quality of life"},
+        "designs": set(),
+        "phases": set(),
+        "trials": set(),
+        "treatment": None,
+        "forbidden": ("Health-related quality of life", "uncertain"),
+    },
+    {
+        "name": "chapters_for yields (url, text) pairs",
+        "text": None,
+        "pages": [("https://www.nice.org.uk/guidance/ta604/chapter/3",
+                   "Evidence came from the DELTA trial. Overall survival "
+                   "was immature.")],
+        "outcomes": {"Overall survival"},
+        "designs": set(),
+        "phases": set(),
+        "trials": {"DELTA"},
+        "treatment": ("Overall survival", "immature"),
+    },
+    {
         "name": "noise words are not trials",
         "text": "The ERG considered that the ICER was above the range NICE "
                 "normally considers acceptable. The NHS would fund this "
@@ -254,7 +294,7 @@ CASES = [
 def run():
     failures = []
     for case in CASES:
-        got = ex.extract([case["text"]])
+        got = ex.extract(case.get("pages") or [case["text"]])
         if case.get("expect_empty"):
             if got:
                 failures.append(f"{case['name']}: expected {{}}, got {got}")
@@ -275,6 +315,15 @@ def run():
         missing = case["trials"] - trials
         if missing:
             failures.append(f"{case['name']}: missing trials {missing}")
+        for outcome, want in (case.get("outcome_trials") or {}).items():
+            record = next((o for o in got.get("outcomes", [])
+                           if o["outcome"] == outcome), None)
+            if record is None:
+                failures.append(f"{case['name']}: no record for {outcome}")
+            elif set(record.get("trials") or []) != want:
+                failures.append(
+                    f"{case['name']}: {outcome} trials "
+                    f"{record.get('trials')} not {sorted(want)}")
         for bad in case.get("forbidden_design", set()):
             if bad in designs:
                 failures.append(f"{case['name']}: wrongly reported '{bad}'")

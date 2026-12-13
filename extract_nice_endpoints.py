@@ -222,19 +222,52 @@ SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\d])|\s+(?=\d+\.\d+\s+[A-Z])")
 PARA_MARK = re.compile(r"^\d+(?:\.\d+)*\s+")
 
 
-def sentences(text):
-    """The text as sentences, with whitespace collapsed.
+def _pages(pages):
+    """Page texts out of whatever the caller passes.
 
-    Outcomes are reported one per sentence in NICE guidance, so the
-    sentence is the unit that carries an outcome together with what the
-    committee said about it."""
+    build_nice_comparators.chapters_for yields (url, text) pairs, not bare
+    strings. Stringifying a pair gives a Python repr - URL, quotes and
+    literal backslash-n escapes - which matched enough words to look like
+    it worked while making every page a single unsplittable sentence. The
+    longest string in a pair is the page; a URL is never the longer one."""
+    if pages is None:
+        return []
+    if isinstance(pages, str):
+        return [pages]
+    out = []
+    for item in pages:
+        if isinstance(item, str):
+            out.append(item)
+        elif isinstance(item, (list, tuple)):
+            strings = [p for p in item if isinstance(p, str)]
+            if strings:
+                out.append(max(strings, key=len))
+    return out
+
+
+def marked_sentences(text):
+    """Sentences paired with whether each opened a numbered paragraph.
+
+    A NICE numbered paragraph is a new topic. Without that boundary a
+    verdict carries forward indefinitely, and "all matching analyses were
+    associated with high levels of uncertainty" in 3.23 was marking an
+    outcome named back in 3.21 as uncertain - a verdict about the indirect
+    comparison attributed to a clinical outcome."""
     body = " ".join(str(text or "").split())
     out = []
     for part in SENTENCE.split(body):
-        part = PARA_MARK.sub("", (part or "").strip()).strip()
-        if part:
-            out.append(part)
+        part = (part or "").strip()
+        if not part:
+            continue
+        stripped = PARA_MARK.sub("", part).strip()
+        if stripped:
+            out.append((stripped, stripped != part))
     return out
+
+
+def sentences(text):
+    """The text as sentences, with whitespace collapsed."""
+    return [part for part, _new in marked_sentences(text)]
 
 
 # Measurement instruments are written exactly like trial acronyms -
@@ -350,9 +383,16 @@ def outcomes_in(pages, max_quotes=2):
     times and a screening sheet needs the outcome once, with the
     committee's treatment of it and a sentence to check that against."""
     found = {}
-    for page in pages if isinstance(pages, (list, tuple)) else [pages]:
-        carried = []
-        for sentence in sentences(page):
+    for page in _pages(pages):
+        carried, para_trials = [], []
+        for sentence, new_para in marked_sentences(page):
+            if new_para:
+                # A new numbered paragraph is a new topic, so nothing
+                # carries into it from the one before.
+                carried, para_trials = [], []
+            for name in trial_names(sentence):
+                if name not in para_trials:
+                    para_trials.append(name)
             hits = [name for name, pattern in OUTCOME_PATTERNS.items()
                     if pattern.search(sentence)]
             notes = _treatments(sentence)
@@ -376,8 +416,16 @@ def outcomes_in(pages, max_quotes=2):
             for name in hits:
                 record = found.setdefault(
                     name, {"outcome": name, "mentions": 0,
-                           "committee_treatment": [], "quotes": []})
+                           "committee_treatment": [], "trials": [],
+                           "quotes": []})
                 record["mentions"] += 1
+                # The trial named in the same paragraph is the one this
+                # outcome was measured in. Scoped to the paragraph, not
+                # the page: a chapter naming four trials would otherwise
+                # attribute every outcome to all of them.
+                for trial in para_trials:
+                    if trial not in record["trials"]:
+                        record["trials"].append(trial)
                 for note in notes:
                     if note not in record["committee_treatment"]:
                         record["committee_treatment"].append(note)
@@ -398,8 +446,7 @@ def extract(pages):
 
     Returns {} when the pages carry no recognisable evidence description,
     so a caller can tell 'nothing extracted' from 'extracted nothing'."""
-    body = "\n".join(str(p or "") for p in
-                     (pages if isinstance(pages, (list, tuple)) else [pages]))
+    body = "\n".join(_pages(pages))
     if not body.strip():
         return {}
     outcomes = outcomes_in(pages)
