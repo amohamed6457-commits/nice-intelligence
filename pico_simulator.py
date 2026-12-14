@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 25
+SCHEMA = 26
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -52,27 +52,127 @@ CATEGORY_LABEL = {
 }
 
 
+# Formulation and route words name a product, not a molecule. NICE wrote
+# TA493 as "Cladribine tablets", and as a molecule that never equalled
+# "cladribine", so a search for cladribine could not reach it.
+FORM_WORDS = {
+    "tablet", "tablets", "capsule", "capsules", "oral", "orally",
+    "formulation", "formulations", "injection", "injections", "infusion",
+    "intravenous", "subcutaneous", "intramuscular", "intravitreal",
+    "topical", "transdermal", "inhaled", "inhalation", "nasal", "spray",
+    "solution", "suspension", "powder", "implant", "patch", "gel", "cream",
+    "ointment", "drops", "prolonged", "modified", "extended", "immediate",
+    "release", "dose", "high", "low", "pegylated", "liposomal",
+    "recombinant",
+    "comprime", "comprimes", "gelule", "gelules", "injectable", "buvable",
+    "poudre", "perfusion", "collyre", "creme", "pommade", "sirop",
+    "tablette", "tabletten", "kapsel", "kapseln", "retard"}
+# Salt and hydrate words: the same molecule whichever salt an agency names.
+SALT_WORDS = {
+    "hydrochloride", "dihydrochloride", "hydrobromide", "mesylate",
+    "mesilate", "dimesylate", "dimesilate", "maleate", "sodium", "disodium",
+    "potassium", "citrate", "tartrate", "bitartrate", "besylate", "besilate",
+    "succinate", "acetate", "phosphate", "sulfate", "sulphate", "bromide",
+    "tosylate", "tosilate", "malate", "monohydrate", "dihydrate",
+    "trihydrate", "hemihydrate", "anhydrous", "propionate", "dipropionate",
+    "valerate", "furoate", "xinafoate", "butyrate", "pivalate",
+    "propionat", "dipropionat", "valerat", "furoat", "xinafoat",
+    "hydrochlorid", "dihydrochlorid", "mesilat", "dimesilat", "maleat",
+    "natrium", "dinatrium", "kalium", "citrat", "tartrat", "besilat",
+    "succinat", "acetat", "phosphat", "sulfat", "bromid", "tosilat", "malat",
+    "monohydrat", "dihydrat", "hemihydrat",
+    "chlorhydrate", "dichlorhydrate", "bromhydrate", "sodique", "disodique",
+    "potassique", "dipotassique", "bromure", "anhydre"}
+# Words a product name carries that are never part of an INN: NICE's
+# "Abiraterone (originator)", "Bevacizumab 1st line", "Adalimumab after
+# DMARD failure" are each one molecule.
+KEY_STOP = {"de", "du", "des", "d", "l", "la", "le", "of", "the", "sel",
+            "pour", "et", "und", "and", "in", "for", "with", "after", "plus",
+            "line", "lines", "first", "second", "third", "originator",
+            "biosimilar", "biosimilars", "generic", "monotherapy",
+            "maintenance", "adjuvant", "neoadjuvant", "treatment",
+            "therapy", "regimen", "combination", "alone", "only"}
+ORDINAL = re.compile(r"^\d+(?:st|nd|rd|th|re|er|ere|eme|e)$")
+# German joins the salt to the name: Abirateronacetat, Lisdexamfetamin-
+# dimesilat, Natriumoxybat.
+SALT_TAIL = re.compile(
+    r"(?:di)?(?:hydrochlorid|hydrobromid|mesilat|mesylat|maleat|citrat|"
+    r"tartrat|besilat|besylat|succinat|acetat|phosphat|sulfat|sulphat|"
+    r"bromid|tosilat|tosylat|malat|natrium|kalium|monohydrat|dihydrat|"
+    r"hemihydrat|propionat|valerat|furoat|xinafoat)e?$")
+SALT_HEAD = re.compile(r"^(?:di)?(?:natrium|kalium)(?=[a-z]{5})")
+
+
+def value_or(value):
+    return "" if value is None else value
+
+
+def _name(text):
+    """A product name as lower-case words, accents folded first and
+    formulation words dropped. Folding comes before anything is removed:
+    removing first read lénalidomide as "lnalidomide" and cétirizine as
+    "ctirizine", so 2,577 HAS product names never matched their INN."""
+    text = PREFIX.sub("", _fold(text).strip())
+    text = re.sub(r"[^a-z\- ]", "", text)
+    kept = [w for w in text.split()
+            if w.strip("-") and not all(
+                part in FORM_WORDS or part in ("mr", "xl", "sr", "pr")
+                for part in w.strip("-").split("-"))]
+    return " ".join(kept).strip()
+
+
 def molecule(value):
-    text = BOILER.sub("", str(value or "")).strip()
+    text = BOILER.sub("", str(value_or(value))).strip()
     text = re.sub(r"\s*….*$", "", text)
-    head = COMBO.split(text)[0].strip()
-    head = PREFIX.sub("", head).lower()
-    return re.sub(r"[^a-z\- ]", "", head).strip()
+    return _name(COMBO.split(text)[0])
 
 
 def molecules(value):
     """Every molecule a product name contains, not just the first. A search
     for sofosbuvir has to reach Ledipasvir-sofosbuvir and Daclatasvir plus
     sofosbuvir: on the single-key match those were 1 of 8 NICE rows."""
-    text = BOILER.sub("", str(value or "")).strip()
+    text = BOILER.sub("", str(value_or(value))).strip()
     text = re.sub(r"\s*….*$", "", text)
     out = set()
     for part in PARTS.split(text):
-        part = PREFIX.sub("", (part or "").strip()).lower()
-        part = re.sub(r"[^a-z\- ]", "", part).strip()
+        part = _name(part or "")
         if len(part) > 3:
             out.add(part)
     return out
+
+
+def inn_key(value):
+    """One molecule as a matching key, the same in all three agencies.
+
+    Accents folded, brackets and formulation, salt and hydrate words
+    dropped, the words run together, and a final 'e' removed: German and
+    French INNs differ from English by that letter - Cladribin, Pomalidomid,
+    Enzalutamid - so on exact names G-BA returned nothing for most English
+    searches. Digits that qualify a name (beta-1a, beta-1b) are kept."""
+    text = _fold(BOILER.sub("", str(value_or(value))))
+    text = re.sub(r"\([^)]*\)?", " ", text)
+    words = [w for w in re.findall(r"[a-z0-9]+", text)
+             if not w.isdigit() and not ORDINAL.match(w)
+             and w not in FORM_WORDS and w not in SALT_WORDS
+             and w not in KEY_STOP]
+    key = "".join(words)
+    tail = SALT_TAIL.search(key)
+    if tail and tail.start() >= 5:
+        key = key[:tail.start()]
+    if SALT_HEAD.match(key):
+        key = SALT_HEAD.sub("", key)
+    if len(key) > 5 and key.endswith("e"):
+        key = key[:-1]
+    return key if len(key) >= 4 else ""
+
+
+def molecule_keys(value):
+    """inn_key of every molecule a product name contains."""
+    text = BOILER.sub("", str(value_or(value))).strip()
+    text = re.sub(r"\s*….*$", "", text)
+    keys = {inn_key(part) for part in PARTS.split(text) if part}
+    keys.discard("")
+    return frozenset(keys)
 
 
 def atc_codes(value):
@@ -112,6 +212,7 @@ def load():
                        (has, "generic_name")):
         frame["molecule"] = frame[col].map(molecule)
         frame["molecule_set"] = frame[col].map(molecules)
+        frame["molecule_keys"] = frame[col].map(molecule_keys)
     for frame in (gba, has):
         frame["atc_list"] = frame.get("ATC_codes", "").map(atc_codes)
     return {"nice": nice, "gba": gba, "gba_top": gba_top, "has": has,
@@ -703,7 +804,11 @@ FACETS = {
             r"\bn['’]ayant\s+(?:pas|jamais)\s+recu",
             r"\bsans\s+traitement\s+(?:anterieur|prealable)",
             r"\b(?:1(?:re|ere|e)|premiere)\s+ligne\b",
-            r"\bnaifs?\s+de\s+traitement", r"\btraitement\s+initial"),
+            r"\bnaifs?\s+de\s+traitement", r"\btraitement\s+initial",
+            # G-BA's non-oncology wording: "die bislang noch keine
+            # krankheitsmodifizierende Therapie erhalten haben" (D-327).
+            r"\b(?:bislang|bisher)\s+(?:noch\s+)?keine\b",
+            r"\bnoch\s+keine\s+(?:[\w-]+\s+){0,3}(?:therapie|behandlung)"),
         "second": _rx(
             r"\bafter\s+(?:prior\s+|previous\s+)?(?:endocri|hormon|chemo|"
             r"systemic)",
@@ -728,7 +833,22 @@ FACETS = {
             r"(?:un\s+)?traitement|hormonotherapie)",
             r"\b(?:2(?:e|eme)|deuxieme|troisieme|3(?:e|eme))\s+ligne",
             r"\bligne\s+ulterieure", r"\ben\s+rechute", r"\brefractaire",
-            r"\bayant\s+(?:deja\s+)?recu\s+(?:un|une|au\s+moins)"),
+            r"\bayant\s+(?:deja\s+)?recu\s+(?:un|une|au\s+moins)",
+            # "trotz Behandlung mit einer krankheitsmodifizierenden
+            # Therapie", "unzureichend angesprochen", and their English
+            # and French forms: disease that prior treatment did not
+            # control, which is how immunology and neurology state a line.
+            r"\btrotz\s+(?:[\w-]+\s+){0,6}?(?:behandlung|therapie|"
+            r"kombinationstherapie|corticosteroid|kortikosteroid)",
+            r"\bunzureichend\w*\s+(?:[\w-]+\s+){0,8}?(?:angesprochen|"
+            r"ansprech|kontrolliert)",
+            r"\bnicht\s+mehr\s+(?:darauf\s+)?ansprech",
+            r"\bdespite\s+(?:[\w-]+\s+){0,5}?(?:therapy|treatment|"
+            r"corticosteroids?)",
+            r"\b(?:responded\s+inadequately|inadequate(?:ly)?\s+respon|"
+            r"inadequately\s+controlled|lost\s+response)",
+            r"\bmalgre\s+(?:[\w-]+\s+){0,4}?traitement",
+            r"\breponse\s+insuffisante", r"\binsuffisamment\s+control"),
     },
     "setting": {
         "values": ("advanced or metastatic", "early or adjuvant"),
@@ -887,6 +1007,33 @@ def evidence_notice():
             "deliverables.")
 
 
+# Replacements stated on NICE's own guidance pages where the workbook's
+# status column is blank, which it is for most appraisals. Each entry
+# carries the page's sentence. nice_status.json, when present, adds more
+# in the same shape: {"TA493": {"by": "TA616", "text": "...", "url": ...}}.
+NICE_STATUS_FILE = "nice_status.json"
+NICE_PAGE_STATUS = {
+    "TA493": ("TA616", "This guidance has been updated and replaced by NICE "
+                       "technology appraisal guidance 616.",
+              "https://www.nice.org.uk/guidance/ta493"),
+}
+
+
+def _page_status():
+    found = dict(NICE_PAGE_STATUS)
+    try:
+        with open(NICE_STATUS_FILE, encoding="utf-8") as handle:
+            for aid, entry in (json.load(handle) or {}).items():
+                by = str((entry or {}).get("by") or "").strip().upper()
+                if re.fullmatch(r"TA\d+", by):
+                    found[str(aid).strip().upper()] = (
+                        by, str(entry.get("text") or ""),
+                        str(entry.get("url") or ""))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return found
+
+
 def superseded(nice):
     """{appraisal id: (replacing id, NICE's own status wording)} for
     appraisals the workbook records as replaced.
@@ -909,6 +1056,10 @@ def superseded(nice):
         by = "TA" + str(int(by[2:])) if by[2:].isdigit() else by
         if by.replace("TA", "").lstrip("0") != aid.replace("TA", "").lstrip("0"):
             out[aid] = (by, " ".join(text.split()))
+    present = set(ids)
+    for aid, (by, said, _url) in _page_status().items():
+        if aid in present and aid not in out and by != aid:
+            out[aid] = (by, said or f"Replaced by {by}.")
     return out
 
 
@@ -1035,6 +1186,10 @@ def molecules_in_classes(data, labels):
 def _by_class(frame, molecules):
     if frame is None or frame.empty or not molecules:
         return frame.iloc[0:0] if frame is not None else None
+    wanted = {inn_key(m) for m in molecules} - {""}
+    keys = _keys_of(frame)
+    if keys is not None and wanted:
+        return frame[keys.map(lambda s: bool(set(s or ()) & wanted))]
     return frame[frame.molecule_set.map(
         lambda s: bool((s or set()) & molecules))]
 
@@ -1382,9 +1537,33 @@ def _nice_pairs(rows, extracted, drug_key=None, ruled=None):
     return pairs, covered
 
 
+def _keys_of(frame):
+    """Each row's molecule keys, built here when a frame predates them."""
+    if "molecule_keys" in frame.columns:
+        return frame["molecule_keys"]
+    if "generic_name" in frame.columns:
+        return frame["generic_name"].map(molecule_keys)
+    return None
+
+
+def drug_key(drug):
+    """inn_key of the first molecule a search names, read from the text as
+    typed: brackets are dropped inside inn_key, so "Abiraterone
+    (originator)" is abiraterone, not "abiraterone originator"."""
+    text = BOILER.sub("", str(value_or(drug))).strip()
+    text = re.sub(r"\s*….*$", "", text)
+    return inn_key(COMBO.split(text)[0]) if text else ""
+
+
 def _by_molecule(frame, key):
-    """Rows naming this molecule anywhere in the product, falling back to
-    the old single-key column when a frame predates molecule_set."""
+    """Rows naming this molecule anywhere in the product, compared on
+    inn_key so Cladribine tablets (NICE), Cladribin (G-BA) and cladribine
+    (HAS) are one molecule. `key` is the search as typed or its molecule()."""
+    want = drug_key(key)
+    keys = _keys_of(frame)
+    if want and keys is not None:
+        return frame[keys.map(lambda s: want in (s or ()))]
+    key = molecule(key)
     if "molecule_set" in frame.columns:
         return frame[frame.molecule_set.map(lambda s: key in (s or set()))]
     return frame[frame.molecule == key]
@@ -1400,9 +1579,9 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                         "population": population},
               "mode": "precedent" if key else "analogue"}
 
-    g_rows = _by_molecule(gba, key) if key else gba.iloc[0:0]
-    n_rows = _by_molecule(nice, key) if key else nice.iloc[0:0]
-    h_rows = _by_molecule(has, key) if key else has.iloc[0:0]
+    g_rows = _by_molecule(gba, drug) if key else gba.iloc[0:0]
+    n_rows = _by_molecule(nice, drug) if key else nice.iloc[0:0]
+    h_rows = _by_molecule(has, drug) if key else has.iloc[0:0]
 
     if drug and g_rows.empty and n_rows.empty and h_rows.empty:
         # A protocol states its intervention as a list of drug classes, not
@@ -1504,8 +1683,8 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
     if report["mode"] == "analogue":
         cls = {atc_class(c) for c in atc_codes(atc)} if atc else set()
         if not cls and key:
-            seed = pd.concat([_by_molecule(gba, key),
-                              _by_molecule(has, key)])
+            seed = pd.concat([_by_molecule(gba, drug),
+                              _by_molecule(has, drug)])
             for lst in seed.get("atc_list", pd.Series(dtype=object)).dropna():
                 cls |= {atc_class(c) for c in lst}
         if cls:

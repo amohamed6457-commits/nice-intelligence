@@ -5,7 +5,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14d"
+PANEL_BUILD = "2026-12-14e"
 
 try:
     import translate_live
@@ -914,24 +914,41 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                        "every record is still shown.")
 
     eligibility = report.get("eligibility") or {}
-    if eligibility.get("asked"):
-        asked = "; ".join(f"{facet}: {value}" for facet, value
-                          in eligibility["asked"].items())
-        removed = eligibility.get("removed") or []
-        unstated = eligibility.get("unstated") or []
-        line = f"Eligibility applied from your question ({asked})."
-        if removed:
-            line += (f" {len(removed)} population"
-                     f"{'s' if len(removed) != 1 else ''} excluded because "
-                     "they state a different line of therapy, setting or "
-                     "menopausal status.")
-        st.caption(line)
+    removed = eligibility.get("removed") or []
+    unstated = eligibility.get("unstated") or []
+    replaced = [r for r in removed
+                if str(r.get("why", "")).startswith("superseded")]
+    # Shown whether or not the question stated a line or setting: a plain
+    # drug search that leaves out TA493 as superseded by TA616 has to say
+    # so, or the appraisal simply looks missing.
+    if eligibility.get("asked") or removed or unstated:
+        parts = []
+        if eligibility.get("asked"):
+            asked = "; ".join(f"{facet}: {value}" for facet, value
+                              in eligibility["asked"].items())
+            line = f"Eligibility applied from your question ({asked})."
+            stated = len(removed) - len(replaced)
+            if stated:
+                line += (f" {stated} population"
+                         f"{'s' if stated != 1 else ''} excluded because "
+                         "they state a different line of therapy, setting "
+                         "or menopausal status.")
+            parts.append(line)
+        if replaced:
+            named = ", ".join(f"{r['id']} ({r['why']})" for r in replaced)
+            parts.append(f"Left out as superseded NICE guidance: {named}. "
+                         "Tick \u201cInclude superseded NICE appraisals\u201d "
+                         "to show "
+                         + ("it." if len(replaced) == 1 else "them."))
+        st.caption(" ".join(parts))
         if removed or unstated:
             with st.expander(f"Excluded ({len(removed)}) and unconfirmed "
                              f"({len(unstated)}) populations"):
                 for row in removed:
+                    reason = (row["why"] if row in replaced
+                              else f"states {row['why']}")
                     st.markdown(f"**{row['agency']} {row['id']}**, excluded, "
-                                f"states {row['why']}  \n"
+                                f"{reason}  \n"
                                 f"<span style='opacity:.75'>{row['text']}"
                                 f"</span>", unsafe_allow_html=True)
                 for row in unstated:
