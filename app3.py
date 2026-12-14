@@ -3889,7 +3889,7 @@ def render_batch_page():
 # into a one-line answer.
 EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14f"),
                    "_pico_sim": ("SCHEMA", "27"),
-                   "batch_screen": ("BATCH_BUILD", "2026-12-14b")}
+                   "batch_screen": ("BATCH_BUILD", "2026-12-14d")}
 
 
 def render_build_warning():

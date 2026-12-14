@@ -13,6 +13,11 @@ except ImportError:
     pico_panel = None
 
 try:
+    import translate_live
+except Exception:
+    translate_live = None
+
+try:
     import itc_chart
 except ImportError:
     itc_chart = None
@@ -323,6 +328,13 @@ def _ticked(st, frame, key, label="Endpoints"):
     st.data_editor cannot disable a checkbox per row, so every row gets
     one and the caller says what a tick yields for each agency."""
     shown = frame.copy()
+    if ENGLISH_COLUMN in shown.columns and QUOTE_COLUMN in shown.columns:
+        # On screen the English sits beside the quote; the export keeps it
+        # after Notes so the sheet still pastes into the screening
+        # workbook column for column.
+        english = shown.pop(ENGLISH_COLUMN)
+        shown.insert(list(shown.columns).index(QUOTE_COLUMN) + 1,
+                     ENGLISH_COLUMN, english)
     shown.insert(0, label, False)
     edited = st.data_editor(
         shown, width="stretch", hide_index=True, key=key,
@@ -405,7 +417,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-14b"
+BATCH_BUILD = "2026-12-14d"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -426,8 +438,10 @@ SHEET_COLUMNS = ["#", "Agency", "Appraisal ID", "Product",
 
 # After the sheet's own columns, so a result still pastes into the
 # screening workbook without re-ordering: the evidence grade and its reason.
-TRACE_COLUMNS = ["Traceability", "Traceability note", "From your row",
-                 "Asked as"]
+QUOTE_COLUMN = "Quote supporting the comparator"
+ENGLISH_COLUMN = "Quote in English"
+TRACE_COLUMNS = [ENGLISH_COLUMN, "Traceability", "Traceability note",
+                 "From your row", "Asked as"]
 
 
 def _graded(traces):
@@ -1227,6 +1241,9 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                     "\n".join(item["quotes"][:2]),
                 "Screening decision": decision,
                 "Notes": note[:500],
+                # Filled in render() when English is asked for: screen()
+                # itself makes no model call.
+                ENGLISH_COLUMN: "",
                 "Traceability": _graded(item.get("traces") or [])[0],
                 "Traceability note": _graded(item.get("traces") or [])[1],
                 "From your row": line,
@@ -1312,6 +1329,256 @@ def _render_suggestions(st, result, criteria, ask, key):
         mime="application/vnd.openxmlformats-officedocument."
              "spreadsheetml.sheet",
         key=f"{key}_download_suggested")
+
+
+NOTE = re.compile(r"^\s*\[[^\]]*\]\s*")
+
+
+def _passages(cell):
+    """The separate passages in a quote cell, without the platform's own
+    bracketed note, which is English already."""
+    out = []
+    for part in str(cell or "").split("\n"):
+        body = NOTE.sub("", part).strip()
+        if len(body) >= 3:
+            out.append(body)
+    return out
+
+
+ENGLISH_WORDS = re.compile(
+    r"\b(?:the|and|with|for|of|after|who|have|has|or|nor|an|to|is|are|not|"
+    r"each|which|that|been|received|appropriate)\b", re.I)
+OTHER_WORDS = re.compile(
+    r"\b(?:der|die|das|und|mit|für|nach|oder|bei|les|des|avec|pour|dans|"
+    r"une|du|au|aux|est|sont)\b", re.I)
+
+
+def _looks_english(text):
+    """G-BA publishes some resolutions in English (the _EN.pdf files), so
+    a G-BA passage can already be English and needs no call."""
+    english = len(ENGLISH_WORDS.findall(text))
+    other = len(OTHER_WORDS.findall(text))
+    return english >= 2 and english >= 3 * other
+
+
+def _english_for(st, passages, status):
+    """original -> English for every passage: cached ones first, the rest
+    in parallel batches so a long list is not translated one call at a
+    time. Falls back to translate_many if translate_live is older."""
+    tl = translate_live
+    unique = list(dict.fromkeys(p for p in passages if len(p) >= 3))
+    status["requested"] = len(unique)
+    english = {p: p for p in unique if _looks_english(p)}
+    unique = [p for p in unique if p not in english]
+    needed = ("_call", "_key", "_api_key", "_prebuilt", "MAX_ITEMS",
+              "MAX_CHARS")
+    if not all(hasattr(tl, name) for name in needed):
+        out = {}
+        for _ in range(8):
+            todo = [p for p in unique if p not in out]
+            if not todo:
+                break
+            got = tl.translate_many(st, todo, {})
+            if not set(got) - set(out):
+                break
+            out.update(got)
+        return {**english, **out}
+    out, pending = dict(english), []
+    for body in unique:
+        hit = None
+        try:
+            hit = tl._prebuilt(body) or st.session_state.get(tl._key(body))
+        except Exception:
+            hit = None
+        if hit:
+            out[body] = hit
+        else:
+            pending.append(body)
+    if not pending:
+        return out
+    api_key = tl._api_key(st)
+    if not api_key:
+        status["error"] = ("ANTHROPIC_API_KEY is not reaching st.secrets, "
+                           "so the passages could not be translated")
+        return out
+    batches, batch, size = [], [], 0
+    for body in pending:
+        if batch and (len(batch) >= tl.MAX_ITEMS
+                      or size + len(body) > tl.MAX_CHARS):
+            batches.append(batch)
+            batch, size = [], 0
+        batch.append(body)
+        size += len(body)
+    if batch:
+        batches.append(batch)
+    if len(batches) > 8:
+        status["capped"] = sum(len(b) for b in batches[8:])
+        batches = batches[:8]
+    from concurrent.futures import ThreadPoolExecutor
+    failed = []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = [pool.submit(tl._call, api_key, b) for b in batches]
+        for job in jobs:
+            try:
+                fresh = job.result()
+            except Exception as exc:
+                failed.append(type(exc).__name__)
+                continue
+            for body, english in fresh.items():
+                out[body] = english
+                try:
+                    st.session_state[tl._key(body)] = english
+                except Exception:
+                    pass
+    if failed:
+        status["error"] = (f"{len(failed)} of {len(batches)} translation "
+                           f"call(s) failed ({', '.join(sorted(set(failed)))})")
+    return out
+
+
+def _english_cell(cell, mapping):
+    """The quote cell in English, passage by passage, keeping the
+    platform's note in front of any passage that carried one."""
+    out = []
+    for part in str(cell or "").split("\n"):
+        note = NOTE.match(part)
+        body = NOTE.sub("", part).strip()
+        english = mapping.get(body)
+        if english:
+            out.append((note.group(0).strip() + " " if note else "")
+                       + english)
+    return "\n".join(out)
+
+
+PASSAGE_COLUMNS = ["Agency", "Appraisal ID", "Comparator(s) recorded",
+                   "Language", "Original passage", "English",
+                   "Traceability", "Source document"]
+
+
+def passage_table(result):
+    """Every German and French passage beside its English, one row per
+    passage. The quote cell can hold two passages; here each has its own
+    row, so an original is never more than one cell away from its English."""
+    matched = (result or {}).get("matched")
+    mapping = (result or {}).get("english_map") or {}
+    rows = []
+    if matched is None or not len(matched) or QUOTE_COLUMN not in matched:
+        return pd.DataFrame(columns=PASSAGE_COLUMNS)
+    for _, record in matched.iterrows():
+        agency = str(record.get("Agency", ""))
+        if agency not in ("G-BA", "HAS"):
+            continue
+        for part in str(record.get(QUOTE_COLUMN) or "").split("\n"):
+            note = NOTE.match(part)
+            body = NOTE.sub("", part).strip()
+            if len(body) < 3:
+                continue
+            english = mapping.get(body, "")
+            if english and note:
+                english = note.group(0).strip() + " " + english
+            rows.append({
+                "Agency": agency,
+                "Appraisal ID": record.get("Appraisal ID", ""),
+                "Comparator(s) recorded": record.get(
+                    "Comparator(s) recorded", ""),
+                "Language": ("English" if _looks_english(body) else
+                             "German" if agency == "G-BA" else "French"),
+                "Original passage": part.strip(),
+                "English": english,
+                "Traceability": record.get("Traceability", ""),
+                "Source document": record.get("Source document", ""),
+            })
+    return pd.DataFrame(rows, columns=PASSAGE_COLUMNS)
+
+
+def _render_passages(st, result, key):
+    """The passages and their English side by side, open by default."""
+    table = passage_table(result)
+    if not len(table):
+        return
+    translated = int((table["English"].astype(str).str.strip() != "").sum())
+    with st.expander(f"\U0001F310 German and French passages with English "
+                     f"({translated} of {len(table)} translated)",
+                     expanded=True):
+        st.dataframe(
+            table, hide_index=True, width="stretch",
+            column_config={
+                "Original passage": st.column_config.TextColumn(
+                    "Original passage", width="large",
+                    help="As the document words it. This is the evidence."),
+                "English": st.column_config.TextColumn(
+                    "English", width="large",
+                    help="Machine translation, for reading."),
+                "Comparator(s) recorded": st.column_config.TextColumn(
+                    "Comparator(s) recorded", width="medium"),
+                "Source document": st.column_config.LinkColumn(
+                    "Source document", display_text="open"),
+            },
+            key=f"{key}_passages")
+        st.caption("Also in the Excel download, on its own sheet: "
+                   "Passages in English.")
+
+
+def _add_english(st, result, key):
+    """Fills the English column beside each German or French passage, for
+    the table on screen and the Excel export alike.
+
+    G-BA and HAS only: NICE writes in English, and NICE text must not be
+    sent to a model while AI use of NICE content is unlicensed."""
+    matched = result.get("matched")
+    if matched is None or not len(matched) or \
+            ENGLISH_COLUMN not in matched.columns:
+        return
+    wanted = st.checkbox(
+        "Add English translations beside German and French passages",
+        value=True, key=f"{key}_english",
+        help="Adds a Quote in English column to the results and the "
+             "Excel download. The original passage stays in its own "
+             "column and remains the evidence.")
+    foreign = matched["Agency"].isin(["G-BA", "HAS"])
+    result["english_map"] = {}
+    if not wanted:
+        matched[ENGLISH_COLUMN] = ""
+        return
+    passages = [p for cell in matched.loc[foreign, QUOTE_COLUMN]
+                for p in _passages(cell)]
+    if not passages:
+        matched[ENGLISH_COLUMN] = ""
+        st.caption("No German or French passage was captured for these "
+                   "appraisals, so there is nothing to translate.")
+        return
+    if translate_live is None:
+        st.caption("translate_live.py is not deployed beside app3.py, so "
+                   "the passages could not be translated.")
+        return
+    status = {}
+    total = len(set(passages))
+    with st.spinner(f"Translating {total} German and French "
+                    f"passage{'s' if total != 1 else ''}\u2026"):
+        mapping = _english_for(st, passages, status)
+    result["english_map"] = mapping
+    matched[ENGLISH_COLUMN] = [
+        _english_cell(cell, mapping) if is_foreign else ""
+        for cell, is_foreign in zip(matched[QUOTE_COLUMN], foreign)]
+    done = sum(1 for p in set(passages) if mapping.get(p))
+    if not done:
+        st.warning("English was requested but none of the "
+                   f"{total} passages came back translated"
+                   + (f": {status['error']}." if status.get("error") else
+                      ". The translation call returned nothing usable.")
+                   + " The originals are unchanged.")
+        return
+    st.caption(f"English added for {done} of {total} German and French "
+               "passages, in the Quote in English column. It is a machine "
+               "translation for reading; the original passage is the "
+               "evidence. NICE passages are already in English.")
+    if status.get("error"):
+        st.warning("Some passages were left untranslated: "
+                   + status["error"] + ".")
+    elif status.get("capped"):
+        st.caption(f"{status['capped']} further passages were left "
+                   "untranslated to keep the wait short; run the list in "
+                   "parts to translate them.")
 
 
 def render(st, data, comparators, key="batch", ask=None):
@@ -1515,6 +1782,7 @@ def render(st, data, comparators, key="batch", ask=None):
     c.metric("Rows with nothing", stats["rows_without"])
 
     if stats["appraisals"]:
+        _add_english(st, result, key)
         included, review = split_results(result["matched"])
         result["included"], result["review"] = included, review
 
@@ -1537,6 +1805,7 @@ def render(st, data, comparators, key="batch", ask=None):
                        "each row. Unverified is not the same as wrong.")
             picked = _ticked(st, review, f"{key}_rev_tick")
             _render_picked(st, data, picked, f"{key}_rev")
+        _render_passages(st, result, key)
         if itc_chart is not None:
             nice_ids = result["matched"]
             nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
@@ -1815,6 +2084,21 @@ def to_workbook(result):
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         result["matched"].to_excel(writer, sheet_name="Platform_search",
                                    index=False)
+        passages = passage_table(result)
+        if len(passages):
+            passages.to_excel(writer, sheet_name="Passages in English",
+                              index=False)
+            from openpyxl.styles import Alignment
+            ws = writer.book["Passages in English"]
+            ws.freeze_panes = "A2"
+            widths = {"A": 8, "B": 14, "C": 34, "D": 10, "E": 70, "F": 70,
+                      "G": 20, "H": 40}
+            for letter, width in widths.items():
+                ws.column_dimensions[letter].width = width
+            for row in ws.iter_rows(min_row=2):
+                for cell in row:
+                    cell.alignment = Alignment(wrap_text=True,
+                                               vertical="top")
         result["unmatched"].to_excel(writer, sheet_name="Not matched",
                                      index=False)
         pd.DataFrame({"Screening decision": DECISIONS}).to_excel(
@@ -1825,6 +2109,16 @@ def to_workbook(result):
         about = [("Exported", datetime.date.today().isoformat()),
                  ("Notice", sim.evidence_notice()
                   if hasattr(sim, "evidence_notice") else ""),
+                 ("Passages in English",
+                  "Each German and French passage on its own row, the "
+                  "original beside its English, with the appraisal, the "
+                  "comparator, the traceability grade and the source."),
+                 (ENGLISH_COLUMN,
+                  "Machine translation of the German and French passages "
+                  "beside them, for reading only: the original passage in "
+                  "the Quote supporting the comparator column is the "
+                  "evidence. NICE passages are English and are not "
+                  "translated. Blank when English was not requested."),
                  ("Traceability",
                   "Verified passage: the quotation was found on the cited "
                   "page (or NICE section) of the linked document and states "
