@@ -5,7 +5,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14f"
+PANEL_BUILD = "2026-12-14g"
 
 try:
     import translate_live
@@ -747,6 +747,68 @@ def _englished(st, frames, columns, status=None, agency=None):
     return translate_live.translate_many(st, texts, note)
 
 
+def _design_label(data, agency, aid):
+    """"NICE TA1079 · Fruquintinib · 2024/25" for the appraisal picker."""
+    try:
+        frame = (data or {}).get({"NICE": "nice", "HAS": "has",
+                                  "G-BA": "gba"}[agency])
+        row = frame[frame["appraisal_id"].astype(str) == str(aid)]
+        if len(row):
+            record = row.iloc[0]
+            if agency == "NICE":
+                name = sim.BOILER.sub("", str(record.get("drug_name") or ""))
+                when = str(record.get("year_label") or "")
+            elif agency == "HAS":
+                name = str(record.get("source_title")
+                           or record.get("generic_name") or "")
+                when = str(record.get("decision_date") or "")[:10]
+            else:
+                name = str(record.get("generic_name") or "")
+                when = str(record.get("decision_date") or "")[:10]
+            name = " ".join(name.split())[:60]
+            return " · ".join(x for x in (f"{agency} {aid}", name, when)
+                              if x and x != "NaT")
+    except Exception:
+        pass
+    return f"{agency} {aid}"
+
+
+def _render_design(st, report, data, key):
+    """Study design, trials and endpoints for one matched appraisal at a
+    time: NICE's committee discussion, HAS's avis, G-BA's per-subgroup
+    endpoint verdicts. The same panels Screen a list opens from its tick
+    column, here for the appraisals this search kept."""
+    ids = report.get("matched_ids") or {}
+    options = [(agency, aid) for agency in ("NICE", "HAS", "G-BA")
+               for aid in dict.fromkeys(str(x) for x in
+                                        ids.get(agency) or [])]
+    if not options:
+        return
+    st.markdown("**S — study design and endpoints, appraisal by "
+                "appraisal**")
+    try:
+        import batch_screen as detail
+    except Exception as exc:
+        st.caption("The study design panel needs batch_screen.py beside "
+                   f"app3.py ({type(exc).__name__}).")
+        return
+    labels = [_design_label(data, a, i) for a, i in options]
+    pick = st.selectbox(
+        "Appraisal", labels, index=0, key=f"w_{key}_design_pick",
+        help="Every appraisal this search kept, NICE first. NICE shows the "
+             "outcomes its committee discussed and how it treated them; "
+             "HAS the design stated in the avis; G-BA its verdict on each "
+             "endpoint category per subgroup.")
+    agency, aid = options[labels.index(pick)] if pick in labels \
+        else options[0]
+    if agency == "NICE":
+        detail.render_nice_detail(st, aid, f"{key}_design")
+    elif agency == "HAS":
+        detail.render_has_detail(st, aid, f"{key}_design")
+    else:
+        detail.render_gba_detail(st, data, aid, f"{key}_design")
+
+
 def _render_divergence(st, report, data, mapping=None):
     """Which comparators the agencies agree on, and which only one of them
     asked for. Separated from a missing record, which is not disagreement."""
@@ -1251,6 +1313,8 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             column_config={"Share": st.column_config.ProgressColumn(
                 "Share", min_value=0.0, max_value=1.0, format="%.0f%%",
                 help=GAP_HELP)})
+
+    _render_design(st, report, data, key)
 
     _render_divergence(st, report, data, mapping)
     if hasattr(sim, "evidence_notice"):

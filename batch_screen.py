@@ -201,6 +201,43 @@ def _key(appraisal_id):
     return re.sub(r"[^A-Za-z0-9]+", "", str(appraisal_id or "")).upper()
 
 
+# Upper-case tokens the trial extraction took for trial names: genes,
+# proteins, mutations, scales, agencies and abbreviations. TA1079 listed
+# V600E and VEGF as trials beside FRESCO-2.
+NOT_A_TRIAL = {
+    "VEGF", "VEGFR", "VEGFR2", "EGFR", "HER2", "HER3", "ERBB2", "BRAF",
+    "KRAS", "NRAS", "RAS", "ALK", "ROS1", "MET", "RET", "NTRK", "FGFR",
+    "FGFR1", "FGFR2", "FGFR3", "PDGFR", "PDGFRA", "KIT", "BRCA", "BRCA1",
+    "BRCA2", "PDL1", "PD1", "CTLA4", "CD19", "CD20", "CD30", "CD33", "CD38",
+    "BCMA", "TNF", "IL6", "IL17", "IL23", "JAK", "JAK2", "BTK", "BCL2",
+    "PARP", "HRD", "MSI", "MSIH", "MMR", "DMMR", "PMMR", "TMB", "HLA",
+    "CDK4", "CDK6", "CDK46", "PIK3CA", "AKT", "MTOR", "IDH1", "IDH2",
+    "FLT3", "NPM1", "TP53", "ESR1", "EXON", "ECOG", "WHO", "NICE", "NHS",
+    "FDA", "EMA", "MHRA", "CDF", "QALY", "ICER", "OS", "PFS", "DFS", "EFS",
+    "ORR", "HRQOL", "EQ5D", "EQ5D5L", "EQ5D3L", "QLQC30", "EORTC", "FACT",
+    "SF36", "SMR", "ASMR", "GBA", "HAS", "IQWIG", "UK", "US", "EU", "NSCLC",
+    "SCLC", "RCC", "HCC", "CRC", "MCRC", "AML", "CLL", "MM", "DLBCL",
+    "TNBC", "HIV", "HCV", "HBV", "COPD", "RRMS", "SPMS", "ITC", "NMA",
+    "MAIC", "STC", "RWE", "RCT", "BSC", "SACT", "ERG", "EAG", "TA"}
+MUTATION = re.compile(r"^[A-Z]\d{2,4}[A-Z]?$")
+
+
+def clean_trials(names):
+    """Trial names without the genes, mutations and abbreviations the
+    extraction mistook for trials, each named once however it was spelled
+    (FRESCO-2, FRESCO 2)."""
+    out, seen = [], set()
+    for name in names or []:
+        text = " ".join(str(name or "").split())
+        flat = re.sub(r"[^A-Z0-9]", "", text.upper())
+        if len(flat) < 3 or flat.isdigit() or flat in NOT_A_TRIAL \
+                or MUTATION.match(flat) or flat in seen:
+            continue
+        seen.add(flat)
+        out.append(text)
+    return out
+
+
 def render_nice_detail(st, appraisal_id, key, store=None):
     """Outcomes, design and the committee's reasons for one NICE appraisal.
 
@@ -222,14 +259,17 @@ def render_nice_detail(st, appraisal_id, key, store=None):
     if found:
         design = found.get("study_design") or []
         phases = found.get("phases") or []
-        trials = found.get("trials") or []
+        trials = clean_trials(found.get("trials") or [])
         bits = []
         if design:
-            bits.append("**Design.** " + ", ".join(design))
+            # Every design the committee discussion mentions - the pivotal
+            # trial and, say, the registry data used for a comparator - not
+            # one design for the whole appraisal.
+            bits.append("**Study designs discussed.** " + ", ".join(design))
         if phases:
             bits.append("**Phase.** " + ", ".join(phases))
         if trials:
-            bits.append("**Trials named.** " + ", ".join(trials[:6]))
+            bits.append("**Trials named.** " + ", ".join(trials[:8]))
         for line in bits:
             st.markdown(line)
         if "Non-randomised" in design:
@@ -245,7 +285,8 @@ def render_nice_detail(st, appraisal_id, key, store=None):
                          for n in record.get("committee_treatment") or []]
                 rows.append({
                     "Outcome": record.get("outcome", ""),
-                    "Measured in": ", ".join(record.get("trials") or []),
+                    "Measured in": ", ".join(
+                        clean_trials(record.get("trials") or [])),
                     "How the committee treated it": "; ".join(notes),
                     "Times discussed": record.get("mentions", 0),
                 })
@@ -417,7 +458,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-14d"
+BATCH_BUILD = "2026-12-14e"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
