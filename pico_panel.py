@@ -6,7 +6,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14h"
+PANEL_BUILD = "2026-12-14i"
 
 try:
     import translate_live
@@ -702,11 +702,216 @@ def _design_for(agency, aid, data):
     return _gba_design(rows) if len(rows) else None
 
 
+# What the agency itself said about the design and its weaknesses, quoted
+# word for word from its own text. Sentences are classed by their wording
+# alone; nothing is paraphrased or inferred.
+_DESIGN_CUE = re.compile(
+    r"randomisiert|randomi[sz]ed|randomise|doppelblind|double[- ]blind|"
+    r"double aveugle|\bphase[- ]?(?:iv|iii|ii|i|[1-4])\b|einarmig|"
+    r"single[- ]arm|bras unique|open[- ]label|en ouvert|"
+    r"placebo[- ]?kontrolliert|placebo[- ]controlled|contre placebo|"
+    r"kontrollierte[nr]? studie|controlled trial|zulassungsstudie|pivotal|"
+    r"multizentrisch|multicent|etude (?:comparative|de phase)|"
+    r"(?:trial|study|studie|etude) (?:was|is|ist|war|est)\b")
+_LIMIT_CUE = re.compile(
+    # German
+    r"limitation|unsicherheit|\bunsicher|verzerrungspotenzial|aussagekraft|"
+    r"ungeeignet|nicht verwertbar|nicht bewertbar|keine (?:geeigneten|"
+    r"verwertbaren|bewertbaren) daten|nicht umgesetzt|unverblindet|"
+    r"ubertragbarkeit|unreif|behandlungswechsel|nicht ausreichend|"
+    r"methodische[nr]? (?:mangel|schwach|einschrank)|geringe[nr]? "
+    r"(?:fallzahl|patientenzahl|anzahl)|kurze[nr]? (?:beobachtungs|studien)"
+    r"dauer|nicht (?:geeignet|aussagekraftig) .{0,40}(?:studie|daten|"
+    r"vergleich)|(?:studie|daten|vergleich).{0,60}nicht geeignet|"
+    # French
+    r"\blimites?\b(?!\s+(?:superieure|inferieure))|incertitude|"
+    r"faible effectif|etude (?:ouverte|en ouvert)|"
+    r"absence de (?:comparaison|donnees? comparative|demonstration)|"
+    r"non comparative|\bbiais|immature|transposabilite|reserves?\b|"
+    # English
+    r"\buncertain|immature|small (?:number|sample|trial|study)|"
+    r"single[- ]arm|open[- ]label|generalis|\bbias|crossover|cross-over|"
+    r"indirect comparison|not robust|confound|exploratory|post hoc|"
+    r"short follow[- ]up|limitations?\b|not randomi[sz]ed")
+
+
+def _sentences(text):
+    """Sentences of an agency's text, as written. G-BA's database text runs
+    sentences together ("Fruquintinib.Das hier ..."), so a full stop
+    followed directly by a capital also ends one."""
+    body = str(text or "")
+    # Abbreviations keep their full stop out of the way of the splitter:
+    # "CLARITY (Cladribin vs. Placebo)" is one sentence, not two.
+    body = re.sub(r"\b(vs|bzw|ggf|ca|inkl|evtl|bspw|Nr|Abs|etc|cf|ie|eg|"
+                  r"resp|approx|p|n)\.(?=\s)", "\\1\u2024", body)
+    body = re.sub(r"\b([a-zA-Z])\.([a-zA-Z])\.", "\\1\u2024\\2\u2024", body)
+    body = re.sub(r"(?<=[a-zäöüßéèàç0-9)\]])\.(?=[A-ZÄÖÜÉÈ„])", ". ", body)
+    parts = re.split(r"(?<=[.!?])\s+(?=[A-ZÄÖÜÉÈÀ„\"(])|\n+|"
+                     r"\s+[-–•]\s+(?=\w)", body)
+    out = []
+    for part in parts:
+        part = " ".join(part.replace("\u2024", ".").split()).strip(" -–•;")
+        if len(part.split()) >= 6:
+            out.append(part if len(part) <= 450 else part[:447] + "…")
+    return out
+
+
+def _classed(sentences, trials=()):
+    """(design sentences, limitation sentences), each without repeats."""
+    names = [t.lower() for t in trials or [] if len(t) >= 4]
+    design, limits, seen = [], [], set()
+    for sentence in sentences:
+        key = sentence.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        folded = sim._fold(sentence)
+        if _LIMIT_CUE.search(folded):
+            limits.append(sentence)
+        elif _DESIGN_CUE.search(folded) or any(n in key for n in names):
+            if _DESIGN_CUE.search(folded):
+                design.append(sentence)
+    return design, limits
+
+
+def _design_quotes(agency, aid, data, found=None):
+    """[(kind, quote, read from)] for one appraisal: up to two sentences on
+    the design and three on its limitations, in the agency's words."""
+    key = re.sub(r"[^A-Za-z0-9]+", "", str(aid or "")).upper()
+    trials = (found or {}).get("trials") or []
+    pools = []
+    if agency == "G-BA":
+        frame = (data or {}).get("gba")
+        if frame is not None and "appraisal_id" in frame.columns:
+            rows = frame[frame["appraisal_id"].astype(str).str.strip()
+                         .str.upper() == str(aid).strip().upper()]
+            # The committee's reasoning first, then each endpoint verdict
+            # under its own name, so "Es liegen keine bewertbaren Daten
+            # vor" says which endpoint it is about.
+            for column, where in (
+                    ("committee_reasoning", "G-BA decision text"),
+                    ("benefit_conclusion", "G-BA decision text"),
+                    ("mortality", "G-BA verdict on mortality"),
+                    ("morbidity", "G-BA verdict on morbidity"),
+                    ("quality_of_life", "G-BA verdict on quality of life"),
+                    ("adverse_events", "G-BA verdict on adverse events")):
+                if column not in rows.columns:
+                    continue
+                texts = list(dict.fromkeys(
+                    rows[column].dropna().astype(str)))
+                pools.append((where, [x for t in texts
+                                      for x in _sentences(t)]))
+    elif agency == "NICE":
+        record = _store("nice_endpoints.json").get(key) or {}
+        said = [q for o in record.get("outcomes") or []
+                for q in o.get("quotes") or []]
+        pools.append(("NICE committee discussion",
+                      [x for q in said for x in _sentences(q)]))
+        why = (_store("nice_rationale.json").get(key) or {}).get("rationale")
+        if why:
+            pools.append(("NICE: why the committee made these "
+                          "recommendations", _sentences(why)))
+    elif agency == "HAS":
+        record = _store("has_design.json").get(key) or {}
+        if record.get("quote"):
+            pools.append(("HAS avis", _sentences(record["quote"])
+                          or [record["quote"]]))
+        # Pages of the avis already indexed for this appraisal, each cited
+        # by its page: the "Prenant en compte" paragraphs that weigh the
+        # evidence are often among them.
+        for entry in ((data or {}).get("has_pages") or {}).get(str(aid), []):
+            if len(entry) > 4 and not entry[4]:
+                continue
+            page = entry[0]
+            found = _sentences(entry[3] if len(entry) > 3 else "")
+            # An indexed page is an excerpt: its last sentence can stop
+            # mid-word, and a cut sentence is not a quote.
+            if found and not re.search(r"[.;:!?,)»]$", found[-1]):
+                found = found[:-1]
+            pools.append((f"HAS avis, page {page}", found))
+        frame = (data or {}).get("has")
+        if frame is not None and "appraisal_id" in frame.columns:
+            rows = frame[frame["appraisal_id"].astype(str) == str(aid)]
+            texts = list(dict.fromkeys(
+                str(v) for c in ("decision_reasoning", "indication")
+                if c in rows.columns for v in rows[c].dropna().astype(str)))
+            pools.append(("HAS opinion",
+                          [x for t in texts for x in _sentences(t)]))
+    out, used = [], set()
+    for where, sentences in pools:
+        design, limits = _classed(sentences, trials)
+        for kind, items, cap in (("Design", design, 2),
+                                 ("Limitation", limits, 3)):
+            taken = sum(1 for k, _, _ in out if k == kind)
+            for sentence in items:
+                if taken >= cap or sentence.lower() in used:
+                    continue
+                used.add(sentence.lower())
+                out.append((kind, sentence, where))
+                taken += 1
+    order = {"Design": 0, "Limitation": 1}
+    return sorted(out, key=lambda item: order[item[0]])
+
+
+def _appraisal_link(agency, aid, data):
+    try:
+        docs = (data or {}).get("documents") or {}
+        if docs.get(aid):
+            return docs[aid]
+        frame = (data or {}).get({"NICE": "nice", "HAS": "has",
+                                  "G-BA": "gba"}[agency])
+        row = frame[frame["appraisal_id"].astype(str) == str(aid)]
+        column = "url" if agency == "NICE" else "official_source_url"
+        if len(row) and column in row.columns:
+            return str(row.iloc[0][column] or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _render_design_quotes(st, agency, ids, data, found_by_id):
+    """The agency's own sentences on design and limitations, with English
+    beside them when that agency's English switch is on."""
+    quoted = {aid: _design_quotes(agency, aid, data, found_by_id.get(aid))
+              for aid in ids}
+    quoted = {aid: q for aid, q in quoted.items() if q}
+    if not quoted:
+        st.caption("No sentence on the study design or its limitations was "
+                   "found in the extracted text for these appraisals.")
+        return
+    english = {}
+    if agency in ("G-BA", "HAS") and translate_live is not None \
+            and _wants_english(st, agency):
+        try:
+            english = translate_live.translate_many(
+                st, [q for items in quoted.values() for _, q, _ in items],
+                {}) or {}
+        except Exception:
+            english = {}
+    total = sum(len(q) for q in quoted.values())
+    with st.expander(f"What {agency} said about the design and its "
+                     f"limitations ({total} quote{'s' if total != 1 else ''})",
+                     expanded=len(quoted) <= 3):
+        for aid, items in quoted.items():
+            link = _appraisal_link(agency, aid, data)
+            st.markdown(f"**{aid}**" + (f" · [open ↗]({link})"
+                                         if link else ""))
+            for kind, quote, where in items:
+                st.markdown(f"*{kind}* — {where}  \n> {quote}")
+                if english.get(quote) and english[quote] != quote:
+                    st.caption(f"English: {english[quote]}")
+        st.caption("Quoted word for word from the agency's own text and "
+                   "classed by their wording: 'Limitation' sentences are "
+                   "those stating uncertainty, bias, immaturity or "
+                   "unsuitability. Nothing is paraphrased.")
+
+
 def _render_study_design(st, agency, ids, data, key):
     """The trials behind the ticked row, before its comparator table."""
-    table = []
+    table, found_by_id = [], {}
     for aid in ids:
         found = _design_for(agency, aid, data) or {}
+        found_by_id[aid] = found
         patients = found.get("patients")
         table.append({
             "Appraisal": aid,
@@ -739,6 +944,7 @@ def _render_study_design(st, agency, ids, data, key):
             "Read from": st.column_config.TextColumn("Read from",
                                                      width="small"),
         })
+    _render_design_quotes(st, agency, ids, data, found_by_id)
 
 
 def _row_sources(st, rows, event, label, page_only, data, field):
