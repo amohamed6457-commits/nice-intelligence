@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 26
+SCHEMA = 27
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -225,6 +225,9 @@ def load():
 
 HAS_PAGES = "has_pages.json"
 GBA_PAGES = "gba_pages.json"
+# document link -> number of pages, from "__pages__" in a page file built
+# with page counts. Empty for files built before counts were recorded.
+PAGE_COUNTS = {}
 
 
 def merge_indexes(first, second):
@@ -274,7 +277,13 @@ def has_page_index(path=None, stem=None):
     if raw is None:
         return {}
     index = {}
+    counts = (raw or {}).get("__pages__") if isinstance(raw, dict) else None
+    if isinstance(counts, dict):
+        PAGE_COUNTS.update({_doc_key(u): int(n) for u, n in counts.items()
+                            if str(n).isdigit()})
     for aid, entries in (raw or {}).items():
+        if aid == "__pages__":
+            continue
         rows = []
         for entry in entries or []:
             if not isinstance(entry, (list, tuple)) or len(entry) < 3:
@@ -377,7 +386,11 @@ def tally(pairs, drug=None, top=10, field="comparator"):
         bucket = sources.setdefault(key, {})
         if aid and aid not in bucket:
             detail = exact if isinstance(exact, dict) else {}
-            bucket[str(aid)] = {"url": str(url or ""),
+            # The located page's own link wins over the appraisal's main
+            # document: HAS rows passed the first PDF here while the page
+            # came from another file of the same appraisal, so a page
+            # number could point into the wrong document.
+            bucket[str(aid)] = {"url": str(detail.get("url") or url or ""),
                                 "page": detail.get("page"),
                                 "match": detail.get("match"),
                                 "passage": detail.get("passage", ""),
@@ -468,8 +481,9 @@ def page_index(passages, id_col="appraisal_id", text_col="source_text",
         page = getattr(row, page_col, None)
         if not aid or not url or not text.strip():
             continue
+        section = str(getattr(row, "section", "") or "").strip()
         index.setdefault(aid, []).append(
-            (page, content_tokens(text), url, text, True))
+            (page, content_tokens(text), url, text, True, section))
     return index
 
 
@@ -493,7 +507,8 @@ def _doc_key(url):
     return str(url or "").split("#")[0].split("?")[0].strip().lower()
 
 
-def locate_page(index, appraisal_id, value, floor=0.6, prefer=None):
+def locate_page(index, appraisal_id, value, floor=0.6, prefer=None,
+                exclude=None):
     """The page whose text best carries this value. Returns a dict with the
     link, the page, how much of the value's wording was found there and the
     passage itself - None when nothing matches well enough, so a weak guess
@@ -514,6 +529,8 @@ def locate_page(index, appraisal_id, value, floor=0.6, prefer=None):
             continue
         if len(entry) > 4 and not entry[4]:
             continue
+        if exclude and doc_kind(url) in exclude:
+            continue
         overlap = len(want & have) / len(want)
         pref = bool(preferred) and _doc_key(url) == preferred
         if overlap < score:
@@ -530,6 +547,331 @@ def locate_page(index, appraisal_id, value, floor=0.6, prefer=None):
         page, link = None, url
     return {"url": link, "page": page, "match": round(score, 2),
             "passage": snippet_for(text, value)}
+
+
+# ---------------------------------------------------------------------------
+# Traceability. Every citation the panel shows is graded on what could be
+# checked, not on what was extracted:
+#   Verified passage - the quotation was found, after normalising, in the
+#       text of the cited page (or NICE section) of the linked document, and
+#       states the comparator's role rather than merely naming the drug.
+#   Source located   - the document is known and linked, but the exact
+#       passage could not be confirmed in it.
+#   Requires review  - the evidence could not be matched to the finding:
+#       no document, a page the document does not have, a passage that
+#       does not state the role, or a document of the wrong kind.
+VERIFIED, LOCATED, REVIEW = ("Verified passage", "Source located",
+                             "Requires review")
+TRACE_ICON = {VERIFIED: "\U0001F7E2", LOCATED: "\U0001F7E1",
+              REVIEW: "\U0001F7E0"}
+TRACE_RANK = {VERIFIED: 0, LOCATED: 1, REVIEW: 2}
+
+# Words that make a passage about a drug a statement about a comparator,
+# in the three languages, on folded text.
+ROLE_CUE = re.compile(
+    r"\bcomparators?\b|\bcompar(?:ed|ing|ison)\b|\bversus\b|"
+    r"\bdisplaced?\b|\b(?:usual|routine|current)\s+(?:care|practice|"
+    r"treatment)\b|\bbest\s+supportive\s+care\b|\bvergleich|"
+    r"\bcontre\s+(?:placebo|le|la|l'|les)\b|"
+    r"\bvs\.?\s|\brelative\s+to\b|\bcomparison\s+(?:with|to)\b|"
+    r"\bcontrol\s+arm\b|\bestablished\s+(?:clinical\s+)?practice\b|"
+    r"\bstandard\s+(?:of\s+)?care\b|"
+    r"vergleichstherapie|\bgegenuber\b|\bim\s+vergleich\s+(?:zu|mit)\b|"
+    r"\bverglichen\s+mit\b|\bkontrollarm\b|\bvergleichsarm\b|"
+    r"\bcomparateurs?\b|\bpar\s+rapport\s+(?:a|au|aux)\b|"
+    r"\bcompare(?:e|s|es)?\s+(?:a|au|aux|avec)\b|"
+    r"\ben\s+comparaison\b|\bcomparativement\b|\bbras\s+(?:controle|"
+    r"comparateur)\b")
+
+# Numbered headings as they survive PDF text extraction, where the line
+# breaks are gone: "06 COMPARATEURS CLINIQUEMENT PERTINENTS 06.1
+# Médicaments Les comparateurs ...", "2.1.2 Zweckmäßige Vergleichstherapie
+# Die ...". A title runs until a word that starts the next sentence.
+HEAD_NUM = re.compile(r"(?<![\w,.])(\d{1,2}(?:\.\d{1,2}){1,3}|\d{2})\.?\s+"
+                      r"(?=[A-ZÀ-Ý])")
+HEAD_STOP = {"Les", "Le", "La", "L", "Un", "Une", "Des", "Du", "De", "Dans",
+             "Pour", "Par", "Sur", "Sans", "Avec", "Au", "Aux", "Ce", "Cette",
+             "Ces", "Il", "Elle", "Ils", "Elles", "Selon", "Conclusion",
+             "Die", "Der", "Das", "Den", "Dem", "Ein", "Eine", "Es", "Im",
+             "Mit", "Für", "Bei", "Nach", "Zur", "Zum", "Als", "Auf", "Aus",
+             "Von", "Vom", "Wie", "Sie", "Er", "Gemäß", "Fazit",
+             "The", "A", "An", "For", "With", "Of", "This", "These", "It",
+             "Table", "Tableau", "Tabelle", "Figure", "Source"}
+CONCLUSION = re.compile(r"\b(?:Conclusions?|Fazit)\b")
+
+
+def _headings(text):
+    """(start, label) for each numbered heading in a page's text."""
+    text = str(text or "")
+    for match in HEAD_NUM.finditer(text):
+        number = match.group(1)
+        words = []
+        for token in text[match.end():match.end() + 160].split():
+            if not words:
+                words.append(token.rstrip(",.;:"))
+                if token[-1:] in ",.;:":
+                    break
+                continue
+            if token[:1].isdigit() or token in HEAD_STOP or len(words) >= 7:
+                break
+            if "." not in number and not token.isupper():
+                break
+            words.append(token.rstrip(",.;:"))
+            if token[-1:] in ",.;:":
+                break
+        if "." not in number and not (words and words[0].isupper()
+                                      and len(words[0]) > 2):
+            continue
+        yield match.start(), f"{number} {' '.join(words)}".strip()
+
+
+def section_before(text, at):
+    """The last numbered heading before position `at` of a page's text,
+    with "Conclusion" added when the passage sits in that heading's
+    concluding paragraph."""
+    text = str(text or "")
+    at = max(0, min(at, len(text)))
+    found, where = "", 0
+    for start, label in _headings(text):
+        if start >= at:
+            break
+        found, where = label, start
+    if found and CONCLUSION.search(text[where + len(found):at]):
+        found += " — Conclusion"
+    return found
+
+
+def doc_kind(url):
+    """What kind of document a link is, from its address.
+
+    Comparators are read from clinical opinions and resolutions; an
+    economic opinion or a committee transcript naming the same drug is a
+    different document making a different claim, and is labelled as such
+    rather than merged in."""
+    u = str(url or "").lower().split("#")[0]
+    if not u:
+        return ""
+    if "has-sante.fr" in u:
+        if re.search(r"ceesp|efficien|economi|_ae_|avis_eco", u):
+            return "HAS economic opinion"
+        if "transcri" in u:
+            return "HAS committee transcript"
+        if "synthese" in u:
+            return "HAS opinion summary"
+        if re.search(r"avis|evamed|/ct-?\d", u):
+            return "HAS clinical opinion (avis)"
+        return "HAS document"
+    if "g-ba.de" in u:
+        if "_trg" in u or "tragende" in u:
+            return "G-BA reasons (Tragende Gründe)"
+        if "zd_" in u or "zusammenfassende" in u:
+            return "G-BA summary documentation"
+        if "am-rl" in u or "beschluss" in u:
+            return ("G-BA resolution (English)" if u.endswith("_en.pdf")
+                    else "G-BA resolution")
+        if "bewertungsverfahren" in u:
+            return "G-BA procedure page"
+        return "G-BA document"
+    if "nice.org.uk" in u:
+        if "committee-papers" in u or "/documents/" in u:
+            return "NICE committee papers"
+        if "/chapter/" in u:
+            return "NICE guidance"
+        if "/resources/" in u:
+            return "NICE guidance PDF"
+        return "NICE guidance page"
+    return "document"
+
+
+WRONG_KIND = {"HAS economic opinion", "HAS committee transcript",
+              "NICE committee papers"}
+
+
+def _norm(text):
+    """Text as compared for quote verification: accents folded, quotes,
+    dashes and soft hyphens unified, line-break hyphenation rejoined and
+    whitespace collapsed."""
+    t = _fold(text).replace("­", "")
+    t = re.sub(r"[‘’‚‛′`´]", "'", t)
+    t = re.sub(r"[“”„«»]", '"', t)
+    t = re.sub(r"[‐-―−]", "-", t)
+    t = re.sub(r"(\w)-\s+(\w)", r"\1\2", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _bare(passage):
+    """The quotation without any note the platform put in front of it."""
+    return re.sub(r"^\s*\[[^\]]*\]\s*", "", str(passage or "")).strip()
+
+
+def quote_on_page(quote, page_text):
+    """Share of the quotation found word for word in the page text: 1.0
+    when it is there whole, or every part of it between ellipses is."""
+    q, p = _norm(_bare(quote)), _norm(page_text)
+    if not q or not p:
+        return 0.0
+    if q in p:
+        return 1.0
+    parts = [x.strip(" .,;:") for x in re.split(r"\s*(?:\.\.\.|…)\s*", q)]
+    parts = [x for x in parts if len(x) >= 20]
+    if parts and all(x in p for x in parts):
+        return 1.0
+    words = q.split()
+    best, start = 0, 0
+    for end in range(1, len(words) + 1):
+        while start < end and " ".join(words[start:end]) not in p:
+            start += 1
+        best = max(best, end - start)
+    return best / len(words)
+
+
+def _names_comparator(text, comparator):
+    """True when the text names at least one drug of the comparator, by
+    word stem, so Letrozol and létrozole both name Letrozole."""
+    folded = _fold(text)
+    stems = {w[:6] for w in re.findall(r"[a-zß]{5,}", _fold(comparator))
+             if w not in {"alone", "monotherapy", "inhibitor", "inhibitors",
+                          "therapy", "chemotherapy", "treatment"}}
+    if not stems:
+        return True
+    return any(stem in folded for stem in stems)
+
+
+def trace_source(source, index=None, value="", field="comparator"):
+    """Grade one citation and repair what can be repaired in place: the
+    link loses its #page anchor unless the page was confirmed, the section
+    is filled from the page when the extraction did not carry one, and a
+    page the document does not have is removed rather than shown.
+
+    Returns (status, why). Sets source["trace"], source["trace_why"] and
+    source["document"]."""
+    url = str(source.get("url") or "")
+    base = url.split("#")[0]
+    page = source.get("page")
+    passage = str(source.get("passage") or "")
+    quote = _bare(passage)
+    kind = doc_kind(base)
+    source["document"] = kind
+
+    def done(status, why):
+        source["trace"], source["trace_why"] = status, why
+        if status != VERIFIED:
+            # An unconfirmed page is neither linked to nor shown as a
+            # citation: the link opens the document, and the page the
+            # extraction claimed is kept only to explain the grade.
+            if "#page=" in str(source.get("url") or ""):
+                source["url"] = base
+            if source.get("page") not in (None, ""):
+                source["page_claimed"] = source.get("page")
+                source["page"] = None
+        return status, why
+
+    if not base:
+        return done(REVIEW, "no source document identified")
+    try:
+        page = int(page) if page not in (None, "") else None
+    except (TypeError, ValueError):
+        page = None
+    if page is not None and page < 1:
+        source["page"] = None
+        return done(REVIEW, "invalid page number")
+    count = PAGE_COUNTS.get(_doc_key(base))
+    if page is not None and count and page > count:
+        source["page"] = None
+        return done(REVIEW, f"page {page} exceeds the document's "
+                            f"{count} pages")
+    if field == "comparator" and kind in WRONG_KIND:
+        return done(REVIEW, f"from the {kind}, not the clinical opinion "
+                            "or resolution")
+    if not quote:
+        reason = str(source.get("reason") or "").strip()
+        return done(LOCATED, "document linked; supporting passage not "
+                             "extracted" + (f" ({reason})" if reason
+                                            and "not extracted" not in reason
+                                            else ""))
+
+    context = quote
+    if "nice.org.uk" in base:
+        # NICE quotations are sentences the extraction read from this
+        # chapter, stored with their section; the chapter text is not
+        # deployed, so the section is the unit of verification.
+        if not source.get("section"):
+            return done(LOCATED, "quotation from the linked guidance, "
+                                 "section not recorded")
+        where = f"section {source.get('section')}"
+    else:
+        entry = None
+        for candidate in (index or {}).get(str(source.get("id")), []):
+            if len(candidate) > 4 and not candidate[4]:
+                continue
+            if _doc_key(candidate[2]) != _doc_key(base):
+                continue
+            if page is not None and str(candidate[0]) != str(page):
+                continue
+            if quote_on_page(quote, candidate[3]) >= 0.9:
+                entry = candidate
+                break
+        if entry is None:
+            if passage.startswith("[Not located"):
+                return done(LOCATED, "document linked; quotation not found "
+                                     "in it, so it is not cited to a page")
+            if page is not None:
+                return done(LOCATED, f"page {page} not confirmed in the "
+                                     "indexed text of this document")
+            return done(LOCATED, "document linked; quotation not confirmed "
+                                 "in its indexed pages")
+        text = str(entry[3] or "")
+        at = _norm(text).find(_norm(quote)[:60])
+        # A designated zVT is a list under its heading - "Zweckmäßige
+        # Vergleichstherapie: A oder B oder ..." - that can run several
+        # hundred characters past the heading; prose states a role in the
+        # same or the next sentence.
+        before = 900 if source.get("basis") == "designated (zVT)" else 250
+        context = text[max(0, at - before): at + len(quote) + 120] \
+            if at >= 0 else text
+        if page is None:
+            try:
+                page = int(entry[0])
+                source["page"] = page
+            except (TypeError, ValueError):
+                page = None
+        if not source.get("section"):
+            label = entry[5] if len(entry) > 5 and entry[5] else ""
+            source["section"] = label or section_before(
+                text, at if at >= 0 else len(text))
+        if page is not None:
+            source["url"] = f"{base}#page={page}"
+            url = source["url"]
+        where = f"page {page}" if page is not None else "the document"
+    if field == "comparator":
+        if value and not _names_comparator(quote, value):
+            return done(REVIEW, "the passage does not name this comparator")
+        if not ROLE_CUE.search(_fold(context)):
+            return done(REVIEW, "the passage names the drug but does not "
+                                "state it as the comparator")
+    return done(VERIFIED, f"quotation confirmed on {where}")
+
+
+def trace_rows(rows, index=None, field="comparator"):
+    """trace_source for every citation of every row, best first, and the
+    row's own status taken from its best citation."""
+    for row in rows or []:
+        value = row.get(field, "")
+        for source in row.get("sources") or []:
+            trace_source(source, index, value, field)
+        row["sources"] = sorted(
+            row.get("sources") or [],
+            key=lambda c: (TRACE_RANK.get(c.get("trace"), 3),
+                           c.get("page") is None, -(c.get("match") or 0)))
+        best = (row["sources"] or [{}])[0]
+        row["trace"] = best.get("trace", REVIEW)
+        row["page_cited"] = any(c.get("trace") == VERIFIED and c.get("page")
+                                for c in row["sources"])
+    return rows
+
+
+def trace_label(status):
+    return f"{TRACE_ICON.get(status, '')} {status}".strip() if status else ""
 
 
 def document_urls(gba_top, passages, has_docs=None):
@@ -767,6 +1109,19 @@ def _fold(text):
     import unicodedata
     flat = unicodedata.normalize("NFKD", str(text or "").lower())
     return "".join(c for c in flat if not unicodedata.combining(c))
+
+
+def _fold_with_map(text):
+    """_fold, plus for each folded character the position it came from in
+    the original, so a match on folded text can be quoted as written."""
+    import unicodedata
+    out, origin = [], []
+    for i, ch in enumerate(str(text or "")):
+        for c in unicodedata.normalize("NFKD", ch.lower()):
+            if not unicodedata.combining(c):
+                out.append(c)
+                origin.append(i)
+    return "".join(out), origin
 
 
 def _rx(*parts):
@@ -1462,11 +1817,20 @@ def has_ccp(index, appraisal_id):
         if len(entry) > 4 and not entry[4]:
             continue
         page, url, text = entry[0], entry[2], entry[3] if len(entry) > 3 else ""
-        folded = _fold(text)
+        if doc_kind(url) in WRONG_KIND:
+            continue
+        folded, origin = _fold_with_map(text)
+
+        def said(match):
+            # The page's own words, accents and capitals kept, for the
+            # quotation shown to a reader; matching ran on folded text.
+            start, end = origin[match.start()], origin[match.end() - 1] + 1
+            return " ".join(text[start:end].split())
+
         for match in CCP_RULED.finditer(folded):
             for name in _ccp_names(match.group(1)):
                 ruled.append({"comparator": name, "page": page, "url": url,
-                              "passage": " ".join(match.group(0).split())})
+                              "passage": said(match)})
         if CCP_NONE.search(folded):
             continue
         for match in CCP_LIST.finditer(folded):
@@ -1474,7 +1838,7 @@ def has_ccp(index, appraisal_id):
                 if any(name == r["comparator"] for r in ruled):
                     continue
                 named.append({"comparator": name, "page": page, "url": url,
-                              "passage": " ".join(match.group(0).split())})
+                              "passage": said(match)})
     seen, unique = set(), []
     for item in named:
         if item["comparator"] not in seen:
@@ -1746,6 +2110,8 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
             with_source(g_rows, "comparator_therapy", index=pages,
                         documents=docs, basis="designated (zVT)"),
             drug, top)
+        trace_rows(report["population"], pages, field="subgroup")
+        trace_rows(report["comparator_gba"], pages)
         report["outcomes_gba"] = gap_profile(g_rows)
         report["verdicts_gba"] = dict(
             Counter(g_rows.benefit_extent.dropna().astype(str)).most_common())
@@ -1758,12 +2124,14 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
             report["nice_ruled_out"] = ruled
         if pairs:
             report["comparator_nice"] = tally(pairs, drug, top)
+            trace_rows(report["comparator_nice"])
             report["nice_source"] = {
                 "from": "committee discussion",
                 "covered": covered, "of": int(len(n_rows))}
         else:
             report["comparator_nice"] = tally(
                 with_source(n_rows, "comparator", "url"), drug, top)
+            trace_rows(report["comparator_nice"])
             report["nice_source"] = {"from": "placeholder field",
                                      "covered": 0, "of": int(len(n_rows))}
         report["verdicts_nice"] = dict(
@@ -1806,8 +2174,9 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                 # index this is a no-op and HAS behaves as before; with it,
                 # the most accurate arm stops being the one that cannot
                 # show a reader where to look.
-                located = locate_page(has_pages, aid, comp,
-                                      prefer=link) if has_pages else None
+                located = locate_page(has_pages, aid, comp, prefer=link,
+                                      exclude=WRONG_KIND) \
+                    if has_pages else None
                 if located:
                     # The page and the quote come from the same document,
                     # always. The extraction's own quote was shown first
@@ -1835,6 +2204,7 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
             "covered": int(len(ids & set(comparators or {})))}
         if pairs:
             report["comparator_has"] = tally(pairs, drug, top)
+            trace_rows(report["comparator_has"], has_pages)
         if "ASMR_rating" in h_rows.columns:
             report["verdicts_has"] = dict(
                 Counter(h_rows.ASMR_rating.dropna().astype(str)

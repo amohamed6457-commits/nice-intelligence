@@ -211,9 +211,15 @@ def _read_one(job):
     """One PDF read in a worker process; never raises."""
     path, relevant, keep_all = job
     try:
-        return path, pages_of(path, relevant, keep_all), ""
+        found = pages_of(path, relevant, keep_all)
+        return path, (found, PAGE_TOTALS.pop(path, None)), ""
     except Exception as exc:
         return path, None, type(exc).__name__
+
+
+# Pages in each PDF read, so the app can reject a citation to a page the
+# document does not have. Filled by pages_of, read back in the same process.
+PAGE_TOTALS = {}
 
 
 def pages_of(path, relevant, keep_all=False):
@@ -221,6 +227,7 @@ def pages_of(path, relevant, keep_all=False):
     import pdfplumber
     out = []
     with pdfplumber.open(path) as book:
+        PAGE_TOTALS[path] = len(book.pages)
         for number, page in enumerate(book.pages, start=1):
             try:
                 text = page.extract_text() or ""
@@ -360,6 +367,7 @@ def main():
     print(f"{len(jobs):,} PDF(s) to read with {max(1, args.workers)} "
           "worker(s)")
     owner = dict(jobs)
+    page_counts = {}
     work = [(path, relevant, args.all_pages) for path, _ in jobs]
     if args.workers > 1 and len(work) > 1:
         import multiprocessing
@@ -375,10 +383,13 @@ def main():
         if error:
             log[f"unreadable_{error}"] += 1
             continue
+        found, total = found if isinstance(found, tuple) else (found, None)
+        url = own_url(path, aid, args.agency, docs, urls)
+        if url and total:
+            page_counts[url] = int(total)
         if not found:
             log["no_relevant_page"] += 1
             continue
-        url = own_url(path, aid, args.agency, docs, urls)
         log["pages_with_own_link" if url else "pages_link_unknown"] += \
             len(found)
         name = os.path.basename(path)
@@ -405,11 +416,19 @@ def main():
             print(f"Could not read the existing {args.out} ({exc}); "
                   "nothing written.")
             return 1
+        earlier_counts = previous.pop("__pages__", {}) or {}
         kept = {k: v for k, v in previous.items() if _norm(k) not in only}
         print(f"kept {len(kept):,} appraisals from the existing index, "
               f"replaced {len(previous) - len(kept):,}")
         kept.update(index)
         index = kept
+        page_counts = {**earlier_counts, **page_counts}
+
+    # Page counts ride in the same file under a key no appraisal can have.
+    # Loaders that predate it skip it: its value is not a list of pages.
+    index = dict(index)
+    if page_counts:
+        index["__pages__"] = page_counts
 
     # Gzipped by default. The index is one large JSON blob of French prose
     # that git cannot delta between versions, so every push would carry
@@ -424,9 +443,11 @@ def main():
             json.dump(index, fh, ensure_ascii=False)
     size = os.path.getsize(args.out) / 1_048_576
 
-    pages = sum(len(v) for v in index.values())
-    print(f"\n{pages:,} pages across {len(index):,} appraisals "
-          f"-> {args.out} ({size:.1f} MB)")
+    appraisals = {k: v for k, v in index.items() if k != "__pages__"}
+    pages = sum(len(v) for v in appraisals.values())
+    print(f"\n{pages:,} pages across {len(appraisals):,} appraisals "
+          f"-> {args.out} ({size:.1f} MB); page counts for "
+          f"{len(page_counts):,} documents")
     for key, count in log.most_common():
         print(f"  {key:28} {count:6}")
     if log["no_identifier_in_filename"]:

@@ -5,7 +5,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14e"
+PANEL_BUILD = "2026-12-14f"
 
 try:
     import translate_live
@@ -91,6 +91,54 @@ def seed_from(results, query):
     return drug, condition
 
 
+TRACE_HELP = ("Verified passage: the quotation was found on the cited page "
+              "(or NICE section) of the linked document and states the "
+              "comparator's role. Source located: the document is linked "
+              "but the exact passage could not be confirmed in it. Requires "
+              "review: the evidence could not be matched to the finding.")
+
+
+def _verified(source):
+    """A citation's page may be shown only once the passage is confirmed
+    on it. Sources from a simulator without grading keep their page."""
+    trace = (source or {}).get("trace")
+    return trace is None or trace == getattr(sim, "VERIFIED", trace)
+
+
+def _grade(source):
+    trace = (source or {}).get("trace")
+    if not trace or not hasattr(sim, "trace_label"):
+        return ""
+    return sim.trace_label(trace)
+
+
+def _trace_counts(report):
+    """How many citations behind the tables reached each level."""
+    counts = {}
+    for field in ("population", "comparator_gba", "comparator_has",
+                  "comparator_nice"):
+        for row in report.get(field) or []:
+            if row.get("self"):
+                continue
+            for source in row.get("sources") or []:
+                trace = source.get("trace")
+                if trace:
+                    counts[trace] = counts.get(trace, 0) + 1
+    return counts
+
+
+def _render_trace_legend(st, report):
+    counts = _trace_counts(report)
+    if not counts or not hasattr(sim, "trace_label"):
+        return
+    order = [getattr(sim, n) for n in ("VERIFIED", "LOCATED", "REVIEW")]
+    tally = " · ".join(f"{sim.trace_label(level)} {counts.get(level, 0)}"
+                       for level in order)
+    st.caption(f"Citations behind these tables: {tally}. " + TRACE_HELP
+               + " Pages are shown and linked only for verified passages; "
+                 "otherwise the link opens the original document.")
+
+
 def _cited(rows, field, label, page_only=False):
     """One row per distinct value, carrying the appraisals it came from and
     a link to the first of them."""
@@ -102,7 +150,7 @@ def _cited(rows, field, label, page_only=False):
         live = kept
     if not live:
         return None, 0, hidden
-    ids, links, pages, found = [], [], [], []
+    ids, links, pages, found, grades = [], [], [], [], []
     for r in live:
         sources = r.get("sources") or []
         names = [s["id"] for s in sources if s.get("id")]
@@ -111,14 +159,16 @@ def _cited(rows, field, label, page_only=False):
         ids.append(shown + (f" +{extra}" if extra > 0 else ""))
         first = next((s for s in sources if s.get("url")), {})
         links.append(first.get("url", ""))
-        pages.append(first.get("page"))
+        pages.append(first.get("page") if _verified(first) else None)
         found.append(first.get("passage", "")
                      or (f"— {first.get('reason')}" if first.get("reason")
                          else ""))
+        grades.append(_grade(first))
     frame = pd.DataFrame({
         label: [r[field] for r in live],
         "Times": [r["n"] for r in live],
         "Appraisals": ids,
+        "Traceability": grades,
         "Page": pages,
         "On that page": found,
         "Source": links,
@@ -127,17 +177,29 @@ def _cited(rows, field, label, page_only=False):
     return frame, ignored, hidden
 
 
+def _with_english(frame):
+    """A copy with "In English" beside "On that page", for translating
+    while the passage itself stays in the original language."""
+    out = frame.copy()
+    if "On that page" in out.columns:
+        at = list(out.columns).index("On that page") + 1
+        out.insert(at, "In English", out["On that page"])
+    return out
+
+
 def _source_config(st, label):
     return {
         label: st.column_config.TextColumn(width="large"),
         "Times": st.column_config.NumberColumn(width="small"),
         "Appraisals": st.column_config.TextColumn(
             width="small", help="The appraisals this came from."),
+        "Traceability": st.column_config.TextColumn(
+            width="small", help=TRACE_HELP),
         "Page": st.column_config.NumberColumn(
             width="small", format="%d",
-            help="The page of the resolution PDF where this was located. "
-                 "Blank means it could not be located, and the link opens "
-                 "the document at the start."),
+            help="The page of the linked document where the quotation was "
+                 "confirmed. Blank means it could not be confirmed, and the "
+                 "link opens the document at the start."),
         "On that page": st.column_config.TextColumn(
             width="large",
             help="What the PDF says at that page. The database and the PDF "
@@ -150,9 +212,14 @@ def _source_config(st, label):
                  "appraisal; 'not in extracted passages' means the "
                  "comparator is stated somewhere the extraction did not "
                  "reach, usually the Tragende Grunde."),
+        "In English": st.column_config.TextColumn(
+            width="large", help="Translation of the passage to its left, "
+                                "which stays as the document words it."),
         "Source": st.column_config.LinkColumn(
             "Source", display_text="open",
-            help="Opens the source for the first appraisal listed."),
+            help="Opens the source for the first appraisal listed: at the "
+                 "cited page when the passage is verified, otherwise the "
+                 "document itself."),
     }
 
 
@@ -387,7 +454,7 @@ def _population_detail(st, rows, event, data, page_only):
         record = found.get(aid)
         source = next((s for s in sources
                        if str(s.get("id")).strip().upper() == aid), {})
-        page = source.get("page")
+        page = source.get("page") if _verified(source) else None
         table.append({
             "Appraisal": aid,
             "Product": " ".join(sim.BOILER.sub(
@@ -397,7 +464,10 @@ def _population_detail(st, rows, event, data, page_only):
             if record is not None else "",
             "Added benefit": str(record.get("benefit_extent", ""))
             if record is not None else "",
+            "Traceability": _grade(source),
             "Page": f"page {int(page)}" if page else "",
+            "Section": str(source.get("section") or ""),
+            "Passage": str(source.get("passage") or ""),
             "Source": source.get("url", ""),
         })
     st.dataframe(
@@ -518,8 +588,12 @@ def _row_sources(st, rows, event, label, page_only, data, field):
         # from the NICE store left both of them blank.
         basis = detail.get("basis") or source.get("basis") or {
             "G-BA": "designated (zVT)"}.get(agency, "")
-        where = _where_text(source, detail, basis, agency)
-        says = (detail.get("quote") or source.get("passage", "")
+        shown_source = source if _verified(source) else dict(source,
+                                                               page=None)
+        where = _where_text(shown_source, detail, basis, agency)
+        # The citation's own passage first: it is what the grade was given
+        # on. The NICE store quote is the same sentence when it exists.
+        says = (source.get("passage", "") or detail.get("quote")
                 or source.get("reason", ""))
         table.append({
             "Appraisal": aid,
@@ -533,8 +607,11 @@ def _row_sources(st, rows, event, label, page_only, data, field):
             "Comparator role": sim.comparator_role(basis, comparator)
             if hasattr(sim, "comparator_role") else "",
             "Basis": basis,
+            "Traceability": _grade(source),
+            "Document": str(source.get("document") or ""),
             "Where it says so": where,
             "What it says": says,
+            "Traceability note": str(source.get("trace_why") or ""),
             "Source": source.get("url", ""),
         })
 
@@ -544,15 +621,27 @@ def _row_sources(st, rows, event, label, page_only, data, field):
     mapping = _englished(st, [frame_out], ["Indication", "What it says"],
                          note, agency)
     if mapping:
+        # The quotation stays in the agency's own words; English sits
+        # beside it, never in its place.
+        at = list(frame_out.columns).index("What it says") + 1
+        frame_out.insert(at, "In English", frame_out["What it says"])
         frame_out = translate_live.apply_to(
-            frame_out, ["Indication", "What it says"], mapping)
+            frame_out, ["Indication", "In English"], mapping)
     st.dataframe(
         frame_out, hide_index=True, width="stretch",
         column_config={
             "Source": st.column_config.LinkColumn("Source",
                                                   display_text="Open \u2197"),
-            "What it says": st.column_config.TextColumn("What it says",
-                                                        width="large"),
+            "What it says": st.column_config.TextColumn(
+                "What it says", width="large",
+                help="The passage as the document words it, in its "
+                     "original language."),
+            "In English": st.column_config.TextColumn("In English",
+                                                      width="large"),
+            "Traceability": st.column_config.TextColumn(
+                "Traceability", width="small", help=TRACE_HELP),
+            "Traceability note": st.column_config.TextColumn(
+                "Traceability note", width="medium"),
             "Indication": st.column_config.TextColumn("Indication",
                                                       width="medium"),
             "Comparator role": st.column_config.TextColumn(
@@ -586,14 +675,18 @@ def _every_source(st, rows, title):
         for source in row.get("sources") or []:
             aid, url = source.get("id"), source.get("url")
             if aid and url and aid not in seen:
-                seen[aid] = (url, source.get("page"))
+                page = source.get("page") if _verified(source) else None
+                seen[aid] = (url, page, _grade(source),
+                             str(source.get("document") or ""))
     if len(seen) < 2:
         return
     with st.expander(f"Every source document behind this table "
                      f"({len(seen)})", expanded=False):
-        for aid, (url, page) in sorted(seen.items()):
+        for aid, (url, page, grade, kind) in sorted(seen.items()):
             where = f" — page {int(page)}" if page else ""
-            st.markdown(f"- [{aid}]({url}){where}")
+            what = f" ({kind})" if kind else ""
+            mark = f" {grade}" if grade else ""
+            st.markdown(f"- [{aid}]({url}){what}{where}{mark}")
 
 
 
@@ -662,10 +755,9 @@ def _render_divergence(st, report, data, mapping=None):
         st.warning("divergence.py is not deployed beside app3.py, so this "
                    f"section cannot be built (panel build {PANEL_BUILD}).")
         return
-    if str(getattr(divergence, "DIVERGENCE_BUILD", "")) < "2026-12-14c":
-        st.warning("divergence.py is an older build than this panel: "
-                   "combinations may be split into single drugs and "
-                   "letrozole may be missing. Push divergence.py.")
+    if str(getattr(divergence, "DIVERGENCE_BUILD", "")) < "2026-12-14d":
+        st.warning("divergence.py is an older build than this panel: its "
+                   "rows carry no traceability grade. Push divergence.py.")
     try:
         frame, summary = divergence.build(report, data)
     except Exception as exc:
@@ -705,8 +797,10 @@ def _render_divergence(st, report, data, mapping=None):
                    "disagreement, and are excluded from the table.")
 
     display = frame
-    if mapping:
-        display = translate_live.apply_to(display, ["As written"], mapping)
+    if mapping and "As written" in frame.columns:
+        display = frame.copy()
+        display["In English"] = display["As written"]
+        display = translate_live.apply_to(display, ["In English"], mapping)
     st.dataframe(
         display, hide_index=True, width="stretch", height=320,
         column_config={
@@ -719,6 +813,9 @@ def _render_divergence(st, report, data, mapping=None):
             "As written": st.column_config.TextColumn(
                 width="large",
                 help="The comparator as one agency actually worded it."),
+            "Traceability": st.column_config.TextColumn(
+                width="small", help=TRACE_HELP),
+            "In English": st.column_config.TextColumn(width="large"),
             "Source": st.column_config.LinkColumn("Source",
                                                   display_text="open"),
         })
@@ -996,12 +1093,11 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         return
 
     page_only = st.checkbox(
-        "Only show rows cited to a page in the PDF",
+        "Only show rows with a verified passage",
         key=f"w_{key}_page_only",
-        help="47% of G-BA rows can be located on a specific page. The rest "
-             "link to the resolution PDF but without a page, usually because "
-             "the comparator is a physician's-discretion wording stated in "
-             "the Tragende Gründe rather than in the extracted passages.")
+        help="Rows whose quotation was confirmed on a page of the linked "
+             "document. The rest link to the document without a page.")
+    _render_trace_legend(st, report)
 
     pop_frame = pop_hidden = None
     if report.get("population"):
@@ -1063,8 +1159,8 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             st.caption(f"{pop_hidden} row(s) hidden — no page citation.")
         if pop_frame is not None:
             shown = (translate_live.apply_to(
-                pop_frame, ["Patient subgroup", "On that page"], mapping)
-                if mapping else pop_frame)
+                _with_english(pop_frame), ["Patient subgroup", "In English"],
+                mapping) if mapping else pop_frame)
             config = _source_config(st, "Patient subgroup")
             # A G-BA subgroup is a full sentence - "Erwachsene mit
             # mittelschwerer bis schwerer Plaque-Psoriasis, die für eine
@@ -1092,8 +1188,9 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         shown_any = True
         st.markdown(f"**{title}**")
         own = mappings.get(field)
-        display = (translate_live.apply_to(frame, [label, "On that page"],
-                                           own) if own else frame)
+        display = (translate_live.apply_to(_with_english(frame),
+                                           [label, "In English"], own)
+                   if own else frame)
         chosen = st.dataframe(
             display, hide_index=True, width="stretch",
             column_config=_source_config(st, label),

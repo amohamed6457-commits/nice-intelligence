@@ -405,7 +405,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-14a"
+BATCH_BUILD = "2026-12-14b"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -424,7 +424,31 @@ SHEET_COLUMNS = ["#", "Agency", "Appraisal ID", "Product",
                  "Quote supporting the comparator",
                  "Screening decision", "Notes"]
 
-TRACE_COLUMNS = ["From your row", "Asked as"]
+# After the sheet's own columns, so a result still pastes into the
+# screening workbook without re-ordering: the evidence grade and its reason.
+TRACE_COLUMNS = ["Traceability", "Traceability note", "From your row",
+                 "Asked as"]
+
+
+def _graded(traces):
+    """(label, note) for an appraisal row from its citations' grades: the
+    weakest grade stands for the row, because one unmatched comparator is
+    enough to send it to a reviewer."""
+    traces = [(t, w) for t, w in traces if t]
+    if not traces or not hasattr(sim, "trace_label"):
+        return "", ""
+    levels = [t for t, _ in traces]
+    if sim.REVIEW in levels:
+        level = sim.REVIEW
+    elif all(t == sim.VERIFIED for t in levels):
+        level = sim.VERIFIED
+    else:
+        level = sim.LOCATED
+    notes = []
+    for t, why in traces:
+        if t == level and why and why not in notes:
+            notes.append(why)
+    return sim.trace_label(level), "; ".join(notes[:2])
 
 # The same options the screening workbooks offer, so a decision made here
 # and one made there are the same value and reconcile without mapping.
@@ -694,6 +718,8 @@ REVIEW_REASONS = [
     ("a trial comparator, not one the agency required",
      lambda r: "trial section" in str(r.get(
          "Basis (scope / clinical / economic)", "")).lower()),
+    ("the supporting evidence could not be matched to the comparator",
+     lambda r: "Requires review" in str(r.get("Traceability", ""))),
 ]
 
 
@@ -820,7 +846,9 @@ def _by_appraisal(report, keep_ids=None):
                 bucket = found.setdefault((agency, norm), {
                     "agency": agency, "id": aid, "url": "",
                     "comparators": [], "basis": [], "where": [],
-                    "quotes": []})
+                    "quotes": [], "traces": []})
+                bucket["traces"].append((source.get("trace"),
+                                         source.get("trace_why")))
                 bucket["url"] = bucket["url"] or _clean(source.get("url"))
                 bucket["comparators"].append(name)
                 for store, value in (("basis", basis), ("where", where)):
@@ -845,7 +873,16 @@ def direct_entry(data, merged, agency, row):
     url = _clean(row.get("resolution_source_url")
                  or row.get("official_source_url") or "")
     bucket = {"agency": agency, "id": aid, "url": url, "comparators": [],
-              "basis": [], "where": [], "quotes": []}
+              "basis": [], "where": [], "quotes": [], "traces": []}
+
+    def grade(source, index, name):
+        # The same grading the panel applies, so a named appraisal and a
+        # searched one carry the same verdict on the same evidence.
+        if hasattr(sim, "trace_source"):
+            sim.trace_source(source, index, name)
+            bucket["traces"].append((source.get("trace"),
+                                     source.get("trace_why")))
+        return source
 
     if agency == "G-BA":
         text = _clean(row.get("comparator_therapy"))
@@ -854,11 +891,15 @@ def direct_entry(data, merged, agency, row):
             bucket["basis"].append("designated (zVT)")
             located = sim.locate_page(data.get("gba_pages") or {}, aid,
                                       text) or {}
-            page = located.get("page")
+            cited = grade({"id": aid, "url": located.get("url") or url,
+                           "page": located.get("page"),
+                           "passage": located.get("passage", "")},
+                          data.get("gba_pages") or {}, text)
+            page = cited.get("page")
             bucket["where"].append(
                 f"page {int(page)}" if page
                 else "zVT section of the resolution")
-            bucket["url"] = located.get("url") or bucket["url"]
+            bucket["url"] = cited.get("url") or bucket["url"]
             quote = _clean(located.get("passage"), 300)
             if quote:
                 bucket["quotes"].append(quote)
@@ -872,6 +913,10 @@ def direct_entry(data, merged, agency, row):
             if quote:
                 bucket["quotes"].append(quote)
             bucket["where"].append("SMR/ASMR conclusion")
+            grade({"id": aid, "url": url,
+                   "passage": ("[Not located in the linked document] "
+                               + quote) if quote else ""},
+                  data.get("has_pages") or {}, name)
     else:
         for item in ((data.get("nice_extracted") or {}).get(norm)
                      or (data.get("nice_extracted") or {}).get(aid) or []):
@@ -887,6 +932,9 @@ def direct_entry(data, merged, agency, row):
             if quote:
                 bucket["quotes"].append(quote)
             bucket["url"] = bucket["url"] or _clean(item.get("url"))
+            grade({"id": aid, "url": _clean(item.get("url")) or url,
+                   "section": _clean(item.get("section")),
+                   "passage": _clean(item.get("quote"))}, None, name)
 
     bucket["comparators"] = dedupe(bucket["comparators"])
     bucket["where"] = bucket["where"][:3]
@@ -1179,6 +1227,8 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                     "\n".join(item["quotes"][:2]),
                 "Screening decision": decision,
                 "Notes": note[:500],
+                "Traceability": _graded(item.get("traces") or [])[0],
+                "Traceability note": _graded(item.get("traces") or [])[1],
                 "From your row": line,
                 "Asked as": asked,
             })
@@ -1774,7 +1824,15 @@ def to_workbook(result):
         import datetime
         about = [("Exported", datetime.date.today().isoformat()),
                  ("Notice", sim.evidence_notice()
-                  if hasattr(sim, "evidence_notice") else "")]
+                  if hasattr(sim, "evidence_notice") else ""),
+                 ("Traceability",
+                  "Verified passage: the quotation was found on the cited "
+                  "page (or NICE section) of the linked document and states "
+                  "the comparator's role. Source located: the document is "
+                  "linked but the passage could not be confirmed in it. "
+                  "Requires review: the evidence could not be matched to "
+                  "the finding. A row takes the weakest grade among its "
+                  "comparators.")]
         for name, value in (result.get("settings") or {}).items():
             if value not in (None, "", [], {}):
                 about.append((f"Search: {name}", str(value)))

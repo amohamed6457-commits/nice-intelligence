@@ -6,7 +6,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-DIVERGENCE_BUILD = "2026-12-14c"
+DIVERGENCE_BUILD = "2026-12-14d"
 
 AGENCIES = ["G-BA", "HAS", "NICE"]
 FIELD_FOR = {"G-BA": "comparator_gba", "HAS": "comparator_has",
@@ -207,6 +207,12 @@ def labels_for(text, known):
     return []
 
 
+def _rank(source):
+    """Order of preference between citations: verified, located, review."""
+    ranks = getattr(sim, "TRACE_RANK", {})
+    return ranks.get((source or {}).get("trace"), 3)
+
+
 def build(report, data, min_rows=1):
     """A row per comparator, a column per agency, counting the appraisals
     in the current result set that demanded it."""
@@ -264,7 +270,9 @@ def build(report, data, min_rows=1):
                 slot["examples"].setdefault(agency, text)
                 first = next((s for s in entry.get("sources") or []
                               if s.get("url")), None)
-                if first and agency not in slot["sources"]:
+                current = slot["sources"].get(agency)
+                if first and (current is None
+                              or _rank(first) < _rank(current)):
                     slot["sources"][agency] = first
     if not rows:
         return pd.DataFrame(), {}
@@ -310,8 +318,14 @@ def build(report, data, min_rows=1):
         if slot["conditional"]:
             row["Divergence"] += ("; conditional in "
                                   + ", ".join(sorted(slot["conditional"])))
-        source = next((slot["sources"][a] for a in demanded
-                       if a in slot["sources"]), None)
+        # The best-evidenced agency's citation, not merely the first
+        # agency's: a verified G-BA passage is shown before an unconfirmed
+        # HAS quote for the same comparator.
+        cited = [slot["sources"][a] for a in demanded if a in slot["sources"]]
+        source = min(cited, key=_rank) if cited else None
+        row["Traceability"] = (sim.trace_label(source.get("trace"))
+                               if source and hasattr(sim, "trace_label")
+                               else "")
         row["Source"] = (source or {}).get("url", "")
         row["As written"] = next((slot["examples"][a] for a in demanded
                                   if a in slot["examples"]), "")
