@@ -5,7 +5,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14c"
+PANEL_BUILD = "2026-12-14d"
 
 try:
     import translate_live
@@ -263,7 +263,7 @@ def _latest_banner(st, report, data):
         if product:
             head += f" · {product}"
         text = "; ".join(latest["comparators"][:4]) if latest["comparators"] \
-            else "_no comparator recorded_"
+            else "_no comparator identified in extracted data_"
         if latest["comparators"]:
             text = _banner_english(st, agency, text)
         link = (f"  [open \u2197]({latest['url']})" if latest["url"] else "")
@@ -415,6 +415,7 @@ WHERE_FALLBACK = {
     "clinical (trial section)": "clinical section",
     "designated (zVT)": "zVT section of the resolution",
     "trial": "the trial's control arm, not the committee's choice",
+    "committee": "the committee's own conclusion on the comparator",
     "agency (CCP)": "the avis's clinically relevant comparators section",
 }
 
@@ -529,6 +530,8 @@ def _row_sources(st, rows, event, label, page_only, data, field):
             not None else "",
             decision_label: str(record.get(decision_col, "")) if record is
             not None else "",
+            "Comparator role": sim.comparator_role(basis, comparator)
+            if hasattr(sim, "comparator_role") else "",
             "Basis": basis,
             "Where it says so": where,
             "What it says": says,
@@ -552,10 +555,17 @@ def _row_sources(st, rows, event, label, page_only, data, field):
                                                         width="large"),
             "Indication": st.column_config.TextColumn("Indication",
                                                       width="medium"),
+            "Comparator role": st.column_config.TextColumn(
+                "Comparator role", width="medium",
+                help="Agency-designated (zVT, HAS clinically relevant "
+                     "comparators, ASMR, NICE scope), clinical trial "
+                     "comparator, economic model comparator, or "
+                     "Unclassified where the extraction did not record "
+                     "which. Comparators an agency ruled out are listed "
+                     "above the results, not here."),
             "Basis": st.column_config.TextColumn(
-                "Basis", help="Whether the agency designated this comparator "
-                              "in scope, saw trial evidence against it, or "
-                              "modelled against it."),
+                "Basis", help="Where the extraction read it: the raw value "
+                              "the role is derived from."),
         })
     missing = int(row.get("appraisals", len(table))) - len(table)
     if missing > 0:
@@ -652,7 +662,7 @@ def _render_divergence(st, report, data, mapping=None):
         st.warning("divergence.py is not deployed beside app3.py, so this "
                    f"section cannot be built (panel build {PANEL_BUILD}).")
         return
-    if str(getattr(divergence, "DIVERGENCE_BUILD", "")) < "2026-12-14b":
+    if str(getattr(divergence, "DIVERGENCE_BUILD", "")) < "2026-12-14c":
         st.warning("divergence.py is an older build than this panel: "
                    "combinations may be split into single drugs and "
                    "letrozole may be missing. Push divergence.py.")
@@ -667,14 +677,25 @@ def _render_divergence(st, report, data, mapping=None):
                    "drug or a recognised concept, so there is nothing to "
                    f"compare (build {PANEL_BUILD}).")
         return
+    present = summary.get("agencies") or []
+    informative = summary.get("informative") or []
+    silent = summary.get("silent") or []
+    st.caption(f"{len(informative)} of {len(present)} agencies with matched "
+               f"appraisals contributed usable comparator evidence"
+               + (f": {', '.join(informative)}." if informative else "."))
+    for agency in silent:
+        st.warning(f"{agency}: no eligible comparator data for this "
+                   "selection. It cannot be shown to agree or disagree, and "
+                   "an absence here is not a payer decision.")
     if not summary.get("comparable"):
-        st.caption("Only one agency recorded a comparator for this "
-                   "selection, so there is nothing to compare against.")
+        st.caption("Only one agency contributed comparator evidence, so "
+                   "there is nothing to compare against.")
     else:
         shared, rows = summary["shared"], summary["rows"]
-        st.caption(f"{shared} of {rows} comparators were demanded by every "
-                   f"agency that recorded one. The rest were asked for by "
-                   f"one and not the other.")
+        st.caption(f"{shared} of {rows} comparators were identified across "
+                   f"all contributing agencies. The rest are potential "
+                   f"comparator divergence: identified in some agencies' "
+                   f"extracted evidence and not in others'.")
     recorded = summary.get("recorded") or {}
     missing = summary.get("unrecorded") or {}
     if missing:
@@ -692,7 +713,8 @@ def _render_divergence(st, report, data, mapping=None):
             "Comparator": st.column_config.TextColumn(width="medium"),
             "Type": st.column_config.TextColumn(width="small"),
             "Agencies": st.column_config.NumberColumn(
-                width="small", help="How many agencies demanded it."),
+                width="small",
+                help="How many of the contributing agencies identified it."),
             "Divergence": st.column_config.TextColumn(width="medium"),
             "As written": st.column_config.TextColumn(
                 width="large",
@@ -706,6 +728,10 @@ def _render_divergence(st, report, data, mapping=None):
         st.caption(f"Not counted here: {ids}. Their population does not state "
                    "the line of therapy or setting you asked about, so they "
                    "are not treated as eligible precedent.")
+    st.caption("Agency columns count appraisals (G-BA: decisions) whose "
+               "eligible population named the comparator, not mentions in "
+               "the text. Named drugs and regimens come first; drug-class "
+               "rows follow and show agreement at class level only.")
     st.caption("Comparators are matched across languages by the drugs they "
                "name. Alternatives are separate rows; a combination is one "
                "regimen, with its drugs in alphabetical order, so "
@@ -836,9 +862,26 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         return
 
     try:
-        report = sim.simulate(data, comparators, drug=drug.strip() or None,
-                              indication=condition.strip() or None, top=8,
-                              population=population.strip() or None)
+        historical = st.checkbox(
+            "Include superseded NICE appraisals",
+            value=False, key=f"w_{key}_historical",
+            help="Off by default: an appraisal NICE records as replaced - "
+                 "a Cancer Drugs Fund recommendation updated after its "
+                 "evidence review - is left out so a decision is not "
+                 "counted twice. Tick to see historical decisions too.")
+        try:
+            report = sim.simulate(
+                data, comparators, drug=drug.strip() or None,
+                indication=condition.strip() or None, top=8,
+                population=population.strip() or None,
+                include_historical=historical)
+        except TypeError:
+            # An older pico_simulator.py without the parameter; the build
+            # warning in the sidebar says which file is behind.
+            report = sim.simulate(
+                data, comparators, drug=drug.strip() or None,
+                indication=condition.strip() or None, top=8,
+                population=population.strip() or None)
         # Kept so a caller can still ground a chat after one of the early
         # returns below - a spent quota or a result with no matches - where
         # render exits before handing the report back.
@@ -930,7 +973,7 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         st.caption(f"French appraisals reached by {report['has_matched_on']}.")
 
     if not any(counts.values()):
-        st.info("No comparable appraisals found. Try a broader indication, "
+        st.info("No records matched the selected criteria. Try a broader indication, "
                 "or the molecule on its own.")
         st.caption(CAVEAT)
         return
@@ -1053,7 +1096,7 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
         if notes:
             st.caption("; ".join(notes) + ".")
     if not shown_any:
-        st.caption("No comparator was recorded for the matched appraisals.")
+        st.caption("No comparator identified in extracted data for the matched appraisals.")
 
     # Opened by default where that agency produced no comparator rows: the
     # records are the only thing left to show, so hiding them behind a
@@ -1096,6 +1139,8 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                 help=GAP_HELP)})
 
     _render_divergence(st, report, data, mapping)
+    if hasattr(sim, "evidence_notice"):
+        st.caption(sim.evidence_notice())
 
     verdicts = [("verdicts_gba", "G-BA added benefit"),
                 ("verdicts_nice", "NICE decisions"),

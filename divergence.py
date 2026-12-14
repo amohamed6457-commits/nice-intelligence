@@ -6,7 +6,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-DIVERGENCE_BUILD = "2026-12-14b"
+DIVERGENCE_BUILD = "2026-12-14c"
 
 AGENCIES = ["G-BA", "HAS", "NICE"]
 FIELD_FOR = {"G-BA": "comparator_gba", "HAS": "comparator_has",
@@ -128,6 +128,15 @@ CLASSES = [
 ]
 
 
+# A regimen partner that is a procedure rather than a drug. For pre- and
+# perimenopausal women the G-BA comparator is tamoxifen *with* ovarian
+# function suppression; read as plain tamoxifen it is a different regimen.
+SUPPRESSION = re.compile(
+    r"ausschaltung\s+der\s+ovarialfunktion|ovarialsuppression|"
+    r"ovarian\s+(?:function\s+)?suppression|ovarian\s+ablation|"
+    r"suppression\s+ovarienne|\bofs\b")
+
+
 def _flat(text):
     """Lower case, accents removed, punctuation kept for splitting."""
     body = unicodedata.normalize("NFKD", str(text or "").lower())
@@ -139,6 +148,23 @@ def _display(root):
     spellings match, and these endings put it back for display."""
     tail = ("trozol", "mestan", "azol", "lutamid", "teron", "mifen")
     return (root + ("e" if root.endswith(tail) else "")).title()
+
+
+CONDITION = re.compile(
+    r"\bggf\b|\bgegebenenfalls\b|\bwenn\b|\bfalls\b|\bsofern\b|"
+    r"\ble\s+cas\s+echeant\b|\bif\b[^.]{0,60}\b(?:unsuitable|"
+    r"not\s+suitable|contraindicated)")
+
+
+def conditional_labels(text, known):
+    """Drugs an agency names only as a conditional option: "ggf. Tamoxifen,
+    wenn Aromatasehemmer nicht geeignet sind" makes tamoxifen conditional,
+    not anastrozole or letrozole beside it."""
+    out = set()
+    for part in ALTERNATIVES.split(_flat(text)):
+        if CONDITION.search(part):
+            out |= {_display(d) for d in drugs_in(part, known)}
+    return out
 
 
 def labels_for(text, known):
@@ -154,8 +180,11 @@ def labels_for(text, known):
     labels = []
     for part in ALTERNATIVES.split(_flat(text)):
         drugs = sorted(drugs_in(part, known))
+        if SUPPRESSION.search(part):
+            drugs = sorted(drugs + ["ovarian suppression"])
         if len(drugs) > 1 and COMBINED.search(part):
-            label = " + ".join(_display(d) for d in drugs)
+            label = " + ".join(_display(d) if d != "ovarian suppression"
+                               else "Ovarian suppression" for d in drugs)
             if (label, "regimen") not in labels:
                 labels.append((label, "regimen"))
             continue
@@ -182,8 +211,13 @@ def build(report, data, min_rows=1):
     """A row per comparator, a column per agency, counting the appraisals
     in the current result set that demanded it."""
     known = vocabulary(data)
-    rows = defaultdict(lambda: {"kind": "", "counts": Counter(),
-                                "examples": {}, "sources": {}})
+    # Counted as distinct appraisals per agency. Mentions were summed
+    # before, and they are not one unit across agencies: a HAS avis repeats
+    # a drug five times where a NICE chapter names it once, so the table
+    # read HAS 10 against NICE 2 for the same single appraisal each.
+    rows = defaultdict(lambda: {"kind": "", "ids": defaultdict(set),
+                                "examples": {}, "sources": {},
+                                "conditional": set()})
     # An agency that recorded no real comparator for this result set cannot
     # be said to disagree with one that did. Counted separately so a gap in
     # the record is never displayed as divergence.
@@ -220,10 +254,13 @@ def build(report, data, min_rows=1):
                 unrecorded[agency] += entry.get("n", 1)
             else:
                 usable[agency] += entry.get("n", 1)
+            optional = conditional_labels(text, known)
             for label, kind in labels_for(text, known):
                 slot = rows[label]
                 slot["kind"] = kind
-                slot["counts"][agency] += entry.get("n", 1)
+                slot["ids"][agency].update(ids or [f"_{text}"])
+                if label in optional:
+                    slot["conditional"].add(agency)
                 slot["examples"].setdefault(agency, text)
                 first = next((s for s in entry.get("sources") or []
                               if s.get("url")), None)
@@ -237,13 +274,14 @@ def build(report, data, min_rows=1):
     silent = [a for a in present if not usable.get(a)]
     table = []
     for label, slot in rows.items():
-        total = sum(slot["counts"].values())
+        counts = {a: len(v) for a, v in slot["ids"].items()}
+        total = sum(counts.values())
         if total < min_rows:
             continue
-        demanded = [a for a in present if slot["counts"].get(a)]
+        demanded = [a for a in present if counts.get(a)]
         row = {"Comparator": label, "Type": slot["kind"]}
         for agency in present:
-            row[agency] = int(slot["counts"].get(agency, 0))
+            row[agency] = int(counts.get(agency, 0))
         row["Agencies"] = len(demanded)
         comparable = [a for a in informative if a in demanded]
         missing = [a for a in informative if a not in demanded]
@@ -253,18 +291,25 @@ def build(report, data, min_rows=1):
                 if label in {_display(m) for m in members}:
                     via += [a for a in missing if cls in class_named[a]]
             missing = [a for a in missing if a not in via]
+        # Worded as what the extracted evidence shows, never as a payer
+        # decision: an agency that did not name a comparator in these
+        # documents has not thereby rejected it.
         note = f"; {', '.join(via)} via class" if via else ""
         if len(informative) < 2:
-            row["Divergence"] = "only one agency recorded comparators"
+            row["Divergence"] = ("Only one agency contributed comparator "
+                                 "evidence")
         elif not missing:
-            row["Divergence"] = ("demanded by all" if not via else
-                                 f"demanded by all ({', '.join(via)} via "
-                                 "class)")
+            row["Divergence"] = ("Identified across all contributing "
+                                 "agencies" + (f" ({', '.join(via)} via "
+                                               "class)" if via else ""))
         elif comparable:
-            row["Divergence"] = (f"{', '.join(comparable)} only "
-                                 f"(not {', '.join(missing)}){note}")
+            row["Divergence"] = (f"Identified in "
+                                 f"{' and '.join(comparable)} only{note}")
         else:
-            row["Divergence"] = "—"
+            row["Divergence"] = "\u2014"
+        if slot["conditional"]:
+            row["Divergence"] += ("; conditional in "
+                                  + ", ".join(sorted(slot["conditional"])))
         source = next((slot["sources"][a] for a in demanded
                        if a in slot["sources"]), None)
         row["Source"] = (source or {}).get("url", "")
@@ -275,11 +320,17 @@ def build(report, data, min_rows=1):
     if not table:
         return pd.DataFrame(), {}
 
-    frame = pd.DataFrame(table).sort_values(
-        ["Agencies", "_total"], ascending=[False, False]).drop(
-        columns=["_total"]).reset_index(drop=True)
-    shared = int((frame["Divergence"] == "demanded by all").sum())
-    alone = int(frame["Divergence"].str.contains(" only \\(not ").sum())
+    # Named drugs and regimens first, drug classes after them: a class row
+    # agreeing is a weaker statement than the same drug named by each.
+    order = {"drug": 0, "regimen": 0, "class": 1, "concept": 2}
+    frame = pd.DataFrame(table)
+    frame["_kind"] = frame["Type"].map(order).fillna(3)
+    frame = frame.sort_values(
+        ["_kind", "Agencies", "_total"], ascending=[True, False, False]).drop(
+        columns=["_total", "_kind"]).reset_index(drop=True)
+    shared = int(frame["Divergence"].str.startswith(
+        "Identified across all").sum())
+    alone = int(frame["Divergence"].str.contains(" only").sum())
     summary = {"agencies": present, "informative": informative,
                "silent": silent, "rows": len(frame), "shared": shared,
                "only_one": alone, "comparable": len(informative) >= 2,

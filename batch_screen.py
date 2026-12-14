@@ -405,7 +405,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-13f"
+BATCH_BUILD = "2026-12-14a"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -1258,7 +1258,7 @@ def _render_suggestions(st, result, criteria, ask, key):
     st.download_button(
         "\U0001F4E5 Download with suggestions",
         data=to_workbook(result),
-        file_name="platform_screening_with_suggestions.xlsx",
+        file_name=f"HTA_precedent_screen_suggestions_{__import__('datetime').date.today().isoformat()}.xlsx",
         mime="application/vnd.openxmlformats-officedocument."
              "spreadsheetml.sheet",
         key=f"{key}_download_suggested")
@@ -1516,12 +1516,15 @@ def render(st, data, comparators, key="batch", ask=None):
         st.download_button(
             "\U0001F4E5 Download as Excel",
             data=to_workbook(result),
-            file_name="platform_screening.xlsx",
+            file_name=f"HTA_precedent_screen_{__import__('datetime').date.today().isoformat()}.xlsx",
             mime="application/vnd.openxmlformats-officedocument."
                  "spreadsheetml.sheet",
             key=f"{key}_download")
-        st.caption("Two sheets: Platform_search in the screening-workbook "
-                   "column order, and Not matched.")
+        st.caption("Sheets: Platform_search in the screening-workbook "
+                   "column order, Not matched, and About this export with "
+                   "the date and the verification notice.")
+        if hasattr(sim, "evidence_notice"):
+            st.caption(sim.evidence_notice())
 
     if stats["appraisals"]:
         _render_suggestions(st, result, criteria, ask, key)
@@ -1766,6 +1769,17 @@ def to_workbook(result):
                                      index=False)
         pd.DataFrame({"Screening decision": DECISIONS}).to_excel(
             writer, sheet_name="Dropdown options", index=False)
+        # The notice and the date travel with the file, because an export is
+        # read away from the screen that carried the caveats.
+        import datetime
+        about = [("Exported", datetime.date.today().isoformat()),
+                 ("Notice", sim.evidence_notice()
+                  if hasattr(sim, "evidence_notice") else "")]
+        for name, value in (result.get("settings") or {}).items():
+            if value not in (None, "", [], {}):
+                about.append((f"Search: {name}", str(value)))
+        pd.DataFrame(about, columns=["Field", "Value"]).to_excel(
+            writer, sheet_name="About this export", index=False)
 
         sheet = writer.book["Platform_search"]
         sheet.freeze_panes = "A2"

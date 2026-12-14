@@ -3887,9 +3887,9 @@ def render_batch_page():
 # as separate files through one git push, and have landed out of step five
 # times; a quiet caption naming the stale file turns a confusing TypeError
 # into a one-line answer.
-EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14c"),
-                   "_pico_sim": ("SCHEMA", "24"),
-                   "batch_screen": ("BATCH_BUILD", "2026-12-13f")}
+EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14d"),
+                   "_pico_sim": ("SCHEMA", "25"),
+                   "batch_screen": ("BATCH_BUILD", "2026-12-14a")}
 
 
 def render_build_warning():
@@ -5458,7 +5458,7 @@ def render_nice_record(row):
             st.markdown(_md_safe(field) + (f" · _{_md_safe(kind)}_"
                                            if kind else ""))
         else:
-            st.caption("No comparator recorded for this appraisal — its "
+            st.caption("No comparator identified in extracted data for this appraisal — its "
                        "committee discussion is not published in a form the "
                        "extraction can read.")
 

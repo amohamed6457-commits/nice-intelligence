@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 24
+SCHEMA = 25
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -841,6 +841,77 @@ def eligible(frame, texts, wanted, agency, id_col="appraisal_id"):
     return frame.loc[keep], removed, unstated
 
 
+# The role a comparator played, from what the extraction recorded about
+# where it was read. Roles the data cannot support - manufacturer-submitted,
+# indirect-comparison - are not guessed: anything unrecorded is
+# Unclassified rather than a confident label.
+ROLE_FOR_BASIS = {
+    "designated (zVT)": "Agency-designated",
+    "agency (CCP)": "Agency-designated",
+    "agency conclusion (ASMR)": "Agency-designated",
+    "scope": "Agency-designated (scope)",
+    "committee": "Agency-designated (committee)",
+    "clinical": "Clinical trial comparator",
+    "clinical (trial section)": "Clinical trial comparator",
+    "trial": "Clinical trial comparator",
+    "economic": "Economic model comparator",
+}
+CONDITIONAL = re.compile(
+    r"\bggf\b|\bgegebenenfalls\b|\bwenn\b|\bfalls\b|\bsofern\b|"
+    r"\bif\b[^.]{0,60}\b(?:unsuitable|not\s+suitable|contraindicated|"
+    r"cannot|not\s+tolerated)|\ble\s+cas\s+echeant\b|\bsi\s+\w+\s+"
+    r"(?:contre[-\s]indique|non\s+adapte)")
+
+
+def comparator_role(basis, text=""):
+    """A reader-facing role for one comparator row."""
+    role = ROLE_FOR_BASIS.get(str(basis or "").strip(), "Unclassified")
+    if CONDITIONAL.search(_fold(text)):
+        role += " (includes a conditional option)"
+    return role
+
+
+def evidence_notice():
+    """The verification notice shown under results and in exports. The
+    organisation name is read from the running app's ORG_NAME, so one line
+    there changes it everywhere."""
+    import sys
+    org = getattr(sys.modules.get("__main__"), "ORG_NAME", "") \
+        or "This platform"
+    return (f"Evidence verification notice: {org} supports preliminary HTA "
+            "precedent research and evidence identification. Extracted "
+            "information may contain omissions, classification errors or "
+            "incomplete contextual information. Users should verify "
+            "findings against the linked original agency documents before "
+            "incorporating them into formal analyses or client "
+            "deliverables.")
+
+
+def superseded(nice):
+    """{appraisal id: (replacing id, NICE's own status wording)} for
+    appraisals the workbook records as replaced.
+
+    Only the stated status is used. Inferring replacement from a later
+    appraisal of the same drug paired squamous with non-squamous lung
+    cancer and HER2-positive with HER2-low breast cancer, so the inference
+    was dropped: a superseded flag is only shown where NICE says so."""
+    out = {}
+    if nice is None or nice.empty or \
+            "current_guidance_status" not in nice.columns:
+        return out
+    ids = nice["appraisal_id"].astype(str).str.strip().str.upper()
+    status = nice["current_guidance_status"].fillna("").astype(str)
+    for aid, text in zip(ids, status):
+        found = re.search(r"replaced\s+by\s+(TA\s?\d+)", text, re.I)
+        if not found:
+            continue
+        by = re.sub(r"\s+", "", found.group(1)).upper()
+        by = "TA" + str(int(by[2:])) if by[2:].isdigit() else by
+        if by.replace("TA", "").lstrip("0") != aid.replace("TA", "").lstrip("0"):
+            out[aid] = (by, " ".join(text.split()))
+    return out
+
+
 def _identifying(group):
     """True when a concept can say which indication a record is about.
 
@@ -1089,6 +1160,13 @@ RULED_OUT = (r"[^.;]{0,90}?\b(?:(?:is|was|were|are)\s+not\s+(?:a|an|the)?\s*"
              r"not\s+established\s+(?:clinical\s+)?practice|"
              r"not\s+(?:routinely\s+)?used\s+in\s+(?:the\s+)?nhs)")
 
+# The committee stating its own comparator.
+COMMITTEE_CHOICE = re.compile(
+    r"\bcommittee\s+(?:concluded|agreed|accepted|considered|was\s+"
+    r"satisfied)[^.]{0,160}\bcomparators?\b|\b(?:is|are|was|were)\s+the\s+"
+    r"(?:most\s+)?(?:appropriate\s+|relevant\s+|main\s+)?comparators?\b",
+    re.I)
+
 # The trial's control arm, not the committee's chosen comparator.
 TRIAL_ARM = re.compile(
     r"\b(?:it|the\s+trial|the\s+study|[A-Z][A-Za-z]*-?\d+)\s+compared\b|"
@@ -1281,9 +1359,11 @@ def _nice_pairs(rows, extracted, drug_key=None, ruled=None):
                 continue
             item = dict(item)
             item["comparator"] = _regimen(name, quote, drug_key)
-            if str(item.get("basis", "")).lower() in ("", "unclear") \
-                    and TRIAL_ARM.search(quote):
-                item["basis"] = "trial"
+            if str(item.get("basis", "")).lower() in ("", "unclear"):
+                if COMMITTEE_CHOICE.search(quote):
+                    item["basis"] = "committee"
+                elif TRIAL_ARM.search(quote):
+                    item["basis"] = "trial"
             pairs.append((item.get("comparator", ""), key,
                           item.get("url") or url,
                           # match is a numeric confidence everywhere else in
@@ -1311,7 +1391,7 @@ def _by_molecule(frame, key):
 
 
 def simulate(data, comparators, drug=None, indication=None, atc=None,
-             top=10, population=None):
+             top=10, population=None, include_historical=False):
     nice, gba, has = data["nice"], data["gba"], data["has"]
     has_pages = data.get("has_pages") or {}
     comparators = merged_has_comparators(comparators, has)
@@ -1392,6 +1472,31 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
             "asked": wanted,
             "removed": g_out + n_out + h_out,
             "unstated": g_un + n_un + h_un}
+
+    # Superseded NICE guidance is left out unless historical decisions are
+    # asked for: TA593 was the Cancer Drugs Fund recommendation that TA687
+    # replaced, and a precedent set that keeps both counts one decision
+    # twice, once in a form NICE no longer applies.
+    if not include_historical and len(n_rows):
+        replaced = superseded(data["nice"])
+        gone = [i for i, aid in zip(n_rows.index,
+                                    n_rows["appraisal_id"].astype(str))
+                if aid.strip().upper() in replaced]
+        if gone:
+            elig = report.setdefault("eligibility",
+                                     {"asked": {}, "removed": [],
+                                      "unstated": []})
+            for i in gone:
+                aid = str(n_rows.at[i, "appraisal_id"]).strip().upper()
+                by, said = replaced[aid]
+                elig["removed"].append({
+                    "agency": "NICE", "id": aid,
+                    "why": f"superseded by {by}", "text": said})
+            n_rows = n_rows.drop(index=gone)
+            kept = {e["id"] for e in elig["removed"]}
+            elig["unstated"] = [u for u in elig.get("unstated", [])
+                                if not (u["agency"] == "NICE"
+                                        and u["id"] in kept)]
 
     if key and g_rows.empty and n_rows.empty and h_rows.empty:
         report["mode"] = "analogue"
