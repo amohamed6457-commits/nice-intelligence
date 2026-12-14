@@ -5,7 +5,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14a"
+PANEL_BUILD = "2026-12-14b"
 
 try:
     import translate_live
@@ -414,6 +414,7 @@ WHERE_FALLBACK = {
     "agency conclusion (ASMR)": "SMR/ASMR conclusion",
     "clinical (trial section)": "clinical section",
     "designated (zVT)": "zVT section of the resolution",
+    "trial": "the trial's control arm, not the committee's choice",
 }
 
 WHY_BLANK = {
@@ -650,7 +651,7 @@ def _render_divergence(st, report, data, mapping=None):
         st.warning("divergence.py is not deployed beside app3.py, so this "
                    f"section cannot be built (panel build {PANEL_BUILD}).")
         return
-    if str(getattr(divergence, "DIVERGENCE_BUILD", "")) < "2026-12-14a":
+    if str(getattr(divergence, "DIVERGENCE_BUILD", "")) < "2026-12-14b":
         st.warning("divergence.py is an older build than this panel: "
                    "combinations may be split into single drugs and "
                    "letrozole may be missing. Push divergence.py.")
@@ -894,6 +895,14 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                                 f"unconfirmed: its population does not state "
                                 f"the {', '.join(row['facets'])}. It is listed "
                                 "below but left out of the divergence table.")
+
+    ruled = report.get("nice_ruled_out") or []
+    if ruled:
+        named = "; ".join(f"{r['comparator']} ({r['id']}"
+                          + (f" §{r['section']}" if r.get("section") else "")
+                          + ")" for r in ruled)
+        st.caption(f"Ruled out by the NICE committee, so not counted as "
+                   f"comparators: {named}.")
 
     _latest_banner(st, report, data)
 

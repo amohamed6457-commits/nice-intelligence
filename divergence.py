@@ -6,7 +6,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-DIVERGENCE_BUILD = "2026-12-14a"
+DIVERGENCE_BUILD = "2026-12-14b"
 
 AGENCIES = ["G-BA", "HAS", "NICE"]
 FIELD_FOR = {"G-BA": "comparator_gba", "HAS": "comparator_has",
@@ -116,6 +116,18 @@ COMBINED = re.compile(
     r"\bassocie(?:e|s|es)?\s+(?:a|au|avec)\b", re.I)
 
 
+# Drug classes an agency may name instead of a molecule. NICE's TA496
+# comparator is "aromatase inhibitor therapy"; the G-BA and HAS name
+# letrozole and anastrozole. Without a class row the NICE side could not be
+# compared at all, and agreement at class level read as divergence.
+CLASSES = [
+    ("Aromatase inhibitor (class)",
+     re.compile(r"aromatase\s*-?\s*inhib|aromatasehemmer|aromataseinhibitor|"
+                r"inhibiteurs?\s+de\s+l.?aromatase"),
+     {"letrozol", "anastrozol", "exemestan"}),
+]
+
+
 def _flat(text):
     """Lower case, accents removed, punctuation kept for splitting."""
     body = unicodedata.normalize("NFKD", str(text or "").lower())
@@ -150,6 +162,14 @@ def labels_for(text, known):
         for d in drugs:
             if (_display(d), "drug") not in labels:
                 labels.append((_display(d), "drug"))
+    flat = _flat(text)
+    named = set()
+    for part in ALTERNATIVES.split(flat):
+        named |= drugs_in(part, known)
+    for label, pattern, members in CLASSES:
+        if pattern.search(flat) or named & members:
+            if (label, "class") not in labels:
+                labels.append((label, "class"))
     if labels:
         return labels
     concept = concept_of(text)
@@ -178,6 +198,10 @@ def build(report, data, min_rows=1):
     unsure = {(u.get("agency"), str(u.get("id")))
               for u in eligibility.get("unstated") or []}
     held = defaultdict(set)
+    # Classes each agency named outright ("aromatase inhibitor therapy"),
+    # so a member it did not name individually reads as covered by its
+    # class rather than as a disagreement.
+    class_named = defaultdict(set)
     for agency in AGENCIES:
         for entry in report.get(FIELD_FOR[agency]) or []:
             if entry.get("self"):
@@ -188,6 +212,9 @@ def build(report, data, min_rows=1):
                 held[agency].update(ids)
                 continue
             text = entry.get("comparator", "")
+            for label, pattern, _members in CLASSES:
+                if pattern.search(_flat(text)):
+                    class_named[agency].add(label)
             seen_any[agency] += entry.get("n", 1)
             if concept_of(text) == "No comparator named":
                 unrecorded[agency] += entry.get("n", 1)
@@ -220,13 +247,22 @@ def build(report, data, min_rows=1):
         row["Agencies"] = len(demanded)
         comparable = [a for a in informative if a in demanded]
         missing = [a for a in informative if a not in demanded]
+        via = []
+        if slot["kind"] == "drug":
+            for cls, _pattern, members in CLASSES:
+                if label in {_display(m) for m in members}:
+                    via += [a for a in missing if cls in class_named[a]]
+            missing = [a for a in missing if a not in via]
+        note = f"; {', '.join(via)} via class" if via else ""
         if len(informative) < 2:
             row["Divergence"] = "only one agency recorded comparators"
         elif not missing:
-            row["Divergence"] = "demanded by all"
+            row["Divergence"] = ("demanded by all" if not via else
+                                 f"demanded by all ({', '.join(via)} via "
+                                 "class)")
         elif comparable:
             row["Divergence"] = (f"{', '.join(comparable)} only "
-                                 f"(not {', '.join(missing)})")
+                                 f"(not {', '.join(missing)}){note}")
         else:
             row["Divergence"] = "—"
         source = next((slot["sources"][a] for a in demanded

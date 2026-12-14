@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 22
+SCHEMA = 23
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -1078,10 +1078,59 @@ def nice_comparators(path="nice_comparators.json"):
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _nice_pairs(rows, extracted):
+# A committee sentence that names a drug only to rule it out. TA496's
+# store held "palbociclib is not a comparator for this appraisal because it
+# is not established clinical practice in the NHS" as a palbociclib
+# comparator, the opposite of what the committee decided.
+RULED_OUT = (r"[^.;]{0,90}?\b(?:(?:is|was|were|are)\s+not\s+(?:a|an|the)?\s*"
+             r"(?:relevant\s+|appropriate\s+|suitable\s+)?comparators?|"
+             r"not\s+(?:considered|included|accepted)\s+(?:as\s+)?(?:a\s+)?"
+             r"(?:relevant\s+)?comparators?|(?:was|were)\s+excluded|"
+             r"not\s+established\s+(?:clinical\s+)?practice|"
+             r"not\s+(?:routinely\s+)?used\s+in\s+(?:the\s+)?nhs)")
+
+# The trial's control arm, not the committee's chosen comparator.
+TRIAL_ARM = re.compile(
+    r"\b(?:it|the\s+trial|the\s+study|[A-Z][A-Za-z]*-?\d+)\s+compared\b|"
+    r"\bcontrol\s+arm\b|\bplacebo\b", re.I)
+
+# A partner drug in a regimen: an INN ending, or placebo.
+_PARTNER = re.compile(
+    r"(?:mab|nib|ciclib|lisib|parib|zomib|limus|platin|taxel|rubicin|"
+    r"trozole|mestane|xifen|xifene|strant|relin|lutamide|terone|tecan|"
+    r"cycline|mycin|tabine|fosfamide|cept)$")
+_JOIN = (r"(?:plus|with|\+|in\s+combination\s+with|combined\s+with|"
+         r"together\s+with)")
+
+
+def _regimen(comparator, quote, drug_key=None):
+    """The whole regimen when the quote shows the comparator was given with
+    another drug: "placebo plus letrozole" rather than "placebo", which
+    discarded the letrozole the control arm actually received."""
+    name = str(comparator or "").strip()
+    text = str(quote or "").lower()
+    if not name or not text or "+" in name:
+        return name
+    c = re.escape(name.lower())
+    for pattern in (rf"\b{c}\s+{_JOIN}\s+(?:an?\s+|the\s+)?([a-z][a-z-]+)",
+                    rf"\b([a-z][a-z-]+)\s+{_JOIN}\s+{c}\b"):
+        for found in re.finditer(pattern, text):
+            partner = found.group(1)
+            if partner == name.lower() or (drug_key and partner == drug_key):
+                continue
+            if partner == "placebo" or _PARTNER.search(partner):
+                return f"{name} + {partner}"
+    return name
+
+
+def _nice_pairs(rows, extracted, drug_key=None, ruled=None):
     """(text, id, url, detail) per mention, so the panel counts how often an
     appraisal's committee actually named a comparator rather than counting
-    the one placeholder string it files under."""
+    the one placeholder string it files under.
+
+    A comparator the committee ruled out is not a comparator: it is left
+    out and reported in `ruled` instead. The store's ruled_out count was
+    never read here, so every rejected option was shown as a precedent."""
     pairs, covered = [], 0
     for aid, url in zip(rows["appraisal_id"].astype(str),
                         rows.get("url", pd.Series("", index=rows.index))):
@@ -1091,6 +1140,23 @@ def _nice_pairs(rows, extracted):
             continue
         covered += 1
         for item in found:
+            name = str(item.get("comparator", "") or "").strip()
+            quote = str(item.get("quote", "") or "")
+            mentions = int(item.get("mentions") or 0)
+            denied = int(item.get("ruled_out") or 0)
+            said_no = bool(name) and re.search(
+                rf"\b{re.escape(name.lower())}\b{RULED_OUT}", quote.lower())
+            if (mentions and denied >= mentions) or said_no:
+                if ruled is not None:
+                    ruled.append({"id": key, "comparator": name,
+                                  "section": item.get("section", ""),
+                                  "quote": quote})
+                continue
+            item = dict(item)
+            item["comparator"] = _regimen(name, quote, drug_key)
+            if str(item.get("basis", "")).lower() in ("", "unclear") \
+                    and TRIAL_ARM.search(quote):
+                item["basis"] = "trial"
             pairs.append((item.get("comparator", ""), key,
                           item.get("url") or url,
                           # match is a numeric confidence everywhere else in
@@ -1275,7 +1341,10 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
 
     if len(n_rows):
         extracted = data.get("nice_extracted") or {}
-        pairs, covered = _nice_pairs(n_rows, extracted)
+        ruled = []
+        pairs, covered = _nice_pairs(n_rows, extracted, key, ruled)
+        if ruled:
+            report["nice_ruled_out"] = ruled
         if pairs:
             report["comparator_nice"] = tally(pairs, drug, top)
             report["nice_source"] = {
