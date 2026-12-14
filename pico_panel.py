@@ -5,7 +5,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-11a"
+PANEL_BUILD = "2026-12-14a"
 
 try:
     import translate_live
@@ -417,9 +417,12 @@ WHERE_FALLBACK = {
 }
 
 WHY_BLANK = {
-    "no passages published": "no page index for this resolution",
+    "supporting passage not extracted": "supporting passage not extracted",
+    "no passages published": "supporting passage not extracted",
     "discretion wording": "left to the physician, no single passage",
     "not in extracted passages": "not found in the extracted passages",
+    "page not verified against its document":
+        "page not verified against its document, so not cited",
 }
 
 
@@ -610,6 +613,13 @@ def _englished(st, frames, columns, status=None, agency=None):
     """One batched translation covering every table on the page, so the
     panel costs a single call rather than one per table."""
     note = status if status is not None else {}
+    # Translation is a model call, so NICE text must not reach it while AI
+    # on NICE content is unlicensed. NICE publishes in English, so nothing
+    # is lost - but the code path existed, and an unused path is still a
+    # path.
+    if str(agency or "").upper() == "NICE":
+        note["stage"] = "not translated"
+        return None
     if translate_live is None:
         note["stage"] = "module missing"
         note["error"] = ("translate_live.py is not deployed beside app3.py, "
@@ -640,6 +650,10 @@ def _render_divergence(st, report, data, mapping=None):
         st.warning("divergence.py is not deployed beside app3.py, so this "
                    f"section cannot be built (panel build {PANEL_BUILD}).")
         return
+    if str(getattr(divergence, "DIVERGENCE_BUILD", "")) < "2026-12-14a":
+        st.warning("divergence.py is an older build than this panel: "
+                   "combinations may be split into single drugs and "
+                   "letrozole may be missing. Push divergence.py.")
     try:
         frame, summary = divergence.build(report, data)
     except Exception as exc:
@@ -684,11 +698,17 @@ def _render_divergence(st, report, data, mapping=None):
             "Source": st.column_config.LinkColumn("Source",
                                                   display_text="open"),
         })
+    held = summary.get("held_back") or {}
+    if held:
+        ids = ", ".join(f"{a} {', '.join(v)}" for a, v in held.items())
+        st.caption(f"Not counted here: {ids}. Their population does not state "
+                   "the line of therapy or setting you asked about, so they "
+                   "are not treated as eligible precedent.")
     st.caption("Comparators are matched across languages by the drugs they "
-               "name, so a German regimen and its French equivalent land on "
-               "the same row. A combination is split into its drugs, "
-               "because two agencies rarely write the same regimen the "
-               "same way.")
+               "name. Alternatives are separate rows; a combination is one "
+               "regimen, with its drugs in alphabetical order, so "
+               "\"exemestane + everolimus\" and \"everolimus plus "
+               "exemestane\" are the same row in any language.")
 
 
 def _pico_limit(st):
@@ -847,6 +867,33 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
             st.caption("The population box changed nothing: no agency's "
                        "indications could be separated on those terms, so "
                        "every record is still shown.")
+
+    eligibility = report.get("eligibility") or {}
+    if eligibility.get("asked"):
+        asked = "; ".join(f"{facet}: {value}" for facet, value
+                          in eligibility["asked"].items())
+        removed = eligibility.get("removed") or []
+        unstated = eligibility.get("unstated") or []
+        line = f"Eligibility applied from your question ({asked})."
+        if removed:
+            line += (f" {len(removed)} population"
+                     f"{'s' if len(removed) != 1 else ''} excluded because "
+                     "they state a different line of therapy, setting or "
+                     "menopausal status.")
+        st.caption(line)
+        if removed or unstated:
+            with st.expander(f"Excluded ({len(removed)}) and unconfirmed "
+                             f"({len(unstated)}) populations"):
+                for row in removed:
+                    st.markdown(f"**{row['agency']} {row['id']}**, excluded, "
+                                f"states {row['why']}  \n"
+                                f"<span style='opacity:.75'>{row['text']}"
+                                f"</span>", unsafe_allow_html=True)
+                for row in unstated:
+                    st.markdown(f"**{row['agency']} {row['id']}**, kept but "
+                                f"unconfirmed: its population does not state "
+                                f"the {', '.join(row['facets'])}. It is listed "
+                                "below but left out of the divergence table.")
 
     _latest_banner(st, report, data)
 

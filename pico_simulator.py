@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 21
+SCHEMA = 22
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -181,7 +181,12 @@ def has_page_index(path=None, stem=None):
             page, url, text = entry[0], entry[1], entry[2]
             if not str(text or "").strip():
                 continue
-            rows.append((page, content_tokens(text), url, text))
+            # An index written before pages carried their own document
+            # gave every page the appraisal's main link, whichever PDF it
+            # came from. Those pages are kept for matching but marked
+            # unverified, and an unverified page is never cited.
+            verified = len(entry) > 3 and bool(str(url or "").strip())
+            rows.append((page, content_tokens(text), url, text, verified))
         if rows:
             index[str(aid).strip()] = rows
     return index
@@ -224,8 +229,21 @@ def tidy_comparator(value):
     return text
 
 
+# A comparator named alone and the same comparator marked as given alone
+# are one comparator: "Fulvestrant" and "Fulvestrant (monotherapy)" were
+# listed as two rows. Removed only from the grouping key, so the row still
+# shows the agency's wording.
+ALONE = re.compile(
+    r"\b(?:as\s+)?(?:monotherapy|monotherapie|monoth\w*rapie|alone|"
+    r"allein|seule?s?|en\s+monoth\w*rapie)\b")
+
+
 def comparator_key(value):
-    return re.sub(r"[^a-z0-9]+", " ", tidy_comparator(value).lower()).strip()
+    import unicodedata
+    text = unicodedata.normalize("NFKD", tidy_comparator(value).lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    flat = re.sub(r"[^a-z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", ALONE.sub(" ", flat)).strip() or flat.strip()
 
 
 def is_self(comparator, drug):
@@ -297,6 +315,10 @@ GERMAN_STOP = {"und", "oder", "mit", "der", "die", "das", "den", "des",
                "therapie", "patienten", "patientinnen", "behandlung"}
 
 
+_STOP_FOLDED = {w.replace("\u00fc", "u").replace("\u00e4", "a")
+                .replace("\u00f6", "o") for w in GERMAN_STOP}
+
+
 DISCRETION = re.compile(
     r"individuell|individualisiert|ma\u00dfgabe|massgabe|\u00e4rztlich|"
     r"arztlich|nach\s+wahl|patientenindividu|physician|discretion", re.I)
@@ -307,14 +329,29 @@ def why_no_page(index, appraisal_id, value):
     is explained rather than merely empty."""
     if DISCRETION.search(str(value or "")):
         return "discretion wording"
-    if not index.get(str(appraisal_id)):
-        return "no passages published"
+    # "No passages published" read as a claim about the agency, and it was
+    # false: the passage exists in the resolution and the platform simply
+    # had not extracted it. The wording now says what is actually missing.
+    entries = index.get(str(appraisal_id)) or []
+    if not entries:
+        return "supporting passage not extracted"
+    if all(len(e) > 4 and not e[4] for e in entries):
+        return "page not verified against its document"
     return "not in extracted passages"
 
 
 def content_tokens(text):
-    return {w for w in re.findall(r"[a-zA-Zäöüß]{4,}", str(text).lower())
-            if w not in GERMAN_STOP}
+    """Words of four letters or more, accents folded, stop words removed.
+
+    The character class used to be a-z plus German umlauts, so French
+    accented words split apart: "létrozole" became "trozole" and could
+    never match "letrozole". The French avis page that names the
+    comparator lost to an English document that spelled it plainly."""
+    import unicodedata
+    flat = unicodedata.normalize("NFKD", str(text or "").lower())
+    flat = "".join(c for c in flat if not unicodedata.combining(c))
+    return {w for w in re.findall(r"[a-z\u00df]{4,}", flat)
+            if w not in _STOP_FOLDED}
 
 
 def page_index(passages, id_col="appraisal_id", text_col="source_text",
@@ -331,7 +368,7 @@ def page_index(passages, id_col="appraisal_id", text_col="source_text",
         if not aid or not url or not text.strip():
             continue
         index.setdefault(aid, []).append(
-            (page, content_tokens(text), url, text))
+            (page, content_tokens(text), url, text, True))
     return index
 
 
@@ -351,23 +388,37 @@ def snippet_for(text, value, width=180):
     return re.sub(r"\s+", " ", text[best:best + width]).strip()
 
 
-def locate_page(index, appraisal_id, value, floor=0.6):
+def _doc_key(url):
+    return str(url or "").split("#")[0].split("?")[0].strip().lower()
+
+
+def locate_page(index, appraisal_id, value, floor=0.6, prefer=None):
     """The page whose text best carries this value. Returns a dict with the
     link, the page, how much of the value's wording was found there and the
     passage itself - None when nothing matches well enough, so a weak guess
-    never becomes a citation."""
+    never becomes a citation.
+
+    On equal overlap the page from `prefer`, the document the row links
+    to, wins: when the clinical avis and the efficiency opinion both name
+    letrozole, the citation should be the avis the reader is sent to."""
     want = content_tokens(value)
     if not want:
         return None
-    best, score = None, floor
+    best, score, best_pref = None, floor, False
+    preferred = _doc_key(prefer)
     for entry in index.get(str(appraisal_id), []):
         page, have, url = entry[0], entry[1], entry[2]
         text = entry[3] if len(entry) > 3 else ""
         if not have:
             continue
+        if len(entry) > 4 and not entry[4]:
+            continue
         overlap = len(want & have) / len(want)
-        if overlap >= score:
-            best, score = (url, page, text), overlap
+        pref = bool(preferred) and _doc_key(url) == preferred
+        if overlap < score:
+            continue
+        if best is None or overlap > score or (pref and not best_pref):
+            best, score, best_pref = (url, page, text), overlap, pref
     if not best:
         return None
     url, page, text = best
@@ -604,6 +655,190 @@ GENERIC_DISEASE = {
 # Severity and line-of-therapy words are deliberately NOT here. They say
 # nothing about which disease, but they are exactly what separates one
 # appraisal of a molecule from another, which is what narrowing is for.
+
+
+def _fold(text):
+    """Lower case with accents removed, for matching only.
+
+    French and German records lose or keep accents unpredictably once they
+    have been through PDF extraction, so every pattern below is written in
+    folded form and applied to folded text."""
+    import unicodedata
+    flat = unicodedata.normalize("NFKD", str(text or "").lower())
+    return "".join(c for c in flat if not unicodedata.combining(c))
+
+
+def _rx(*parts):
+    return [re.compile(p) for p in parts]
+
+
+# Eligibility facets. Each is two opposed values; a record is excluded only
+# when the question states one value and the record plainly states the
+# other. A record stating neither is kept and reported as unstated, because
+# dropping it would hide a precedent on the strength of missing wording.
+#
+# The first list of each pair is matched first and its spans blanked
+# before the second is tried, so a negated form - "not previously
+# treated", "nicht vorbehandelt", "non préalablement traité" - is read as
+# what it means rather than as the phrase it contains.
+FACETS = {
+    "line": {
+        "values": ("first line", "after prior therapy"),
+        "first": _rx(
+            r"\b(?:previously\s+)?untreated\b", r"\btreatment[-\s]?naive",
+            r"\bnewly\s+diagnosed", r"\bneu\s+diagnostiziert",
+            r"\bnouvellement\s+diagnostique", r"\berstdiagnose",
+            r"\btherapy[-\s]?naive", r"\b(?:first|1st)[-\s]?line\b",
+            r"\binitial\s+(?:endocrine[-\s]?(?:based\s+)?|hormonal\s+|"
+            r"systemic\s+)?(?:therapy|treatment)",
+            r"\b(?:no|without)\s+(?:prior|previous)\b",
+            r"\bnot\s+(?:been\s+)?previously\s+treated",
+            r"\bnot\s+(?:had|received)\s+(?:any\s+)?(?:prior|previous)",
+            r"\bnoch\s+keine\s+(?:initiale\s+)?(?:endokrine\s+)?"
+            r"(?:therapie|behandlung)",
+            r"\b(?:keine|ohne)\s+(?:vorherige|vorangegangene)",
+            r"\bnicht\s+vorbehandelt", r"\bunbehandelt", r"\btherapienaiv",
+            r"\berstlinie", r"\berste[nr]?\s+linie", r"\binitiale[nr]?\s+endokrine",
+            r"\bnon\s+(?:prealablement|anterieurement)\s+trait",
+            r"\bn['’]ayant\s+(?:pas|jamais)\s+recu",
+            r"\bsans\s+traitement\s+(?:anterieur|prealable)",
+            r"\b(?:1(?:re|ere|e)|premiere)\s+ligne\b",
+            r"\bnaifs?\s+de\s+traitement", r"\btraitement\s+initial"),
+        "second": _rx(
+            r"\bafter\s+(?:prior\s+|previous\s+)?(?:endocri|hormon|chemo|"
+            r"systemic)",
+            r"\bafter\s+(?:at\s+least\s+)?(?:one|two|three|\d+)\s+(?:or\s+more\s+)?"
+            r"(?:prior\s+|previous\s+)?(?:lines?|therap|treatment|regimen)",
+            r"\bafter\s+(?:prior|previous)\s+(?:therap|treatment)",
+            r"\bpreviously\s+treated", r"\bpre[-\s]?treated",
+            r"\b(?:second|third|2nd|3rd|later|subsequent)[-\s]?lines?\b",
+            r"\b(?:relapsed|refractory)\b",
+            r"\bprogress(?:ed|ion)\s+(?:on|after|following|during)\b",
+            r"\bfollowing\s+(?:prior\s+|previous\s+)?(?:endocri|therap|"
+            r"treatment|chemo)",
+            r"\bwho\s+have\s+(?:had|received)\s+(?:prior|previous|at\s+least)",
+            r"\b(?:mit|nach)\s+(?:vorangegangener|vorheriger)",
+            r"\bnach\s+(?:mindestens|endokriner|vorbehandlung)",
+            r"\bvorbehandelt", r"\bvortherapie", r"\bweitere\s+endokrine",
+            r"\bzweitlinie", r"\b(?:zweite|dritte)[nr]?\s+linie",
+            r"\bprogression\s+nach", r"\brezidiviert", r"\brefraktar",
+            r"\bbereits\s+(?:eine?\s+)?\w*\s*(?:therapie|behandlung)",
+            r"\b(?:deja|prealablement|anterieurement)\s+trait",
+            r"\bapres\s+(?:un|une|au\s+moins|progression|echec|"
+            r"(?:un\s+)?traitement|hormonotherapie)",
+            r"\b(?:2(?:e|eme)|deuxieme|troisieme|3(?:e|eme))\s+ligne",
+            r"\bligne\s+ulterieure", r"\ben\s+rechute", r"\brefractaire",
+            r"\bayant\s+(?:deja\s+)?recu\s+(?:un|une|au\s+moins)"),
+    },
+    "setting": {
+        "values": ("advanced or metastatic", "early or adjuvant"),
+        "first": _rx(
+            r"\badvanced\b", r"\bmetasta", r"\bunresectable", r"\binoperab",
+            r"\bnon[-\s]resect", r"\bstage\s+iv\b", r"\bfortgeschritten",
+            r"\bnicht\s+resezierbar", r"\bavance", r"\bnon\s+resecable"),
+        "second": _rx(
+            r"\bearly[-\s](?:stage\b|breast\s+cancer|disease\b|\w+\s+cancer)",
+            r"\b(?:neo)?adjuvant", r"\bperi[-\s]?operati",
+            r"\bafter\s+(?:complete\s+)?(?:surgical\s+)?resection",
+            r"\bfruhstadium", r"\bfruhen\s+stadium",
+            r"\bnach\s+(?:vollstandiger\s+)?resektion",
+            r"\bstade\s+precoce", r"\bprecoce"),
+    },
+    "menopause": {
+        "values": ("pre- or perimenopausal", "postmenopausal"),
+        "first": _rx(
+            r"\b(?:pra|pre|peri)[-/\s]*(?:(?:/|or|oder|ou)\s*)?"
+            r"(?:peri[-\s]?)?menopaus",
+            r"\bnon\s+menopausee"),
+        "second": _rx(r"\bpost[-\s]?menopaus", r"\bmenopausee"),
+        "both": _rx(r"\b(?:pre|pra|peri)[-/\s]*,?\s*(?:peri[-/\s]*,?\s*)?"
+                    r"(?:or|oder|ou|and|und|et)\s+post[-\s]?menopaus",
+                    r"\bregardless\s+of\s+menopaus",
+                    r"\bunabhangig\s+vom\s+menopausenstatus",
+                    r"\bquel\s+que\s+soit\s+(?:le\s+)?statut\s+menopaus"),
+    },
+}
+
+
+def facet_value(text, facet):
+    """The value a text states for one facet: one of its two values,
+    'both', or None when it says nothing about it."""
+    spec = FACETS[facet]
+    folded = _fold(text)
+    if any(p.search(folded) for p in spec.get("both", ())):
+        return "both"
+    spans = [m.span() for p in spec["first"] for m in p.finditer(folded)]
+    rest = list(folded)
+    for start, end in spans:
+        rest[start:end] = " " * (end - start)
+    second = any(p.search("".join(rest)) for p in spec["second"])
+    first_value, second_value = spec["values"]
+    if spans and second:
+        return "both"
+    if spans:
+        return first_value
+    if second:
+        return second_value
+    return None
+
+
+def facets_of(text):
+    """Every facet a text states, as {facet: value}."""
+    out = {}
+    for facet in FACETS:
+        value = facet_value(text, facet)
+        if value:
+            out[facet] = value
+    return out
+
+
+def eligible(frame, texts, wanted, agency, id_col="appraisal_id"):
+    """Rows whose population does not contradict the question.
+
+    Judged row by row, so a G-BA decision with one first-line subgroup and
+    one previously treated subgroup keeps the first and loses the second
+    rather than being kept or dropped whole - which is what let D-518's
+    second population and its comparators into a first-line answer.
+
+    Returns (kept frame, removed records, unstated records)."""
+    if frame is None or frame.empty or not wanted:
+        return frame, [], []
+    asked = {f: v for f, v in wanted.items() if v and v != "both"}
+    if not asked:
+        return frame, [], []
+    keep, removed, unstated = [], [], []
+    for index, text in zip(frame.index, texts):
+        if isinstance(text, (tuple, list)):
+            # The first text is the row's own population; the rest are
+            # read only for a facet it leaves unstated. Reading them all
+            # together would let an appraisal-level indication covering
+            # both lines outvote a subgroup that states one.
+            primary, *rest = text
+            stated = facets_of(primary)
+            for fallback in rest:
+                for f, v in facets_of(fallback).items():
+                    stated.setdefault(f, v)
+            text = primary
+        else:
+            stated = facets_of(text)
+        clash = [(f, stated[f]) for f in asked
+                 if stated.get(f) not in (None, "both", asked[f])]
+        aid = str(frame.at[index, id_col]) if id_col in frame.columns else ""
+        if clash:
+            removed.append({"agency": agency, "id": aid,
+                            "why": "; ".join(f"{f}: {v}" for f, v in clash),
+                            "text": " ".join(str(text).split())[:240]})
+            continue
+        # Only an unstated line of therapy leaves eligibility in doubt.
+        # An indication that does not repeat "advanced" is almost always
+        # still the advanced setting, and treating every such record as
+        # doubtful emptied the oncology divergence tables.
+        missing = [f for f in asked if f not in stated and f == "line"]
+        if missing:
+            unstated.append({"agency": agency, "id": aid,
+                             "facets": missing})
+        keep.append(index)
+    return frame.loc[keep], removed, unstated
 
 
 def _identifying(group):
@@ -938,6 +1173,33 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
             "unnarrowed": [a for a, hit in (("G-BA", g_hit), ("NICE", n_hit),
                                             ("HAS", h_hit)) if not hit]}
 
+    # Eligibility: line of therapy, disease setting and menopausal status,
+    # read from the question and from each record's own population. The
+    # disease narrowing above cannot do this - line words appear in every
+    # indication of a molecule, so they never separate one from another -
+    # and without it a first-line question returned previously treated
+    # populations, whose comparators then went into the divergence count.
+    asked_text = " ".join(str(x) for x in (population, indication)
+                          if x and str(x).strip())
+    wanted = facets_of(asked_text) if asked_text else {}
+    if wanted and (len(g_rows) or len(n_rows) or len(h_rows)):
+        def col(frame, name):
+            if name in frame.columns:
+                return frame[name].fillna("").astype(str)
+            return pd.Series([""] * len(frame), index=frame.index)
+        g_texts = list(zip(col(g_rows, "patient_subgroup"),
+                           col(g_rows, "appraised_indication")))
+        n_texts = list(col(n_rows, "indication"))
+        h_texts = list(col(h_rows, "indication") + " "
+                       + col(h_rows, "source_title"))
+        g_rows, g_out, g_un = eligible(g_rows, g_texts, wanted, "G-BA")
+        n_rows, n_out, n_un = eligible(n_rows, n_texts, wanted, "NICE")
+        h_rows, h_out, h_un = eligible(h_rows, h_texts, wanted, "HAS")
+        report["eligibility"] = {
+            "asked": wanted,
+            "removed": g_out + n_out + h_out,
+            "unstated": g_un + n_un + h_un}
+
     if key and g_rows.empty and n_rows.empty and h_rows.empty:
         report["mode"] = "analogue"
 
@@ -1046,13 +1308,20 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                 # index this is a no-op and HAS behaves as before; with it,
                 # the most accurate arm stops being the one that cannot
                 # show a reader where to look.
-                located = locate_page(has_pages, aid, comp) if has_pages \
-                    else None
+                located = locate_page(has_pages, aid, comp,
+                                      prefer=link) if has_pages else None
                 if located:
+                    # The page and the quote come from the same document,
+                    # always. The extraction's own quote was shown first
+                    # before, and it could come from a different file of
+                    # the same appraisal than the page being cited.
                     detail["page"] = located.get("page")
                     detail["url"] = located.get("url")
-                    detail["passage"] = (detail["passage"]
-                                         or located.get("passage", ""))
+                    detail["passage"] = (located.get("passage", "")
+                                         or detail["passage"])
+                elif detail["passage"]:
+                    detail["passage"] = ("[Not located in the linked "
+                                         "document] " + detail["passage"])
                 for _ in range(n):
                     pairs.append((comp, aid, link, detail))
         # Three different reasons produce an empty HAS table and they need

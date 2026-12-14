@@ -3887,7 +3887,8 @@ def render_batch_page():
 # as separate files through one git push, and have landed out of step five
 # times; a quiet caption naming the stale file turns a confusing TypeError
 # into a one-line answer.
-EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-11b"),
+EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14a"),
+                   "_pico_sim": ("SCHEMA", "22"),
                    "batch_screen": ("BATCH_BUILD", "2026-12-13f")}
 
 
@@ -3901,9 +3902,9 @@ def render_build_warning():
         if found < wanted:
             behind.append(f"{name}.py is {found}, expected {wanted}")
     if behind:
-        st.sidebar.caption("⚠️ Deployed out of step: "
+        st.sidebar.warning("Deployed out of step: "
                            + "; ".join(behind)
-                           + ". Push the remaining files.")
+                           + ". Push the remaining files, then Reboot.")
 
 
 def render_view_switcher():

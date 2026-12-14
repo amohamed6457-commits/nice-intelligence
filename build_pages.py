@@ -147,6 +147,75 @@ def appraisal_for(filename, mapping, patterns):
     return ""
 
 
+def _base(value):
+    """A document's file name, lower case, without folder, query or ending,
+    so a local PDF and the URL it was downloaded from compare equal."""
+    name = str(value or "").split("?")[0].split("#")[0]
+    name = re.split(r"[\\/]", name)[-1].lower()
+    return re.sub(r"\.pdf$", "", name)
+
+
+def document_urls(sim):
+    """Every document the workbook links, by file name and by kind.
+
+    One appraisal has several documents - CT-16471 has its clinical avis,
+    a synthesis, the CEESP efficiency opinion and an English summary - and
+    each page has to carry the link of the document it came from. Giving
+    every page the appraisal's one link is how page 37 of the economic
+    opinion was cited as page 37 of a 30-page avis."""
+    by_name, by_kind = {}, {}
+    try:
+        docs = sim._read("Appraisal_Documents")
+    except Exception:
+        return {"by_name": by_name, "by_kind": by_kind}
+    for _, row in docs.iterrows():
+        url = str(row.get("Source_URL", "") or "").strip()
+        if not url.startswith("http"):
+            continue
+        by_name.setdefault(_base(url), url)
+        kind = str(row.get("Document_Type", "") or "").lower()
+        aid = _norm(row.get("Appraisal_ID", ""))
+        if "tragende" in kind and not url.lower().endswith("_en.pdf"):
+            by_kind.setdefault((aid, "tragende"), url)
+    return {"by_name": by_name, "by_kind": by_kind}
+
+
+def own_url(path, aid, agency, docs, urls):
+    """The link of the document this PDF IS, or "" when that cannot be
+    established. An unknown link is recorded as unknown rather than
+    borrowed from a sibling document: a page without a link can still be
+    matched, but it is never cited as a page of the wrong file."""
+    hit = docs["by_name"].get(_base(path))
+    if hit:
+        return hit
+    folder = os.path.basename(os.path.dirname(os.path.abspath(path))).lower()
+    if agency == "gba":
+        if "reasoning" in folder:
+            return docs["by_kind"].get((_norm(aid), "tragende"), "")
+        # The G-BA's official_source_url is the procedure web page, not a
+        # PDF, so "#page=2" on it pointed nowhere. Without a PDF link of
+        # its own the page is matched but never cited; the passages sheet,
+        # which records each passage's own PDF and page, still cites.
+        official = urls.get(aid, "")
+        return official if official.lower().endswith(".pdf") else ""
+    # HAS's official_source_url is the jcms web page, not the avis PDF, so
+    # it is never a page link. Only a file whose name is a known PDF link's
+    # own name is cited; any other file is matched but never cited.
+    official = urls.get(aid, "")
+    if official.lower().endswith(".pdf") and _base(official) == _base(path):
+        return official
+    return ""
+
+
+def _read_one(job):
+    """One PDF read in a worker process; never raises."""
+    path, relevant, keep_all = job
+    try:
+        return path, pages_of(path, relevant, keep_all), ""
+    except Exception as exc:
+        return path, None, type(exc).__name__
+
+
 def pages_of(path, relevant, keep_all=False):
     """[(page number, text)] for the pages worth indexing."""
     import pdfplumber
@@ -195,6 +264,12 @@ def main():
     ap.add_argument("--everything", dest="only_with_comparators",
                     action="store_false")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--only", default="",
+                    help="comma-separated appraisal ids: rebuild just these "
+                         "and keep every other appraisal already in --out")
+    ap.add_argument("--workers", type=int, default=1,
+                    help="PDFs read in parallel. 4 on a laptop cuts a full "
+                         "rebuild to about a quarter of the time")
     args = ap.parse_args()
     cfg = AGENCIES[args.agency]
     relevant = cfg["relevant"]
@@ -249,11 +324,15 @@ def main():
         files = files[:args.limit]
     print(f"{len(files)} PDF(s) to read\n")
 
+    docs = document_urls(sim)
+    print(f"{len(docs['by_name']):,} document links known from the "
+          "workbook, for matching each PDF to its own URL")
+    only = {_norm(x) for x in str(args.only).split(",") if x.strip()}
+
     log = collections.Counter()
     index = collections.defaultdict(list)
+    jobs = []
     for position, path in enumerate(files, start=1):
-        if position % 200 == 0:
-            print(f"  {position}/{len(files)}...", flush=True)
         aid = appraisal_for(path, mapping, patterns)
         if not aid:
             # Two very different misses, and reporting them as one sent me
@@ -271,21 +350,66 @@ def main():
                 if log["no_identifier_in_filename"] <= 5:
                     print(f"    no identifier in: {name}")
             continue
-        if wanted is not None and _norm(aid) not in wanted:
+        if only and _norm(aid) not in only:
+            continue
+        if wanted is not None and _norm(aid) not in wanted and not only:
             log["no_comparator_to_cite"] += 1
             continue
-        try:
-            found = pages_of(path, relevant, args.all_pages)
-        except Exception as exc:
-            log[f"unreadable_{type(exc).__name__}"] += 1
+        jobs.append((path, aid))
+
+    print(f"{len(jobs):,} PDF(s) to read with {max(1, args.workers)} "
+          "worker(s)")
+    owner = dict(jobs)
+    work = [(path, relevant, args.all_pages) for path, _ in jobs]
+    if args.workers > 1 and len(work) > 1:
+        import multiprocessing
+        pool = multiprocessing.Pool(args.workers)
+        results = pool.imap_unordered(_read_one, work, chunksize=4)
+    else:
+        pool = None
+        results = map(_read_one, work)
+    for position, (path, found, error) in enumerate(results, start=1):
+        if position % 200 == 0:
+            print(f"  {position}/{len(work)}...", flush=True)
+        aid = owner[path]
+        if error:
+            log[f"unreadable_{error}"] += 1
             continue
         if not found:
             log["no_relevant_page"] += 1
             continue
-        url = urls.get(aid, "")
+        url = own_url(path, aid, args.agency, docs, urls)
+        log["pages_with_own_link" if url else "pages_link_unknown"] += \
+            len(found)
+        name = os.path.basename(path)
         for number, text in found:
-            index[aid].append([number, url, text])
+            index[aid].append([number, url, text, name])
         log["indexed"] += 1
+    if pool is not None:
+        pool.close()
+        pool.join()
+
+    if only and os.path.exists(args.out):
+        # A targeted rebuild replaces only the appraisals it was asked for
+        # and keeps the rest of the existing index exactly as it was.
+        previous = {}
+        try:
+            if str(args.out).endswith(".gz"):
+                import gzip
+                with gzip.open(args.out, "rt", encoding="utf-8") as fh:
+                    previous = json.load(fh)
+            else:
+                with open(args.out, encoding="utf-8") as fh:
+                    previous = json.load(fh)
+        except Exception as exc:
+            print(f"Could not read the existing {args.out} ({exc}); "
+                  "nothing written.")
+            return 1
+        kept = {k: v for k, v in previous.items() if _norm(k) not in only}
+        print(f"kept {len(kept):,} appraisals from the existing index, "
+              f"replaced {len(previous) - len(kept):,}")
+        kept.update(index)
+        index = kept
 
     # Gzipped by default. The index is one large JSON blob of French prose
     # that git cannot delta between versions, so every push would carry
