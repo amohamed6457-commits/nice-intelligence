@@ -1,3 +1,4 @@
+import json
 import os
 import re
 
@@ -5,7 +6,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14g"
+PANEL_BUILD = "2026-12-14h"
 
 try:
     import translate_live
@@ -449,6 +450,8 @@ def _population_detail(st, rows, event, data, page_only):
             seen.add(aid)
             ids.append(aid)
     found = _lookup(gba, ids)
+    _render_study_design(st, "G-BA", ids, data, f"pop_{at}")
+    st.markdown("**Where G-BA defined this population**")
     table = []
     for aid in ids:
         record = found.get(aid)
@@ -531,6 +534,211 @@ def _where_text(source, detail, basis, agency):
                 if chapter else "committee discussion")
     return ""
 
+
+
+# ---------------------------------------------------------------------------
+# Study design, shown first when a comparator or population row is ticked:
+# which trials the agency's decision rests on, their phase and design, then
+# the comparator table. Self-contained, so it does not depend on which build
+# of batch_screen is deployed.
+_STORES = {}
+
+
+def _store(path):
+    """A JSON store, reloaded only when the file changes; {} if absent."""
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return {}
+    cached = _STORES.get(path)
+    if not cached or cached[0] != stamp:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                loaded = json.load(handle)
+        except Exception:
+            loaded = {}
+        _STORES[path] = (stamp, loaded if isinstance(loaded, dict) else {})
+    return _STORES[path][1]
+
+
+# Upper-case tokens that are not trials: genes, proteins, mutations, scales,
+# agencies and abbreviations. TA1079 listed V600E and VEGF beside FRESCO-2.
+NOT_A_TRIAL = {
+    "VEGF", "VEGFR", "VEGFR2", "EGFR", "HER2", "HER3", "ERBB2", "BRAF",
+    "KRAS", "NRAS", "RAS", "ALK", "ROS1", "MET", "RET", "NTRK", "FGFR",
+    "FGFR1", "FGFR2", "FGFR3", "PDGFR", "PDGFRA", "KIT", "BRCA", "BRCA1",
+    "BRCA2", "PDL1", "PD1", "CTLA4", "CD19", "CD20", "CD30", "CD33", "CD38",
+    "BCMA", "TNF", "IL6", "IL17", "IL23", "JAK", "JAK2", "BTK", "BCL2",
+    "PARP", "HRD", "MSI", "MSIH", "MMR", "DMMR", "PMMR", "TMB", "HLA",
+    "CDK4", "CDK6", "CDK46", "PIK3CA", "AKT", "MTOR", "IDH1", "IDH2",
+    "FLT3", "NPM1", "TP53", "ESR1", "EXON", "ECOG", "WHO", "NICE", "NHS",
+    "FDA", "EMA", "MHRA", "CDF", "QALY", "ICER", "OS", "PFS", "DFS", "EFS",
+    "ORR", "HRQOL", "EQ5D", "EQ5D5L", "EQ5D3L", "QLQC30", "EORTC", "FACT",
+    "SF36", "SMR", "ASMR", "GBA", "HAS", "IQWIG", "UK", "US", "EU", "NSCLC",
+    "SCLC", "RCC", "HCC", "CRC", "MCRC", "AML", "CLL", "MM", "DLBCL",
+    "TNBC", "HIV", "HCV", "HBV", "COPD", "RRMS", "SPMS", "ITC", "NMA",
+    "MAIC", "STC", "RWE", "RCT", "BSC", "SACT", "ERG", "EAG", "TA",
+    "ITT", "UE", "SUE", "SUES", "AE", "AES", "SAE", "CTCAE", "MEDDRA",
+    "PRO", "PROS", "AIS", "ATC", "ZVT", "EPAR", "SGB", "AMNOG", "AM", "RL",
+    "MCID", "LOCF", "MMRM", "HR", "KI", "RR", "OR", "SMD", "PT", "SOC"}
+MUTATION = re.compile(r"^[A-Z]\d{2,4}[A-Z]?$")
+# Stems that stay non-trials with a number on: HIV-1, IL-17, CYP3A4,
+# SGLT2, CD20, NYHA III.
+NOT_A_TRIAL_STEM = {"HIV", "HCV", "HBV", "IL", "CYP", "CYPA", "GLP",
+                    "SGLT", "DPP", "COVID", "SARSCOV", "CD", "CDK", "FGFR",
+                    "HER", "IDH", "BRCA", "JAK", "PDL", "PD", "CTLA", "EQ",
+                    "SF", "HADS", "NYHA", "GOLD", "CKD", "KPS", "ISS",
+                    "RISS", "IPSS", "TNM", "VEGFR", "FLT", "FVIII", "FIX"}
+
+
+def clean_trials(names):
+    """Trial names once each, without genes, mutations or abbreviations."""
+    out, seen = [], set()
+    for name in names or []:
+        text = " ".join(str(name or "").split()).strip(" ,.;:")
+        flat = re.sub(r"[^A-Z0-9]", "", text.upper())
+        stems = {re.sub(r"\d+[A-Z]?\d*$", "", flat),
+                 re.sub(r"(?:IV|I{1,3})$", "", flat)}
+        if len(flat) < 3 or flat.isdigit() or flat in NOT_A_TRIAL \
+                or MUTATION.match(flat) or stems & NOT_A_TRIAL_STEM \
+                or flat in seen:
+            continue
+        seen.add(flat)
+        out.append(text)
+    return out
+
+
+# G-BA's decision text names its studies - "die Studie KOMET", "die
+# Zulassungsstudien CLARITY und CLARITY EXTENSION" - and states their
+# phase and design in German. Read deterministically; nothing is inferred.
+_GBA_STUDY = re.compile(
+    r"\b(?:Zulassungsstudie|Hauptstudie|Studie|Teilstudie|Extensionsstudie)"
+    r"n?\s+((?:[A-Z][A-Za-z0-9]*(?:[-/][A-Za-z0-9]+)*(?:\s+(?:IV|I{1,3})\b)?)"
+    r"(?:\s+(?:und|sowie|bzw\.?|oder)\s+[A-Z][A-Za-z0-9]*"
+    r"(?:[-/][A-Za-z0-9]+)*(?:\s+(?:IV|I{1,3})\b)?|\s+[A-Z]{3,}\b|"
+    r",\s*[A-Z][A-Z0-9]+(?:[-/][A-Za-z0-9]+)*(?:\s+(?:IV|I{1,3})\b)?)*)")
+_NAMED_TRIAL = re.compile(r"\b[A-Z][A-Z0-9]{2,}(?:-[A-Z0-9]+)*-\d{1,4}[a-z]?\b")
+_PHASE = re.compile(r"\bphase[- ]?(iv|iii|ii|i|[1-4])(?:\s*[/-]\s*(iii|ii|i|[1-4]))?"
+                    r"(?![a-z])")
+_ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4"}
+_DESIGN_WORDS = [
+    ("Non-randomised", r"nicht[- ]randomisiert|non[- ]randomi[sz]ed|"
+                       r"non randomisee"),
+    ("Randomised", r"(?<!nicht )(?<!nicht-)randomisiert|(?<!non-)(?<!non )"
+                   r"randomi[sz]ed|(?<!non )randomisee"),
+    ("Double-blind", r"doppelblind|double[- ]blind|double aveugle"),
+    ("Open-label", r"open[- ]label|unverblindet|offene[nr]? (?:\w+ )?studie|"
+                   r"ouverte"),
+    ("Placebo-controlled", r"placebo[- ]?kontrolliert|placebo[- ]controlled|"
+                           r"contre placebo|versus placebo"),
+    ("Active-controlled", r"aktiv[- ]?kontrolliert|active[- ]controlled"),
+    ("Single-arm", r"einarmig|single[- ]arm|bras unique"),
+    ("Indirect comparison", r"indirekte[nr]? vergleich|indirect comparison|"
+                            r"comparaison indirecte"),
+    ("Registry", r"registerdaten|registerstudie|registry|registre"),
+    ("Observational", r"beobachtungsstudie|nicht[- ]interventionell|"
+                      r"observational|observationnelle"),
+]
+
+
+def _gba_design(rows):
+    """Trials, phases and design words from G-BA's decision text."""
+    cols = ["committee_reasoning", "benefit_conclusion", "mortality",
+            "morbidity", "quality_of_life", "adverse_events"]
+    text = " ".join(str(v) for c in cols if c in rows.columns
+                    for v in rows[c].dropna().astype(str))
+    if not text.strip():
+        return None
+    names = []
+    for match in _GBA_STUDY.finditer(text):
+        for part in re.split(r"\s+(?:und|sowie|bzw\.?|oder)\s+|,\s*|/",
+                             match.group(1)):
+            part = part.strip()
+            # A study name is written in capitals or carries a digit;
+            # "Studie Die" or "Studie Patienten" is ordinary German.
+            if sum(c.isupper() or c.isdigit() for c in part) >= 3:
+                names.append(part)
+    names += _NAMED_TRIAL.findall(text)
+    folded = sim._fold(text)
+    phases = []
+    for match in _PHASE.finditer(folded):
+        first = _ROMAN.get(match.group(1), match.group(1))
+        second = _ROMAN.get(match.group(2) or "", match.group(2) or "")
+        label = f"Phase {first}" + (f"/{second}" if second else "")
+        if label not in phases:
+            phases.append(label)
+    design = [label for label, pattern in _DESIGN_WORDS
+              if re.search(pattern, folded)]
+    return {"trials": clean_trials(names), "phases": phases,
+            "design": design, "patients": None,
+            "from": "G-BA decision text"}
+
+
+def _design_for(agency, aid, data):
+    """{'trials', 'phases', 'design', 'patients', 'from'} or None."""
+    key = re.sub(r"[^A-Za-z0-9]+", "", str(aid or "")).upper()
+    if agency == "NICE":
+        found = _store("nice_endpoints.json").get(key)
+        if not found:
+            return None
+        return {"trials": clean_trials(found.get("trials")),
+                "phases": list(found.get("phases") or []),
+                "design": list(found.get("study_design") or []),
+                "patients": None, "from": "NICE committee discussion"}
+    if agency == "HAS":
+        found = _store("has_design.json").get(key)
+        if not found:
+            return None
+        return {"trials": clean_trials(found.get("trials")),
+                "phases": list(found.get("phases") or []),
+                "design": list(found.get("study_design") or []),
+                "patients": found.get("patients_enrolled"),
+                "from": "HAS avis"}
+    frame = (data or {}).get("gba")
+    if frame is None or "appraisal_id" not in frame.columns:
+        return None
+    rows = frame[frame["appraisal_id"].astype(str).str.strip().str.upper()
+                 == str(aid).strip().upper()]
+    return _gba_design(rows) if len(rows) else None
+
+
+def _render_study_design(st, agency, ids, data, key):
+    """The trials behind the ticked row, before its comparator table."""
+    table = []
+    for aid in ids:
+        found = _design_for(agency, aid, data) or {}
+        patients = found.get("patients")
+        table.append({
+            "Appraisal": aid,
+            "Trials": ", ".join(found.get("trials") or []) or "—",
+            "Phase": ", ".join(found.get("phases") or []) or "—",
+            "Study design": ", ".join(found.get("design") or []) or "—",
+            "Patients": f"{int(patients):,}" if isinstance(
+                patients, (int, float)) and patients == patients else "",
+            "Read from": found.get("from") or "not extracted",
+        })
+    if not table:
+        return
+    st.markdown("**Study design**")
+    frame = pd.DataFrame(table)
+    if not frame["Patients"].astype(str).str.strip().any():
+        frame = frame.drop(columns=["Patients"])
+    # No key: a plain table is not a widget, and the panel can be drawn
+    # under more than one agency tab in the same run.
+    st.dataframe(
+        frame, hide_index=True, width="stretch",
+        column_config={
+            "Trials": st.column_config.TextColumn(
+                "Trials", width="medium",
+                help="The studies the agency's decision names."),
+            "Study design": st.column_config.TextColumn(
+                "Study design", width="medium",
+                help="Every design the decision text mentions: the pivotal "
+                     "trial and, where discussed, supporting evidence such "
+                     "as registry data or an indirect comparison."),
+            "Read from": st.column_config.TextColumn("Read from",
+                                                     width="small"),
+        })
 
 
 def _row_sources(st, rows, event, label, page_only, data, field):
@@ -616,6 +824,12 @@ def _row_sources(st, rows, event, label, page_only, data, field):
         })
 
     st.markdown(f"**{comparator}** — {len(table)} appraisal(s)")
+    _render_study_design(st, agency, [t["Appraisal"] for t in table], data,
+                         f"{field}_{at}")
+    st.markdown("**" + {"G-BA": "Appropriate comparator therapy (zVT)",
+                        "HAS": "Comparators named by HAS",
+                        "NICE": "Comparators NICE recorded"}.get(
+                            agency, "Comparators") + "**")
     frame_out = pd.DataFrame(table)
     note = {}
     mapping = _englished(st, [frame_out], ["Indication", "What it says"],
