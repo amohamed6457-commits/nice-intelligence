@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 23
+SCHEMA = 24
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -1097,7 +1097,8 @@ TRIAL_ARM = re.compile(
 # A partner drug in a regimen: an INN ending, or placebo.
 _PARTNER = re.compile(
     r"(?:mab|nib|ciclib|lisib|parib|zomib|limus|platin|taxel|rubicin|"
-    r"trozole|mestane|xifen|xifene|strant|relin|lutamide|terone|tecan|"
+    r"trexed|trexate|trozole|mestane|xifen|xifene|strant|relin|lutamide|"
+    r"terone|tecan|"
     r"cycline|mycin|tabine|fosfamide|cept)$")
 _JOIN = (r"(?:plus|with|\+|in\s+combination\s+with|combined\s+with|"
          r"together\s+with)")
@@ -1121,6 +1122,132 @@ def _regimen(comparator, quote, drug_key=None):
             if partner == "placebo" or _PARTNER.search(partner):
                 return f"{name} + {partner}"
     return name
+
+
+# HAS states its own comparators in the avis section "comparateurs
+# cliniquement pertinents" (CCP), the French equivalent of the G-BA's zVT,
+# and ends it with a conclusion sentence listing them. The endpoint
+# extraction reads the trial sections instead, so the CCP list - where
+# palbociclib with letrozole is named - was never read at all.
+CCP_LIST = re.compile(
+    r"comparateurs?\s+cliniquement\s+pertinents?\s+(?:de\s+[^()]{0,40}?"
+    r"(?:\([^)]{0,40}\)\s*)?)?(?:sont|est)\s*:?\s*(.{0,600}?)"
+    r"(?:\.\s|\.$|$)")
+CCP_NONE = re.compile(r"(?:pas|aucun)\s+(?:de\s+)?comparateurs?\s+"
+                      r"cliniquement\s+pertinents?")
+CCP_RULED = re.compile(
+    r"([^.;]{0,160}?)\s+(?:n.?est|ne\s+sont)\s+pas\s+(?:un|une|des|de)?\s*"
+    r"comparateurs?\s+cliniquement\s+pertinents?")
+CCP_JOIN = re.compile(
+    r"\bassocian\w*|\ben\s+association\b|\bassocie\w*\b|\+|\bplus\b|"
+    r"\bbitherapie\b|\btritherapie\b")
+AI_CLASS = re.compile(r"inhibiteurs?\s+de\s+l.?aromatase|aromatase\s+inhib")
+
+
+def _split_outside(text, separators):
+    """Split on separators that are not inside parentheses, so "(letrozole
+    ou anastrozole)" stays one alternative."""
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            hit = separators.match(text, i)
+            if hit:
+                parts.append(text[start:i])
+                start = i = hit.end()
+                continue
+        i += 1
+    parts.append(text[start:])
+    return [p.strip() for p in parts if p.strip()]
+
+
+def _fr_drugs(text):
+    """INN-like drug names in folded French text, in order of appearance,
+    plus the aromatase-inhibitor class when it is named as a class."""
+    folded = _fold(text)
+    found = []
+    for word in re.findall(r"[a-z]{6,}", folded):
+        if _PARTNER.search(word) and word not in found:
+            found.append(word)
+    if AI_CLASS.search(folded):
+        found.append("aromatase inhibitor")
+    return found
+
+
+def _fr_display(word):
+    """The English INN for a folded French name: tamoxifene -> Tamoxifen."""
+    if word.endswith("xifene"):
+        word = word[:-1]
+    return word.capitalize()
+
+
+def _ccp_names(fragment):
+    """Comparators in one CCP clause: alternatives split on "ou", commas,
+    semicolons and a list's "et"; drugs joined by an association word kept
+    as one regimen.
+
+    HAS often writes the whole list in brackets after "ceux cités dans le
+    tableau (...)". The brackets are unwrapped when nothing outside them
+    names a drug, or the three options fuse into one regimen."""
+    text = _fold(fragment).strip()
+    wrapped = re.match(r"^([^()]*)\((.*)\)[\s.]*$", text)
+    if wrapped and not _fr_drugs(wrapped.group(1)):
+        text = wrapped.group(2)
+    out = []
+    separators = re.compile(r"\s+ou\s+|\s*[,;]\s*|\s+et/ou\s+")
+    for part in _split_outside(text, separators):
+        # "et" lists alternatives unless an association word makes the
+        # part a regimen: "bithérapie associant palbociclib et letrozole".
+        pieces = [part] if CCP_JOIN.search(part) else \
+            _split_outside(part, re.compile(r"\s+et\s+"))
+        for piece in pieces:
+            drugs = _fr_drugs(piece)
+            if len(drugs) > 1 and CCP_JOIN.search(piece):
+                name = " + ".join(sorted(_fr_display(d) for d in drugs))
+                if name not in out:
+                    out.append(name)
+                continue
+            for d in drugs:
+                if _fr_display(d) not in out:
+                    out.append(_fr_display(d))
+    return out
+
+
+def has_ccp(index, appraisal_id):
+    """HAS's own comparators for one appraisal, read from the verified pages
+    of its avis: (comparators, ruled_out), each a list of dicts with the
+    name, page, link and the sentence it was read from.
+
+    Only pages that carry their own document's link are read, so every
+    comparator found here can be cited to the page it was stated on."""
+    named, ruled = [], []
+    for entry in index.get(str(appraisal_id), []):
+        if len(entry) > 4 and not entry[4]:
+            continue
+        page, url, text = entry[0], entry[2], entry[3] if len(entry) > 3 else ""
+        folded = _fold(text)
+        for match in CCP_RULED.finditer(folded):
+            for name in _ccp_names(match.group(1)):
+                ruled.append({"comparator": name, "page": page, "url": url,
+                              "passage": " ".join(match.group(0).split())})
+        if CCP_NONE.search(folded):
+            continue
+        for match in CCP_LIST.finditer(folded):
+            for name in _ccp_names(match.group(1)):
+                if any(name == r["comparator"] for r in ruled):
+                    continue
+                named.append({"comparator": name, "page": page, "url": url,
+                              "passage": " ".join(match.group(0).split())})
+    seen, unique = set(), []
+    for item in named:
+        if item["comparator"] not in seen:
+            seen.add(item["comparator"])
+            unique.append(item)
+    return unique, ruled
 
 
 def _nice_pairs(rows, extracted, drug_key=None, ruled=None):
@@ -1365,10 +1492,28 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                         h_rows.get("official_source_url",
                                    pd.Series("", index=h_rows.index))))
         docs = data.get("documents") or {}
+        has_ruled = []
         for aid in h_rows.appraisal_id.dropna().astype(str):
             norm = re.sub(r"[^A-Za-z0-9]+", "", aid).upper()
             link = docs.get(aid) or urls.get(aid, "")
+            # HAS's own list first, from the CCP section of the avis, so
+            # where it and the trial section name the same drug the row
+            # carries the committee's basis and its page, not the trial's.
+            ccp, ruled_here = has_ccp(has_pages, aid) if has_pages \
+                else ([], [])
+            for item in ruled_here:
+                has_ruled.append(dict(item, id=aid))
+            ruled_keys = {comparator_key(r["comparator"]) for r in ruled_here}
+            for item in ccp:
+                pairs.append((item["comparator"], aid, link,
+                              {"passage": item["passage"],
+                               "basis": "agency (CCP)",
+                               "page": item["page"], "url":
+                               f"{item['url']}#page={item['page']}",
+                               "match": 1.0}))
             for comp, n in comparators.get(norm, {}).items():
+                if comparator_key(comp) in ruled_keys:
+                    continue
                 detail = {"passage": (QUOTES.get(norm) or {}).get(comp, ""),
                           "basis": (BASIS.get(norm) or {}).get(comp, ""),
                           "match": float(n)}
@@ -1398,6 +1543,8 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
         # not covering these appraisals, or no comparator named in them.
         ids = {re.sub(r"[^A-Za-z0-9]+", "", str(x)).upper()
                for x in h_rows["appraisal_id"].dropna().astype(str)}
+        if has_ruled:
+            report["has_ruled_out"] = has_ruled
         report["has_source"] = {
             "file": bool(comparators),
             "records": int(len(h_rows)),

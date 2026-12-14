@@ -5,7 +5,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14b"
+PANEL_BUILD = "2026-12-14c"
 
 try:
     import translate_live
@@ -415,6 +415,7 @@ WHERE_FALLBACK = {
     "clinical (trial section)": "clinical section",
     "designated (zVT)": "zVT section of the resolution",
     "trial": "the trial's control arm, not the committee's choice",
+    "agency (CCP)": "the avis's clinically relevant comparators section",
 }
 
 WHY_BLANK = {
@@ -896,12 +897,17 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                                 f"the {', '.join(row['facets'])}. It is listed "
                                 "below but left out of the divergence table.")
 
-    ruled = report.get("nice_ruled_out") or []
-    if ruled:
-        named = "; ".join(f"{r['comparator']} ({r['id']}"
-                          + (f" §{r['section']}" if r.get("section") else "")
-                          + ")" for r in ruled)
-        st.caption(f"Ruled out by the NICE committee, so not counted as "
+    for agency, field, where in (("NICE", "nice_ruled_out", "section"),
+                                 ("HAS", "has_ruled_out", "page")):
+        ruled = report.get(field) or []
+        if not ruled:
+            continue
+        mark = "\u00a7" if where == "section" else "p."
+        named = "; ".join(
+            f"{r['comparator']} ({r['id']}"
+            + (f" {mark}{r[where]}" if r.get(where) else "") + ")"
+            for r in ruled)
+        st.caption(f"Ruled out by {agency}, so not counted as "
                    f"comparators: {named}.")
 
     _latest_banner(st, report, data)
