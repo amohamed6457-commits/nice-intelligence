@@ -1,3 +1,44 @@
+"""
+Page-level source citation for G-BA and HAS records.
+
+The workbook carries three sheets the app has never read:
+
+    GBA_Decision_Passages   3,911 rows / 982 resolutions — the text the G-BA
+                            published, with the page it sits on
+    HAS_Economic_Pages      2,586 rows / 229 opinions — page-by-page text of
+                            the avis d'efficience
+    Economic_Findings       5,803 rows / 225 opinions — a value, a unit, a
+                            page and the passage it was read from
+
+Every row carries a source_url and an integer document_page, so each passage
+can be shown inline with a link that opens the official PDF scrolled to the
+page it came from. That is the whole point of this module: a reader should
+never have to take the app's word for a finding.
+
+Three things this module is careful about.
+
+**Parts are not pages.** A section's text can run across pages, recorded as
+part 1, 2, 3. In every one of the 101 multi-part groups the parts sit on
+DIFFERENT pages, so each part gets its own link. Joining them under one page
+number would cite the wrong page for most of the text.
+
+**Not every "finding" is an ICER.** Of 5,803 economic findings only 3,054 are
+a reported ICER. 1,720 are "Monetary ratio; verify interpretation" and 406 are
+a willingness-to-pay threshold that is explicitly NOT an ICER. Presenting
+those as cost-effectiveness results would be wrong, so the finding type is
+shown as a label on every value and the non-ICER types are visually separated.
+
+**The workbook may not have the sheets.** Two files have shipped under the
+name NICE_v14_updated_2026-09-28.xlsx — one with 6 sheets, one with 15. On the
+6-sheet file every frame here arrives empty and the panel renders nothing at
+all, rather than raising.
+
+Usage, matching the nice_attributes convention:
+
+    source_citations.attach(gba_passages, has_pages, economic_findings)
+    source_citations.render_panel("G-BA", appraisal_id)
+"""
+
 import hashlib
 import html as _html
 import json
@@ -13,6 +54,7 @@ _GBA = None        # appraisal_id -> DataFrame of passages
 _HAS_PAGES = None
 _FINDINGS = None
 _COSTS = None      # appraisal_id -> DataFrame of GBA_Treatment_Costs rows
+CITATIONS_BUILD = "2026-12-15a"   # app3 warns when a deploy is behind this
 _TABLES = None     # appraisal_id -> [{page, header, rows, notes}]
 _TRANSLATIONS = None       # sha1(text)[:16] -> English rendering
 TRANSLATIONS_FILE = "translations.json"
@@ -359,7 +401,32 @@ def translation_for(text):
     return _load_translations().get(key)
 
 
-def collapse_repeats(text, min_shared=30, min_words=4):
+def _shared_ends(parts):
+    """(opening, ending) common to every paragraph, on word boundaries."""
+    opening = parts[0]
+    for part in parts[1:]:
+        limit = min(len(opening), len(part))
+        i = 0
+        while i < limit and opening[i] == part[i]:
+            i += 1
+        opening = opening[:i]
+    if " " in opening:
+        opening = opening[:opening.rfind(" ") + 1]
+
+    rest = [p[len(opening):] for p in parts]
+    ending = rest[0]
+    for part in rest[1:]:
+        limit = min(len(ending), len(part))
+        i = 0
+        while i < limit and ending[-1 - i] == part[-1 - i]:
+            i += 1
+        ending = ending[len(ending) - i:] if i else ""
+    if " " in ending:
+        ending = ending[ending.find(" "):]
+    return opening, ending
+
+
+def collapse_repeats(text, min_shared=60):
     """Collapse near-identical paragraphs that differ only by subgroup.
 
     G-BA files its reasoning per subgroup, and app3 renders the joined
@@ -379,33 +446,30 @@ def collapse_repeats(text, min_shared=30, min_words=4):
              if p.strip()]
     if len(parts) < 2:
         parts = [p.strip() for p in body.split("\n") if p.strip()]
-    # Same paragraph filed twice: keep one, preserve order.
-    unique = list(dict.fromkeys(parts))
-    fallback = text if len(unique) == len(parts) else "\n\n".join(unique)
-    parts = unique
     if len(parts) < 2:
-        return fallback
+        return text
 
-    shared = parts[0]
-    for part in parts[1:]:
-        limit = min(len(shared), len(part))
-        i = 0
-        while i < limit and shared[i] == part[i]:
-            i += 1
-        shared = shared[:i]
+    opening, ending = _shared_ends(parts)
+    shared = len(opening) + len(ending)
+    shortest = min(len(p) for p in parts)
+    # Needs real redundancy AND most of the shortest paragraph, so genuinely
+    # different paragraphs that happen to start alike are left alone.
+    if shared < min_shared or shared < shortest * 0.45:
+        return text
 
-    # Trim to a word boundary only if the match stopped MID-word, so a
-    # complete last word ("mellitus") is kept.
-    if any(len(p) > len(shared) and p[len(shared)].isalnum() for p in parts):
-        shared = shared[:shared.rfind(" ")] if " " in shared else ""
-    shared = shared.rstrip()
-    if len(shared) < min_shared or len(shared.split()) < min_words:
-        return fallback
+    middles = [p[len(opening):len(p) - len(ending) if ending else len(p)].strip()
+               for p in parts]
+    if not all(middles) or len(set(middles)) < len(middles):
+        return text       # identical middles means these really are copies
 
-    tails = [p[len(shared):].lstrip(" ,;:-").strip() for p in parts]
-    if not all(tails):
-        return fallback
-    return shared + ":\n\n" + "\n".join("- " + t for t in tails)
+    skeleton = opening.strip()
+    if ending:
+        skeleton += " […] " + ending.strip()
+    out = [skeleton, ""]
+    for i, middle in enumerate(middles, 1):
+        out.append(f"{i}. […] = {middle}" if ending else f"{i}. {middle}")
+    return "\n\n".join(out)
+
 
 def display_text(value):
     """What to SHOW for any field on the record.
@@ -514,48 +578,268 @@ def _eur(low, high):
     return lo or hi or "—"
 
 
-def _render_cost_table(appraisal_id):
+# ── treatment-cost table ─────────────────────────────────────────────────────
+# The G-BA prints section 4 as a laid-out table: per patient group, the
+# medicine assessed, then each comparator regimen, with drug rows, service
+# rows and totals. Flattened into a quotation it reads as a wall of figures,
+# so it is drawn here from GBA_Treatment_Costs (as repaired by gba_cost_fix):
+# grouped by patient group and role, totals in bold, and a bar per row on one
+# scale per patient group so the assessed medicine can be read against its
+# comparators at a glance. The passage stays one click away beneath it.
+
+_COST_SERVICE = re.compile(r"gkv|\bshi\b|statutory|leistung|services", re.I)
+_COST_TOTAL = re.compile(r"^\s*(total|gesamt|insgesamt)\b|\btotal\b.*\btherapy\b|"
+                         r"\bgesamt\s*$", re.I)
+_COST_YEAR = re.compile(r"^\s*(erstes jahr|folgejahre?|first year|1st year|"
+                        r"subsequent years?|following years?)\b", re.I)
+_COST_HEADER = re.compile(r"^\s*(designation of the therapy|bezeichnung der therapie)\b", re.I)
+_COST_SECTION_LINE = re.compile(
+    r"^\s*(medicinal product to be assessed|appropriate comparator therapy|"
+    r"zu bewertendes arzneimittel|zweckmäßige vergleichstherapie)\s*:?\s*$", re.I)
+_COST_BOILERPLATE = re.compile(
+    r"^\s*(\d+|courtesy translation.*|annual treatment costs\s*:?|"
+    r"jahrestherapiekosten\s*:?|\d\.\s*(treatment costs|therapiekosten)|"
+    r"treatment costs|therapiekosten|costs after deduction.*|kosten nach abzug.*|"
+    r".*lauer-taxe.*)\s*$", re.I)
+_COST_AMOUNT = re.compile(r"€|\d,\d{2}\b|\d\.\d{2}\b")
+_COST_PRICE_DATE = re.compile(
+    r"(?:as last revised|last revised|stand(?: der)?(?: lauer-taxe)?)\s*:?\s*"
+    r"(\d{1,2}\.?\s*[A-Za-zäöüÄÖÜ]+\s+\d{4}|\d{1,2}\.\s?\d{1,2}\.\s?\d{4})", re.I)
+_COST_GLOSS = {
+    "zusätzlich notwendige gkv-leistungen": "Additionally required SHI services",
+    "zusätzlich notwendige gkv leistungen": "Additionally required SHI services",
+    "gesamt": "Total",
+    "kombinationstherapie gesamt": "Total combination therapy",
+    "erstes jahr": "First year",
+    "folgejahre": "Subsequent years",
+    "folgejahr": "Subsequent year",
+}
+_COST_ROLE_A, _COST_ROLE_C = "Assessed medicine", "Comparator"
+_COST_ROLE_S = "Additional statutory-insurance services"
+
+_COST_CSS = """
+<style>
+.gbac-head{margin:2px 0 6px;font-size:.86rem;line-height:1.45;opacity:.85}
+.gbac-head b{font-weight:600}
+.gbac-t{width:100%;border-collapse:collapse;font-size:.9rem;margin:0 0 4px}
+.gbac-t td{padding:4px 8px;border-bottom:1px solid rgba(128,128,128,.14);
+  vertical-align:middle;line-height:1.35}
+.gbac-sec td{padding:12px 8px 4px;font-size:.7rem;font-weight:600;
+  letter-spacing:.07em;text-transform:uppercase;opacity:.6;border-bottom:none}
+.gbac-name{width:44%}
+.gbac-amt{width:25%;text-align:right;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.gbac-bar{width:31%;min-width:90px}
+.gbac-track{position:relative;height:8px;border-radius:4px;
+  background:rgba(128,128,128,.10)}
+.gbac-base,.gbac-span{position:absolute;top:0;height:8px;border-radius:4px}
+.gbac-span{min-width:4px}
+.gbac-A .gbac-base{background:rgba(79,141,247,.28)}
+.gbac-A .gbac-span{background:#4f8df7}
+.gbac-C .gbac-base{background:rgba(150,150,150,.22)}
+.gbac-C .gbac-span{background:rgba(150,150,150,.85)}
+.gbac-total td{font-weight:600;border-top:1px solid rgba(128,128,128,.40)}
+.gbac-part .gbac-name,.gbac-year .gbac-name{padding-left:24px}
+.gbac-part .gbac-track,.gbac-year .gbac-track{opacity:.55}
+.gbac-svc td{font-size:.8rem;opacity:.62}
+.gbac-svc .gbac-name{padding-left:24px}
+.gbac-flag{cursor:help}
+</style>
+"""
+
+
+_COST_YEAR_WORDS = ((re.compile(r"\bErstes Jahr\b"), "first year"),
+                    (re.compile(r"\bFolgejahre\b"), "subsequent years"),
+                    (re.compile(r"\bFolgejahr\b"), "subsequent year"))
+# A patient-group heading names a group: a lettered item ("a)", "a1)") or
+# a population ("Adults with …", "Erwachsene mit …"). Text from a services
+# table that sits before a header ("Kosten pro Einheit …") is not one.
+_COST_GROUP_START = re.compile(
+    r"^\s*([a-z]\d?\)|[a-z]\d?\.\s)|^\s*(adult|adults|children|adolescents|infants|"
+    r"neonates|patients?|women|men|people|persons|erwachsene|kinder|jugendliche|"
+    r"säuglinge|neugeborene|patient(?:inn)?en|frauen|männer|personen)\b", re.I)
+_COST_NOT_GROUP = re.compile(r"kosten pro|anzahl|art der leistung|bezeichnung|"
+                             r"costs? per|number of|type of service", re.I)
+
+
+def _cost_label(label):
+    text = _text(label) or "—"
+    if _show_english():
+        key = re.sub(r"\d+$", "", text).strip().lower()
+        text = _COST_GLOSS.get(key, text)
+        for pattern, english in _COST_YEAR_WORDS:
+            text = pattern.sub(english, text)
+    return text
+
+
+def _population_headings(text):
+    """The patient-group headings of a Treatment costs passage, in order: the
+    lines standing before each table header. A header repeated at a page
+    break has only boilerplate before it and yields nothing."""
+    headings, buffer = [], []
+    for line in str(text or "").splitlines():
+        if _COST_HEADER.match(line):
+            heading = " ".join(buffer).strip()
+            if (heading and _COST_GROUP_START.match(heading)
+                    and not _COST_NOT_GROUP.search(heading) and len(heading) <= 600):
+                headings.append(heading)
+            buffer = []
+        elif _COST_SECTION_LINE.match(line) or _COST_AMOUNT.search(line):
+            buffer = []
+        elif not _COST_BOILERPLATE.match(line) and line.strip():
+            buffer.append(line.strip())
+    return headings
+
+
+def _cost_groups(rows):
+    """One frame per patient group. A table block that opens with the
+    medicine assessed starts a group; any other block continues the group
+    before it (a table carried over a page break)."""
+    if "table_block" not in rows.columns:
+        return [rows]
+    groups = []
+    for _, part in rows.groupby("table_block", sort=False, dropna=False):
+        first = _text(part["therapy_role"].iloc[0]) if "therapy_role" in part else ""
+        context = _text(part["source_context"].iloc[0]) if "source_context" in part else ""
+        opens = first == _COST_ROLE_A or bool(re.search(
+            r"medicinal product to be assessed|zu bewertendes arzneimittel",
+            context or "", re.I))
+        if opens or not groups:
+            groups.append([part])
+        else:
+            groups[-1].append(part)
+    return [pd.concat(g) for g in groups]
+
+
+def _cost_lines(frame):
+    """[kind, section, label, low, high, check] per row. kind is drug, part
+    (a component a later total sums up), total, year, or service; section
+    is 'A' (medicine assessed) or 'C' (comparator)."""
+    out, section = [], "A"
+    for _, r in frame.iterrows():
+        label, role = _text(r.get("therapy_label")) or "", _text(r.get("therapy_role")) or ""
+        if role == _COST_ROLE_A:
+            section = "A"
+        elif role == _COST_ROLE_C:
+            section = "C"
+        if role == _COST_ROLE_S or _COST_SERVICE.search(label):
+            kind = "service"
+        elif _COST_TOTAL.search(label):
+            kind = "total"
+        elif _COST_YEAR.match(label):
+            kind = "year"
+        elif label.lstrip().startswith("+"):
+            kind = "part"
+        else:
+            kind = "drug"
+        out.append([kind, section, label, r.get("annual_cost_lower_EUR"),
+                    r.get("annual_cost_upper_EUR"), _text(r.get("cost_check")) or ""])
+    # Drug rows a later total sums up are its components: the second and
+    # later ones are drawn as '+ …' under the first.
+    for i, line in enumerate(out):
+        if line[0] != "total":
+            continue
+        j, drugs = i - 1, []
+        while j >= 0 and out[j][0] != "total" and out[j][1] == line[1]:
+            if out[j][0] == "service" and drugs:
+                break
+            if out[j][0] in ("drug", "part"):
+                drugs.append(j)
+            j -= 1
+        for k in sorted(drugs)[1:]:
+            out[k][0] = "part"
+    return out
+
+
+def _cost_bar(low, high, scale):
+    try:
+        lo, hi = float(low), float(high)
+    except (TypeError, ValueError):
+        return ""
+    if not scale or hi != hi or lo != lo or hi <= 0:
+        return ""
+    lo, hi = min(lo, hi), max(lo, hi)
+    base = 100 * lo / scale
+    span = max(100 * (hi - lo) / scale, 0)
+    return ('<div class="gbac-track">'
+            f'<div class="gbac-base" style="left:0;width:{base:.2f}%"></div>'
+            f'<div class="gbac-span" style="left:{base:.2f}%;width:{span:.2f}%"></div>'
+            "</div>")
+
+
+def _cost_html(lines, heading=None):
+    numbers = [float(v) for k, _, _, lo, hi, _ in lines if k != "service"
+               for v in (lo, hi) if v is not None and v == v]
+    scale = max(numbers) if numbers else 0
+    rows, section = [], None
+    for kind, sec, label, lo, hi, check in lines:
+        if kind != "service" and sec != section:
+            title = "Medicine assessed" if sec == "A" else "Comparator therapy"
+            rows.append(f'<tr class="gbac-sec"><td colspan="3">{title}</td></tr>')
+            section = sec
+        name = _html.escape(_cost_label(label))
+        if kind == "part" and not name.startswith("+"):
+            name = "+ " + name
+        amount = _html.escape(_eur(lo, hi))
+        if check == "Verify in source":
+            amount += (' <span class="gbac-flag" title="Check this figure against the '
+                       'source page: the printed line could not be read cleanly">⚠️</span>')
+        css = {"service": "svc"}.get(kind, kind)
+        bar = "" if kind == "service" else _cost_bar(lo, hi, scale)
+        rows.append(f'<tr class="gbac-{css} gbac-{section or "A"}">'
+                    f'<td class="gbac-name">{name}</td><td class="gbac-amt">{amount}</td>'
+                    f'<td class="gbac-bar">{bar}</td></tr>')
+    head = ""
+    if heading:
+        text = _html.escape(heading)
+        short = text if len(text) <= 260 else text[:257].rsplit(" ", 1)[0] + "…"
+        head = f'<div class="gbac-head" title="{text}"><b>Patient group</b> · {short}</div>'
+    return f'{head}<table class="gbac-t">{"".join(rows)}</table>'
+
+
+def _render_cost_table(appraisal_id, passage=None):
     """
-    The treatment-cost table as a table, from GBA_Treatment_Costs.
+    The treatment-cost table, drawn as a table. Returns True when drawn.
 
     One honest limitation, stated on screen rather than buried: the sheet
     holds NUMERIC rows only. A comparator the G-BA records as "Not
-    calculable" — which is common, and is itself a finding — has no row
-    here, so a reader looking only at this table would see the assessed
-    medicine's cost with no comparison. 627 of 1,041 resolutions carry both
-    an assessed-medicine and a comparator row; 274 carry the medicine alone.
-    The passage and the page link below it remain the authority.
+    calculable" has no row here, so a reader looking only at this table
+    would see the assessed medicine's cost with no comparison. The passage
+    and the page link beneath it remain the authority.
     """
-    rows = (_COSTS or {}).get(appraisal_id)
+    rows = (_COSTS or {}).get(str(appraisal_id))
     if rows is None or not len(rows):
         return False
+    groups = _cost_groups(rows)
+    headings = _population_headings(passage)
+    named = headings if len(headings) == len(groups) else []
 
-    table = pd.DataFrame({
-        "Role": rows.get("therapy_role", pd.Series(dtype=object)).map(
-            lambda v: _text(v) or "Not assigned"),
-        "Therapy": rows.get("therapy_label", pd.Series(dtype=object)).map(
-            lambda v: _text(v) or "—"),
-        "Annual cost per patient": [
-            _eur(lo, hi) for lo, hi in zip(rows.get("annual_cost_lower_EUR", []),
-                                           rows.get("annual_cost_upper_EUR", []))
-        ],
-        "Page": rows.get("document_page", pd.Series(dtype=object)).map(
-            lambda v: int(v) if pd.notna(v) else None),
-    })
-    st.markdown("**Extracted cost rows**")
-    st.dataframe(table, width="stretch", hide_index=True)
+    st.markdown(_COST_CSS, unsafe_allow_html=True)
+    for k, frame in enumerate(groups):
+        heading = named[k] if named else (f"{k + 1} of {len(groups)}" if len(groups) > 1 else None)
+        st.markdown(_cost_html(_cost_lines(frame), heading), unsafe_allow_html=True)
 
-    roles = set(table["Role"])
-    if "Assessed medicine" in roles and not any("omparator" in r for r in roles):
-        st.caption("⚠️ No comparator cost row was extracted for this "
-                   "resolution. The G-BA often records the comparator as "
-                   "'not calculable', which carries no figure and so has no "
-                   "row here — read the passage below before concluding "
-                   "anything about relative cost.")
-    else:
-        st.caption("Numeric rows only. Entries the resolution states without "
-                   "a figure (for example 'not calculable') do not appear "
-                   "here — the passage below is the full text.")
+    bits = ["Annual treatment cost per patient, as printed in the resolution"]
+    pages = sorted({int(p) for p in rows.get("document_page", pd.Series(dtype=float)).dropna()})
+    url = next((u for u in rows.get("source_url", pd.Series(dtype=object)).map(_text) if u), None)
+    links = [f"[page {p} ↗]({page_url(url, p)})" for p in pages if url and page_url(url, p)]
+    if links:
+        bits.append("source " + ", ".join(links))
+    date = _COST_PRICE_DATE.search(passage or "")
+    if date:
+        bits.append(f"prices as of {date.group(1)} (Lauer-Taxe)")
+    bits.append("bars share one scale within each patient group")
+    st.caption(" · ".join(bits))
+
+    roles = set(rows.get("therapy_role", pd.Series(dtype=object)).map(_text))
+    if _COST_ROLE_A in roles and _COST_ROLE_C not in roles:
+        st.caption("⚠️ No comparator cost row was extracted for this resolution. "
+                   "The G-BA often records the comparator as 'not calculable', which "
+                   "carries no figure and so has no row here — read the passage "
+                   "before concluding anything about relative cost.")
+    if (rows.get("cost_check", pd.Series(dtype=object)) == "Verify in source").any():
+        st.caption("⚠️ marks a figure whose printed line could not be read cleanly — "
+                   "check it on the page before quoting it.")
     return True
 
 
@@ -625,6 +909,16 @@ def _render_tables_for_pages(appraisal_id, pages):
     return True
 
 
+def _render_section_passages(group, query):
+    for _, r in group.iterrows():
+        part = r.get("part")
+        caption = None
+        if pd.notna(part) and len(group) > 1:
+            caption = f"part {int(part)} of {len(group)}"
+        _render_passage(r.get("source_text"), r.get("source_url"),
+                        r.get("document_page"), caption=caption, query=query)
+
+
 def _render_gba(appraisal_id, max_sections):
     rows = (_GBA or {}).get(appraisal_id)
     if rows is None or not len(rows):
@@ -670,22 +964,26 @@ def _render_gba(appraisal_id, max_sections):
         label = f"{_text(name) or 'Passage'} · page {', '.join(map(str, pages))}"
         with st.expander(label, expanded=(str(name) == _GBA_SECTION_ORDER[0])):
             # The cost table reads far better as a table than as the
-            # document's own text layout flattened into a quotation.
+            # document's own text layout flattened into a quotation. When it
+            # is drawn, the passage moves into its own box beneath it.
+            drawn = False
             if str(name) == "Treatment costs":
-                _render_cost_table(appraisal_id)
+                texts = [_text(t) or "" for t in group["source_text"]]
+                if _show_english():
+                    texts = [translation_for(t) or t for t in texts]
+                drawn = _render_cost_table(appraisal_id, "\n".join(texts))
+            if drawn:
+                words = [w for w in (query or "").lower().split() if w]
+                hit = any(w in " ".join(texts).lower() for w in words)
+                with st.expander("Show the passage as printed", expanded=hit):
+                    _render_section_passages(group, query)
+                continue
             # Any table recovered from the pages this section covers goes
             # above the text it came from, so the readable form is what the
             # eye lands on. The range matters: see _section_page_range.
             _render_tables_for_pages(appraisal_id,
                                      _section_page_range(rows, group))
-            for _, r in group.iterrows():
-                part = r.get("part")
-                caption = None
-                if pd.notna(part) and len(group) > 1:
-                    caption = f"part {int(part)} of {len(group)}"
-                _render_passage(r.get("source_text"), r.get("source_url"),
-                                r.get("document_page"), caption=caption,
-                                query=query)
+            _render_section_passages(group, query)
 
     if len(sections) > max_sections:
         st.caption(f"{len(sections) - max_sections} further section(s) not shown.")

@@ -406,6 +406,13 @@ except Exception:
 NICE_LOCKED = bool(getattr(_pico_sim, "NICE_LOCKED", True))
 NICE_LOCKED_MESSAGE = "Locked until licensing is provided"
 
+# Repairs to the G-BA annual-cost rows (ranges re-read from the printed line,
+# roles filled by rule). Optional: without it the rows are shown as parsed.
+try:
+    import gba_cost_fix
+except Exception:
+    gba_cost_fix = None
+
 # Batch screening of an uploaded list. Depends on the PICO engine, so it is
 # only offered when that loaded.
 try:
@@ -1621,6 +1628,20 @@ def load_agency_sheet(sheet_name, version):
         return _read_sheet(version, sheet_name)
     except Exception:
         return pd.DataFrame()
+
+
+@st.cache_data(show_spinner=False)
+def load_repaired_costs(version):
+    """GBA_Treatment_Costs with gba_cost_fix applied. The workbook keeps the
+    parser's own output; the repair runs here because the deployed app reads
+    the workbook, not the repaired parquet copy, after a fresh clone."""
+    costs = load_agency_sheet("GBA_Treatment_Costs", version)
+    if gba_cost_fix is None or costs is None or not len(costs):
+        return costs
+    try:
+        return gba_cost_fix.ensure_fixed(costs, load_agency_sheet("G-BA_Recent", version))
+    except Exception:
+        return costs
 
 
 @st.cache_data
@@ -3907,7 +3928,9 @@ def render_batch_page():
 # into a one-line answer.
 EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14j"),
                    "_pico_sim": ("SCHEMA", "28"),
-                   "batch_screen": ("BATCH_BUILD", "2026-12-14f")}
+                   "batch_screen": ("BATCH_BUILD", "2026-12-14f"),
+                   "source_citations": ("CITATIONS_BUILD", "2026-12-15a"),
+                   "gba_cost_fix": ("FIX_VERSION", "2026-12-15b")}
 
 
 def render_build_warning():
@@ -5097,6 +5120,7 @@ def render_agency_view(agency):
         load_agency_sheet("GBA_Decision_Passages", version),
         load_agency_sheet("HAS_Economic_Pages", version),
         load_agency_sheet("Economic_Findings", version),
+        load_repaired_costs(version) if agency == "G-BA" else None,
     )
     # The endpoint panel needs the AIS subgroup rows and the same passages,
     # which it parses for each resolution's endpoint-category summary table.

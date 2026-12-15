@@ -22,7 +22,8 @@ What it does, per row:
   2. Label. Amount text that the parser left at the end of a label is removed.
   3. Role. A row the parser left "Unassigned" gets a role by rule: a service
      row by keyword; a continuation row ("+ Tremelimumab", "Total", "Gesamt",
-     "Folgejahre") takes the role of the row above it in the same table; a row
+     "Folgejahre") takes the role of the nearest drug row above it in the same
+     table (never a service row's); a row
      naming every part of the appraised medicine is the assessed medicine;
      anything else is a comparator. Roles the parser did assign are kept.
 
@@ -53,7 +54,7 @@ import unicodedata
 
 import pandas as pd
 
-FIX_VERSION = "2026-12-15a"
+FIX_VERSION = "2026-12-15b"
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -286,7 +287,12 @@ def fix_costs(costs, recent=None):
             final, source = COMPARATOR, "Rule: default comparator"
         roles.append(final)
         sources.append(source)
-        prev_key, prev_role = key, final
+        # A service row never passes its role on: the "Total" under
+        # "Adalimumab / Additionally required SHI services" is the
+        # comparator's total, not a service.
+        prev_key = key
+        if final != SERVICES:
+            prev_role = final
     out[ROLE] = roles
     out["role_source"] = sources
     out["fix_version"] = FIX_VERSION

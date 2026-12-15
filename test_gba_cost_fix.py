@@ -111,6 +111,20 @@ check("idempotent", again[cols].equals(fixed[cols]), True)
 check("ensure_fixed skips", G.ensure_fixed(fixed, recent) is fixed, True)
 check("block resets inheritance", fixed.loc[5, "role_source"], "Rule: default comparator")
 
+# 8. A total under a service row belongs to the drug above, not the service
+older = pd.DataFrame({
+    "appraisal_id": ["D-2"] * 4, "table_block": [3] * 4,
+    "therapy_label": ["Adalimumab", "Additionally required SHI services", "Total", "Etanercept"],
+    "therapy_role": ["Unassigned"] * 4,
+    "annual_cost_lower_EUR": [11510.06, 180.64, 11690.70, 16885.18],
+    "annual_cost_upper_EUR": [11510.06, 180.64, 11690.70, 16885.18],
+    "source_line": ["Adalimumab € 11,510.06", "Additionally required SHI services € 180.64",
+                    "Total € 11,690.70", "Etanercept € 16,885.18"],
+})
+older_fixed = G.fix_costs(older, pd.DataFrame({"appraisal_id": ["D-2"], "drug_name": ["Ixekizumab"]}))
+check("total after service row", list(older_fixed["therapy_role"]),
+      [G.COMPARATOR, G.SERVICES, G.COMPARATOR, G.COMPARATOR])
+
 if FAILS:
     print("\n".join(FAILS))
     print(f"\n{len(FAILS)} failed")
