@@ -458,7 +458,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-14e"
+BATCH_BUILD = "2026-12-14f"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -1070,6 +1070,11 @@ def screen(data, comparators, frame, mapping, population="", top=8,
                 unmatched.append({"Row": line, "Asked as": given_id,
                                   "Why": "no appraisal with that identifier "
                                          "in the corpus"})
+                continue
+            if hit[0] == "NICE" and getattr(sim, "NICE_LOCKED", False):
+                unmatched.append({"Row": line, "Asked as": given_id,
+                                  "Why": "NICE is locked until the NICE "
+                                         "licence is in place"})
                 continue
             keep_ids = {norm}
             if not molecule:
@@ -1731,9 +1736,18 @@ def render(st, data, comparators, key="batch", ask=None):
 
     st.caption("Agencies")
     boxes = st.columns(3)
+    locked = bool(getattr(sim, "NICE_LOCKED", False))
     chosen = [name for name, column in zip(ALL_AGENCIES, boxes)
-              if column.checkbox(name, value=True,
-                                 key=f"w_{key}_agency_{name}")]
+              if column.checkbox(
+                  name + (" \U0001F512" if locked and name == "NICE"
+                          else ""),
+                  value=not (locked and name == "NICE"),
+                  disabled=locked and name == "NICE",
+                  key=f"w_{key}_agency_{name}",
+                  help=("Locked until the NICE licence is in place."
+                        if locked and name == "NICE" else None))]
+    if locked:
+        chosen = [name for name in chosen if name != "NICE"]
 
     st.caption("Outcome")
     outcome_boxes = st.columns(4)
@@ -2148,6 +2162,10 @@ def to_workbook(result):
         # read away from the screen that carried the caveats.
         import datetime
         about = [("Exported", datetime.date.today().isoformat()),
+                 ("Agencies", "G-BA and HAS only: NICE is locked until the "
+                  "NICE licence is in place."
+                  if getattr(sim, "NICE_LOCKED", False)
+                  else "NICE, G-BA and HAS"),
                  ("Notice", sim.evidence_notice()
                   if hasattr(sim, "evidence_notice") else ""),
                  ("Passages in English",

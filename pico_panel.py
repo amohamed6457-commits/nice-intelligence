@@ -6,7 +6,7 @@ import pandas as pd
 
 import pico_simulator as sim
 
-PANEL_BUILD = "2026-12-14i"
+PANEL_BUILD = "2026-12-14j"
 
 try:
     import translate_live
@@ -1440,8 +1440,12 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
     if not _allowed(st, drug, condition, key):
         return
 
+    locked = bool(getattr(sim, "NICE_LOCKED", False))
+    if locked:
+        st.caption("\U0001F512 " + getattr(sim, "NICE_LOCK_NOTE",
+                                            "NICE is locked."))
     try:
-        historical = st.checkbox(
+        historical = False if locked else st.checkbox(
             "Include superseded NICE appraisals",
             value=False, key=f"w_{key}_historical",
             help="Off by default: an appraisal NICE records as replaced - "
@@ -1561,7 +1565,12 @@ def render(st, data, comparators, results=None, query=None, key="pico"):
                          "classes. Analogue when neither, matching on "
                          "indication text alone.")
     tiles[1].metric("G-BA subgroups", f"{counts['gba_subgroups']:,}")
-    tiles[2].metric("NICE appraisals", f"{counts['nice_appraisals']:,}")
+    if report.get("nice_locked"):
+        tiles[2].metric("NICE appraisals", "Locked",
+                        help="Locked until the NICE licence is in place.")
+    else:
+        tiles[2].metric("NICE appraisals",
+                        f"{counts['nice_appraisals']:,}")
     tiles[3].metric("HAS appraisals", f"{counts['has_appraisals']:,}")
     if report.get("matched_on"):
         st.caption(f"Matched on {report['matched_on']}.")

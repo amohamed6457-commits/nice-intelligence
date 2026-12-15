@@ -11,7 +11,7 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # Bump when load() changes shape, so app3's cached copy is invalidated
 # instead of serving a dict built by an older version of this file.
-SCHEMA = 27
+SCHEMA = 28
 
 WORKBOOK = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 PARQUET_DIR = "data_parquet"
@@ -222,6 +222,14 @@ def load():
             "nice_extracted": nice_comparators(),
             "documents": document_urls(gba_top, passages, has_docs)}
 
+
+# NICE is kept out of PICO precedent and Screen a list until the NICE
+# licence is in place: no NICE appraisal is matched, counted, cited or
+# compared. NICE's mechanism-of-action tags still decide which molecules
+# belong to a drug class, an internal lookup that shows no NICE content.
+NICE_LOCKED = True
+NICE_LOCK_NOTE = ("NICE is locked until the NICE licence is in place: "
+                  "results draw on G-BA and HAS only.")
 
 HAS_PAGES = "has_pages.json"
 GBA_PAGES = "gba_pages.json"
@@ -1944,7 +1952,10 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
               "mode": "precedent" if key else "analogue"}
 
     g_rows = _by_molecule(gba, drug) if key else gba.iloc[0:0]
-    n_rows = _by_molecule(nice, drug) if key else nice.iloc[0:0]
+    # Rows are only ever taken from this view of NICE, so the lock holds in
+    # every mode: molecule, drug class and analogue.
+    nice_view = nice.iloc[0:0] if NICE_LOCKED else nice
+    n_rows = _by_molecule(nice_view, drug) if key else nice_view.iloc[0:0]
     h_rows = _by_molecule(has, drug) if key else has.iloc[0:0]
 
     if drug and g_rows.empty and n_rows.empty and h_rows.empty:
@@ -1955,7 +1966,7 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
         in_class = molecules_in_classes(data, labels)
         if in_class:
             g_rows = _by_class(gba, in_class)
-            n_rows = _by_class(nice, in_class)
+            n_rows = _by_class(nice_view, in_class)
             h_rows = _by_class(has, in_class)
             report["mode"] = "class"
             report["classes"] = {"matched": labels,
@@ -2062,7 +2073,7 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
                 g_rows, how = similar_by_text(gba, "appraised_indication",
                                               indication, top * 4)
                 report["matched_on"] = f"indication text ({how})"
-            if n_rows.empty:
+            if n_rows.empty and not NICE_LOCKED:
                 n_rows, _ = similar_by_text(nice, "indication", indication,
                                             top * 2)
             if h_rows.empty:
@@ -2087,6 +2098,7 @@ def simulate(data, comparators, drug=None, indication=None, atc=None,
     # The appraisals each agency matched, whether or not a comparator could
     # be extracted from them. A count tile saying 7 with nothing listed is a
     # dead end; the identifiers turn it into a starting point.
+    report["nice_locked"] = NICE_LOCKED
     report["matched_ids"] = {
         "G-BA": [str(x) for x in g_rows.get(
             "appraisal_id", pd.Series(dtype=str)).dropna().astype(str)][:60],
