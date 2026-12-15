@@ -35,11 +35,32 @@ def open_workbook(path):
         return pd.ExcelFile(path)
 
 
+def repaired_costs(frame, book):
+    """The cost sheet with gba_cost_fix applied (ranges re-read from the
+    printed line, roles filled by rule). The workbook keeps the parser's
+    output; the parquet copy gets the repaired rows. If the module is
+    missing, the raw rows are written and the app repairs them on load."""
+    try:
+        import gba_cost_fix
+    except ImportError:
+        print("  gba_cost_fix.py not importable - cost rows written unrepaired")
+        return frame
+    recent = (book.parse(gba_cost_fix.RECENT)
+              if gba_cost_fix.RECENT in book.sheet_names else None)
+    fixed = gba_cost_fix.fix_costs(frame, recent)
+    counts = fixed["cost_check"].value_counts()
+    print(f"  {'':<24}repaired: {counts.get(gba_cost_fix.RE_READ, 0):,} re-read, "
+          f"{counts.get(gba_cost_fix.VERIFY, 0):,} to verify")
+    return fixed
+
+
 def convert_workbook(path, folder):
     book = open_workbook(path)
     index = {}
     for sheet in book.sheet_names:
         frame = book.parse(sheet)
+        if sheet == "GBA_Treatment_Costs":
+            frame = repaired_costs(frame, book)
         target = os.path.join(folder, safe_name(sheet) + ".parquet")
         try:
             frame.to_parquet(target, compression="zstd", index=False)
