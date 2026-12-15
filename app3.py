@@ -398,6 +398,14 @@ except Exception:
     pico_panel = None
     _PICO_READY = False
 
+# NICE stays locked until the NICE content licence is in place: no NICE page,
+# no NICE matches beside G-BA or HAS records, and no NICE rows in PICO
+# precedent or Screen a list. One switch for the whole app, shared with
+# pico_simulator; locked if that module is missing. When the licence lands,
+# set pico_simulator.NICE_LOCKED = False.
+NICE_LOCKED = bool(getattr(_pico_sim, "NICE_LOCKED", True))
+NICE_LOCKED_MESSAGE = "Locked until licensing is provided"
+
 # Batch screening of an uploaded list. Depends on the PICO engine, so it is
 # only offered when that loaded.
 try:
@@ -3416,18 +3424,23 @@ def prepare_agency_frame(agency, version):
 @st.cache_data
 def cross_agency_index(version):
     """Every NICE, G-BA and HAS record in one light frame, carrying the
-    active-substance keys used to line the same molecule up across agencies."""
-    nice = load_data(data_version())
-    frames = [pd.DataFrame({
-        "body": "NICE",
-        "appraisal_id": nice["appraisal_id"].astype(str),
-        "drug": nice["drug_name"].astype(str),
-        "indication": nice["indication"],
-        "decision": nice["decision_simple"],
-        "when": nice["year_label"].astype(str),
-        "url": nice["url"],
-        "_molecules": [molecule_set(d, g) for d, g in zip(nice["drug_name"], nice["generic_name"])],
-    })]
+    active-substance keys used to line the same molecule up across agencies.
+    While NICE is locked its records are left out, so no G-BA or HAS page
+    shows a NICE match."""
+    frames = []
+    if not NICE_LOCKED:
+        nice = load_data(data_version())
+        frames.append(pd.DataFrame({
+            "body": "NICE",
+            "appraisal_id": nice["appraisal_id"].astype(str),
+            "drug": nice["drug_name"].astype(str),
+            "indication": nice["indication"],
+            "decision": nice["decision_simple"],
+            "when": nice["year_label"].astype(str),
+            "url": nice["url"],
+            "_molecules": [molecule_set(d, g)
+                           for d, g in zip(nice["drug_name"], nice["generic_name"])],
+        }))
     for agency in AGENCY_CONFIG:
         f = prepare_agency_frame(agency, version)
         if f.empty:
@@ -3442,6 +3455,9 @@ def cross_agency_index(version):
             "url": f["official_source_url"],
             "_molecules": f["_molecules"],
         }))
+    if not frames:
+        return pd.DataFrame(columns=["body", "appraisal_id", "drug", "indication",
+                                     "decision", "when", "url", "_molecules"])
     return pd.concat(frames, ignore_index=True)
 
 
@@ -3746,9 +3762,11 @@ def render_pico_page():
     It answers a question about all three agencies at once, so presenting it
     underneath a single-agency selection misdescribes what it does - and it
     was the hardest thing in the app to find."""
-    st.title("\U0001F3AF PICO precedent across NICE, G-BA and HAS")
+    st.title("\U0001F3AF PICO precedent across G-BA and HAS" if NICE_LOCKED
+             else "\U0001F3AF PICO precedent across NICE, G-BA and HAS")
     st.markdown(
-        "*What population, comparator and endpoints the three agencies have "
+        f"*What population, comparator and endpoints the "
+        f"{'agencies' if NICE_LOCKED else 'three agencies'} have "
         "actually required in comparable cases — every row traced to the "
         "document it came from.*")
     if not _PICO_READY:
@@ -3919,8 +3937,11 @@ def render_view_switcher():
     choice = st.sidebar.radio("View", options, key="w_top_view",
                               label_visibility="collapsed")
     if choice.endswith("PICO precedent"):
-        st.sidebar.caption("All three agencies at once. Give it a molecule, "
-                           "or an indication to find analogues by.")
+        st.sidebar.caption(("G-BA and HAS at once (🔒 NICE: "
+                            f"{NICE_LOCKED_MESSAGE.lower()}). " if NICE_LOCKED
+                            else "All three agencies at once. ")
+                           + "Give it a molecule, or an indication to find "
+                             "analogues by.")
     elif choice.endswith("Screen a list"):
         st.sidebar.caption("Upload a CSV or Excel list of molecules or "
                            "appraisal IDs and screen the whole list at "
@@ -3929,22 +3950,52 @@ def render_view_switcher():
     return choice
 
 
+def _hta_body_changed():
+    """Radio callback. Picking the locked NICE option snaps back to the body
+    the user was on, and leaves a notice for the run that follows."""
+    if NICE_LOCKED and st.session_state.get("hta_body") == "NICE":
+        st.session_state["hta_body"] = st.session_state.get("_hta_body_last", "G-BA")
+        st.session_state["_nice_lock_notice"] = True
+    else:
+        st.session_state["_hta_body_last"] = st.session_state.get("hta_body")
+
+
 def render_agency_switcher():
     counts = {"NICE": TOTAL_ROWS}
     for agency, cfg in AGENCY_CONFIG.items():
         counts[agency] = len(load_agency_sheet(cfg["sheet"], data_version()))
     st.sidebar.title("🌍 HTA body")
+    options = list(AGENCY_LABELS)
+    if NICE_LOCKED:
+        # The G-BA opens on arrival; NICE sits last, behind a lock. A session
+        # left on NICE from before the lock is moved to the G-BA too.
+        options = [k for k in options if k != "NICE"] + ["NICE"]
+        if st.session_state.get("hta_body") in (None, "NICE"):
+            st.session_state["hta_body"] = "G-BA"
+
+    def label(k):
+        if k == "NICE" and NICE_LOCKED:
+            return f"🔒 {AGENCY_LABELS[k]} · locked"
+        return f"{AGENCY_LABELS[k]} · {counts.get(k, 0):,}"
+
     choice = st.sidebar.radio(
         "HTA body",
-        list(AGENCY_LABELS),
-        format_func=lambda k: f"{AGENCY_LABELS[k]} · {counts.get(k, 0):,}",
+        options,
+        format_func=label,
         key="hta_body",
         label_visibility="collapsed",
+        on_change=_hta_body_changed,
     )
+    if st.session_state.pop("_nice_lock_notice", False):
+        st.sidebar.warning(f"NICE: {NICE_LOCKED_MESSAGE}", icon="🔒")
+        st.toast(f"🔒 NICE: {NICE_LOCKED_MESSAGE}")
+    if NICE_LOCKED and choice == "NICE":
+        choice = "G-BA"
     st.sidebar.caption(
-        "NICE weighs cost-effectiveness for the NHS · the G-BA rates added clinical benefit "
-        "against a comparator it sets · HAS rates clinical benefit (SMR/ASMR) and decides "
-        "early access.")
+        (f"🔒 NICE: {NICE_LOCKED_MESSAGE.lower()} · " if NICE_LOCKED
+         else "NICE weighs cost-effectiveness for the NHS · ")
+        + "the G-BA rates added clinical benefit against a comparator it sets · HAS "
+          "rates clinical benefit (SMR/ASMR) and decides early access.")
     # Passage language. Drawn beside the HTA body switch, not inside the
     # citation panel, so it is visible before a record is opened. Only shown
     # when a translations.json actually exists, and never for NICE, which is
@@ -4700,8 +4751,9 @@ def render_agency_chat(agency, frame, matches):
     history = st.session_state[history_key]
 
     shown = min(len(frame), CHAT_MAX_CONTEXT_ROWS)
+    other_body = ("HAS" if agency == "G-BA" else "the G-BA") if NICE_LOCKED else "NICE"
     st.caption(
-        "e.g. \"which comparators came up most?\" or \"how did NICE decide on the same "
+        f"e.g. \"which comparators came up most?\" or \"how did {other_body} decide on the same "
         "molecules?\". Answers use only these results — the "
         + (f"{shown} most relevant of {len(frame):,}" if shown < len(frame) else f"{shown}")
         + " — and say so if something isn't covered, rather than guessing. Narrow the search "
@@ -4848,7 +4900,9 @@ def render_results_header(agency, frame, results, query, labels, matches):
     tiles = [(f"{cfg['noun_title']} found", f"{n:,}", None)] + cfg["headlines_fn"](results)
     # Four tiles fit the page width without truncating; the NICE overlap has its
     # own section when an agency already fills the row.
-    if len(tiles) < 4:
+    if len(tiles) < 4 and NICE_LOCKED:
+        tiles.append(("Same molecule at NICE", "🔒 Locked", NICE_LOCKED_MESSAGE + "."))
+    elif len(tiles) < 4:
         tiles.append(("Same molecule at NICE", f"{_records_matched(matches, 'NICE'):,}/{n:,}",
                       "Results whose active substance also appears in the NICE data — see "
                       "'Other HTA bodies'."))
@@ -4989,6 +5043,9 @@ def render_results_other_bodies(agency, results, matches):
     (pembrolizumab has dozens of NICE TAs) would swamp the table, so by default
     each result shows only its closest-indication matches."""
     cfg = AGENCY_CONFIG[agency]
+    if NICE_LOCKED:
+        st.caption(f"🔒 NICE: {NICE_LOCKED_MESSAGE}. Matches below are from "
+                   f"{'HAS' if agency == 'G-BA' else 'the G-BA'} only.")
     per_record = 3
     show_all = False
     if len(matches) and matches.groupby("_src").size().max() > per_record:
@@ -5061,14 +5118,17 @@ def render_agency_view(agency):
     if total < SMALL_AGENCY_SET:
         st.info(f"Small dataset so far — {total} {cfg['noun']}. Counts, charts and patterns "
                 f"below are illustrative until more {agency} decisions are loaded.")
-    with st.expander("Scope & methodology — read before comparing with NICE"):
+    with st.expander("Scope & methodology" if NICE_LOCKED
+                     else "Scope & methodology — read before comparing with NICE"):
         st.markdown(cfg["methodology_md"])
         documented = int(frame["appraisal_id"].astype(str).isin(set(docs["Appraisal_ID"])).sum())
+        nice_overlap = (f"NICE comparisons: {NICE_LOCKED_MESSAGE.lower()}." if NICE_LOCKED
+                        else f"the same active substance also appears in the NICE data for "
+                             f"{_records_matched(all_matches, 'NICE'):,} of {total:,}.")
         st.markdown(
             f"**Coverage.** {total:,} {cfg['noun']} dated {_date_span(frame['decision_dt'])} · "
-            f"{len(docs):,} official source documents indexed for {documented:,} of them · the "
-            f"same active substance also appears in the NICE data for "
-            f"{_records_matched(all_matches, 'NICE'):,} of {total:,}.")
+            f"{len(docs):,} official source documents indexed for {documented:,} of them · "
+            f"{nice_overlap}")
         for note in frame["methodology_note"].map(_text).dropna().unique():
             st.caption(f"Workbook methodology note: {_md_safe(note)}")
         log = load_enrichment_log(data_version())
@@ -5123,8 +5183,10 @@ if _VIEW.endswith("Screen a list"):
     st.stop()
 
 HTA_BODY = render_agency_switcher()
-if HTA_BODY != "NICE":
-    render_agency_view(HTA_BODY)
+# While NICE is locked the NICE page below never runs: every visit lands on
+# an agency page (the G-BA by default) and stops here.
+if NICE_LOCKED or HTA_BODY != "NICE":
+    render_agency_view("G-BA" if HTA_BODY == "NICE" else HTA_BODY)
     st.stop()
 
 
