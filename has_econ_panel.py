@@ -40,7 +40,7 @@ import streamlit as st
 
 import has_econ_schema as S
 
-ECON_BUILD = "2026-12-16c"     # app3 warns when a deploy is behind this
+ECON_BUILD = "2026-12-16d"     # app3 warns when a deploy is behind this
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = (("has_econ_handcoded.json", "hand"),
            ("has_econ_platform.json.gz", "api"),
@@ -183,6 +183,21 @@ def opinion(appraisal_id):
 def appraisal_ids():
     """Every HAS record with a structured opinion: for the Explorer's filter."""
     return frozenset(opinions())
+
+
+_ICER_IDS = {}
+
+
+def ids_with_icer():
+    """HAS records whose CEESP conclusion gives at least one base-case ICER
+    confirmed on its page: the Explorer's cost-effectiveness choice."""
+    ops = opinions()
+    if id(ops) not in _ICER_IDS:
+        _ICER_IDS.clear()
+        _ICER_IDS[id(ops)] = frozenset(
+            aid for aid, op in ops.items()
+            if any(_num(r.get("icer")) is not None for r in _split(op)[1]))
+    return _ICER_IDS[id(ops)]
 
 
 def coverage():
@@ -657,20 +672,25 @@ def selection_table(appraisal_ids, names=None):
                 "Interpretable": str(head.get("icer_interpretable") or ""),
                 "Price used": str(head.get("price_used") or "")}
         if not icers:
-            rows.append({**base, "Population": "", "Comparator": "",
-                         "Base-case ICER": "None retained" if base["Interpretable"] == "No" else "",
+            rows.append({**base, "Population": "", "Comparator": "", "ICER (€)": None,
+                         "Per": "none retained" if base["Interpretable"] == "No" else "",
                          "✓": "", "Page": None})
         for rec in icers:
             rows.append({**base, "Population": str(rec.get("population") or ""),
                          "Comparator": str(rec.get("comparator") or ""),
-                         "Base-case ICER": icer_text(rec.get("icer"), rec.get("outcome_unit")),
+                         "ICER (€)": _num(rec.get("icer")),
+                         "Per": _unit(rec.get("outcome_unit")) or str(rec.get("outcome_unit") or ""),
                          "✓": ICON[grade(rec)[0]],
                          "Page": page_url(op.get("url"), rec.get("page")) if rec.get("page") else None})
-    columns = ["ID", "Drug", "Population", "Comparator", "Base-case ICER", "Reservation",
+    columns = ["ID", "Drug", "Population", "Comparator", "ICER (€)", "Per", "Reservation",
                "Interpretable", "Price used", "✓", "Page"]
     return pd.DataFrame(rows, columns=columns)
 
 
 def selection_column_config():
     config = _column_config()
-    return {"✓": config["✓"], "Page": config["Page"]}
+    return {"✓": config["✓"], "Page": config["Page"],
+            "ICER (€)": st.column_config.NumberColumn(
+                "ICER (€)", format="localized",
+                help="Base-case incremental cost-effectiveness ratio in the CEESP conclusion, "
+                     "in euros per QALY or life-year (see Per). Click the header to sort.")}

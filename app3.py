@@ -296,6 +296,10 @@ except (ImportError, AttributeError):
         def appraisal_ids():
             return frozenset()
 
+        @staticmethod
+        def ids_with_icer():
+            return frozenset()
+
     has_econ_panel = _NoEconPanel()
 
 
@@ -3971,7 +3975,7 @@ EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14j"),
                    "batch_screen": ("BATCH_BUILD", "2026-12-14f"),
                    "source_citations": ("CITATIONS_BUILD", "2026-12-16a"),
                    "gba_cost_fix": ("FIX_VERSION", "2026-12-15b"),
-                   "has_econ_panel": ("ECON_BUILD", "2026-12-16c")}
+                   "has_econ_panel": ("ECON_BUILD", "2026-12-16d")}
 
 
 def render_build_warning():
@@ -4150,13 +4154,31 @@ STRUCTURED_FILTER = {
              "resolution of the decision date."),
 }
 
+# The HAS arm offers a choice rather than a tick box: any structured CEESP
+# opinion, or only those with a cost-effectiveness result, a base-case ICER.
+CEESP_ANY, CEESP_OPINION, CEESP_ICER = "Any", "Economic opinion", "Cost-effectiveness (ICER)"
+CEESP_CHOICES = (CEESP_ANY, CEESP_OPINION, CEESP_ICER)
+CEESP_HELP = ("Economic opinion: the CEESP's opinion read figure by figure, each figure "
+              "checked against its page (prices, costs, results, uncertainty, budget impact, "
+              "concerns). Cost-effectiveness (ICER): only those whose conclusion gives a "
+              "base-case incremental cost-effectiveness ratio, confirmed on its page.")
 
-def structured_ids(agency, version):
+
+def structured_ids(agency, version, choice=None):
     if agency == "HAS":
+        if choice == CEESP_ICER:
+            return has_econ_panel.ids_with_icer()
         return has_econ_panel.appraisal_ids()
     if agency == "G-BA":
         return gba_checked_cost_ids(version)
     return frozenset()
+
+
+def _structured_on(query):
+    """The structured-evidence filter's setting, False when it is off: the G-BA
+    tick box stores True or False, the HAS choice one of CEESP_CHOICES."""
+    value = query.get("structured")
+    return value if value not in (None, False, "", CEESP_ANY) else False
 
 
 def render_agency_explorer(agency, frame):
@@ -4229,15 +4251,27 @@ def render_agency_explorer(agency, frame):
         if agency in STRUCTURED_FILTER:
             # Nothing in here may raise: inside the form, an error would also
             # cost the form its Search button.
+            ids = frame["appraisal_id"].astype(str).str.strip()
             try:
                 with_evidence = structured_ids(agency, data_version())
+                with_icer = (structured_ids(agency, data_version(), CEESP_ICER)
+                             if agency == "HAS" else frozenset())
             except Exception:
-                with_evidence = frozenset()
-            on_page = int(frame["appraisal_id"].astype(str).str.strip().isin(with_evidence).sum())
-            if on_page:
+                with_evidence = with_icer = frozenset()
+            on_page = int(ids.isin(with_evidence).sum())
+            key = _explorer_key(slug, "structured")
+            if on_page and agency == "HAS":
+                if st.session_state.get(key) not in CEESP_CHOICES:   # an older tick box
+                    st.session_state[key] = CEESP_OPINION if st.session_state.get(key) else CEESP_ANY
+                counts = {CEESP_OPINION: on_page, CEESP_ICER: int(ids.isin(with_icer).sum())}
+                st.radio("💶 CEESP economic evidence", CEESP_CHOICES, key=key, horizontal=True,
+                         format_func=lambda c: c if c == CEESP_ANY else f"{c} · {counts[c]:,}",
+                         help=CEESP_HELP)
+            elif on_page:
+                if not isinstance(st.session_state.get(key, False), bool):
+                    st.session_state[key] = False
                 label, tip = STRUCTURED_FILTER[agency]
-                st.checkbox(f"{label} · {on_page:,}", key=_explorer_key(slug, "structured"),
-                            help=tip)
+                st.checkbox(f"{label} · {on_page:,}", key=key, help=tip)
         c3, c4 = st.columns([3, 2])
         with c3:
             if year_bounds and year_bounds[0] < year_bounds[1]:
@@ -4415,9 +4449,11 @@ def describe_query(agency, query, labels, frame=None):
         parts.append(f"years {years[0]}–{years[1]}")
     if query.get("orphan") and query["orphan"] != "All":
         parts.append(query["orphan"].lower())
-    if query.get("structured"):
-        parts.append("with a structured economic opinion" if agency == "HAS"
-                     else "with a fully checked cost table")
+    structured = _structured_on(query)
+    if structured:
+        parts.append("with a fully checked cost table" if agency != "HAS"
+                     else "with a CEESP base-case ICER" if structured == CEESP_ICER
+                     else "with a structured CEESP economic opinion")
     return " · ".join(parts)
 
 
@@ -4576,8 +4612,9 @@ def render_economic_block(frame, agency=None):
             opinions = structured["ID"].nunique()
             st.caption(f"CEESP base-case ICERs for the {opinions} result(s) whose economic "
                        "opinion is structured — one row per ICER, with the reservation the "
-                       "CEESP stated. Open a record for its prices, costs, results and the "
-                       "CEESP's concerns, page by page.")
+                       "CEESP stated. Click a column header to sort, e.g. by ICER. Open a "
+                       "record for its prices, costs, results and the CEESP's concerns, "
+                       "page by page.")
             st.dataframe(structured, width="stretch", hide_index=True,
                          column_config=has_econ_panel.selection_column_config())
             frame = frame[~ids.isin(set(structured["ID"]))]
@@ -5024,7 +5061,7 @@ def _is_narrowed(frame, query):
               if frame["year"].notna().any() else None)
     return bool(_text(query.get("drug")) or _text(query.get("condition"))
                 or query.get("areas") or query.get("outcomes") or query.get("procedures")
-                or query.get("orphan") not in (None, "All") or query.get("structured")
+                or query.get("orphan") not in (None, "All") or _structured_on(query)
                 or (years and bounds and tuple(int(y) for y in years) != bounds))
 
 
@@ -5516,9 +5553,10 @@ def render_agency_view(agency):
     query = render_agency_explorer(agency, frame)
     listed = render_agency_list(agency, version)
     results, labels = cached_agency_search(agency, version, query)
-    if query.get("structured"):
+    structured = _structured_on(query)
+    if structured:
         try:
-            keep = structured_ids(agency, version)
+            keep = structured_ids(agency, version, structured)
         except Exception:
             keep = None
         if keep is not None:
