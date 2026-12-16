@@ -303,6 +303,27 @@ except (ImportError, AttributeError):
     has_econ_panel = _NoEconPanel()
 
 
+# --- the full cost evidence of a G-BA resolution, coded by hand (optional) ---
+# Reads gba_costs_handcoded.json; draws nothing for a record not coded in full.
+try:
+    import gba_cost_panel
+    if not hasattr(gba_cost_panel, "render"):
+        raise ImportError("gba_cost_panel resolved to a namespace package")
+except (ImportError, AttributeError):
+    class _NoCostPanel:
+        COST_BUILD = "0 (file missing)"
+
+        @staticmethod
+        def render(*a, **k):
+            return False
+
+        @staticmethod
+        def appraisal_ids():
+            return frozenset()
+
+    gba_cost_panel = _NoCostPanel()
+
+
 DATA_FILE = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -3973,9 +3994,10 @@ def render_batch_page():
 EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14j"),
                    "_pico_sim": ("SCHEMA", "28"),
                    "batch_screen": ("BATCH_BUILD", "2026-12-14f"),
-                   "source_citations": ("CITATIONS_BUILD", "2026-12-16a"),
+                   "source_citations": ("CITATIONS_BUILD", "2026-12-16b"),
                    "gba_cost_fix": ("FIX_VERSION", "2026-12-15b"),
-                   "has_econ_panel": ("ECON_BUILD", "2026-12-16d")}
+                   "has_econ_panel": ("ECON_BUILD", "2026-12-16d"),
+                   "gba_cost_panel": ("COST_BUILD", "2026-12-16a")}
 
 
 def render_build_warning():
@@ -4158,6 +4180,13 @@ STRUCTURED_FILTER = {
 # opinion, or only those with a cost-effectiveness result, a base-case ICER.
 CEESP_ANY, CEESP_OPINION, CEESP_ICER = "Any", "Economic opinion", "Cost-effectiveness (ICER)"
 CEESP_CHOICES = (CEESP_ANY, CEESP_OPINION, CEESP_ICER)
+GBA_CHECKED, GBA_FULL = "Checked cost table", "Full cost evidence"
+GBA_CHOICES = (CEESP_ANY, GBA_CHECKED, GBA_FULL)
+GBA_HELP = ("Checked cost table: every row of the annual treatment-cost table matched its "
+            "printed line, in the resolution of the decision date. Full cost evidence: coded "
+            "in full by hand — patient groups and added benefit, every regimen with its "
+            "components, cost differences, packs and rebates, dosing, preparation and SHI "
+            "services.")
 CEESP_HELP = ("Economic opinion: the CEESP's opinion read figure by figure, each figure "
               "checked against its page (prices, costs, results, uncertainty, budget impact, "
               "concerns). Cost-effectiveness (ICER): only those whose conclusion gives a "
@@ -4170,6 +4199,8 @@ def structured_ids(agency, version, choice=None):
             return has_econ_panel.ids_with_icer()
         return has_econ_panel.appraisal_ids()
     if agency == "G-BA":
+        if choice == GBA_FULL:
+            return gba_cost_panel.appraisal_ids()
         return gba_checked_cost_ids(version)
     return frozenset()
 
@@ -4268,10 +4299,22 @@ def render_agency_explorer(agency, frame):
                          format_func=lambda c: c if c == CEESP_ANY else f"{c} · {counts[c]:,}",
                          help=CEESP_HELP)
             elif on_page:
-                if not isinstance(st.session_state.get(key, False), bool):
-                    st.session_state[key] = False
-                label, tip = STRUCTURED_FILTER[agency]
-                st.checkbox(f"{label} · {on_page:,}", key=key, help=tip)
+                try:
+                    full = int(ids.isin(structured_ids(agency, data_version(), GBA_FULL)).sum())
+                except Exception:
+                    full = 0
+                if full:
+                    if st.session_state.get(key) not in GBA_CHOICES:   # an older tick box
+                        st.session_state[key] = GBA_CHECKED if st.session_state.get(key) else CEESP_ANY
+                    counts = {GBA_CHECKED: on_page, GBA_FULL: full}
+                    st.radio("€ G-BA cost evidence", GBA_CHOICES, key=key, horizontal=True,
+                             format_func=lambda c: c if c == CEESP_ANY else f"{c} · {counts[c]:,}",
+                             help=GBA_HELP)
+                else:
+                    if not isinstance(st.session_state.get(key, False), bool):
+                        st.session_state[key] = False
+                    label, tip = STRUCTURED_FILTER[agency]
+                    st.checkbox(f"{label} · {on_page:,}", key=key, help=tip)
         c3, c4 = st.columns([3, 2])
         with c3:
             if year_bounds and year_bounds[0] < year_bounds[1]:
@@ -4451,7 +4494,8 @@ def describe_query(agency, query, labels, frame=None):
         parts.append(query["orphan"].lower())
     structured = _structured_on(query)
     if structured:
-        parts.append("with a fully checked cost table" if agency != "HAS"
+        parts.append("with full cost evidence coded by hand" if structured == GBA_FULL
+                     else "with a fully checked cost table" if agency != "HAS"
                      else "with a CEESP base-case ICER" if structured == CEESP_ICER
                      else "with a structured CEESP economic opinion")
     return " · ".join(parts)
@@ -4526,7 +4570,11 @@ def render_agency_record(agency, row, docs, hits):
     # The structured CEESP opinion, when there is one, takes the place of the
     # older one-value-per-passage economic findings beneath it.
     econ_drawn = has_econ_panel.render(agency, row.get("appraisal_id"))
-    source_citations.render_panel(agency, row.get("appraisal_id"), econ_done=econ_drawn)
+    # A G-BA resolution coded in full by hand shows that evidence instead of
+    # the cost table read automatically from the same pages.
+    costs_drawn = gba_cost_panel.render(agency, row.get("appraisal_id"))
+    source_citations.render_panel(agency, row.get("appraisal_id"), econ_done=econ_drawn,
+                                  costs_done=costs_drawn)
 
     record_docs = docs[docs["Appraisal_ID"] == str(row["appraisal_id"])]
     def _doc_date(value):

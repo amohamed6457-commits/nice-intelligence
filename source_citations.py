@@ -54,7 +54,7 @@ _GBA = None        # appraisal_id -> DataFrame of passages
 _HAS_PAGES = None
 _FINDINGS = None
 _COSTS = None      # appraisal_id -> DataFrame of GBA_Treatment_Costs rows
-CITATIONS_BUILD = "2026-12-16a"   # app3 warns when a deploy is behind this
+CITATIONS_BUILD = "2026-12-16b"   # app3 warns when a deploy is behind this
 _TABLES = None     # appraisal_id -> [{page, header, rows, notes}]
 _TRANSLATIONS = None       # sha1(text)[:16] -> English rendering
 TRANSLATIONS_FILE = "translations.json"
@@ -919,7 +919,7 @@ def _render_section_passages(group, query):
                         r.get("document_page"), caption=caption, query=query)
 
 
-def _render_gba(appraisal_id, max_sections):
+def _render_gba(appraisal_id, max_sections, costs_done=False):
     rows = (_GBA or {}).get(appraisal_id)
     if rows is None or not len(rows):
         return False
@@ -967,7 +967,10 @@ def _render_gba(appraisal_id, max_sections):
             # document's own text layout flattened into a quotation. When it
             # is drawn, the passage moves into its own box beneath it.
             drawn = False
-            if str(name) == "Treatment costs":
+            if str(name) == "Treatment costs" and costs_done:
+                st.caption("The cost evidence coded in full above replaces the table "
+                           "read automatically from these pages.")
+            elif str(name) == "Treatment costs":
                 texts = [_text(t) or "" for t in group["source_text"]]
                 if _show_english():
                     texts = [translation_for(t) or t for t in texts]
@@ -1062,7 +1065,8 @@ def _render_has(appraisal_id, max_findings, econ_done=False):
     return True
 
 
-def render_panel(agency, appraisal_id, max_sections=4, max_findings=6, econ_done=False):
+def render_panel(agency, appraisal_id, max_sections=4, max_findings=6, econ_done=False,
+                 costs_done=False):
     """
     Cited source passages for one G-BA or HAS record.
 
@@ -1070,6 +1074,8 @@ def render_panel(agency, appraisal_id, max_sections=4, max_findings=6, econ_done
     passages, and for a workbook without the sheets. The caller does not need
     to guard the call. econ_done: the HAS economic opinion has been drawn as
     structured evidence, so its unstructured findings are left out.
+    costs_done: the G-BA cost evidence has been drawn in full (gba_cost_panel),
+    so the automatically read cost table is left out; the passage stays.
     """
     if not is_attached():
         return False
@@ -1080,7 +1086,7 @@ def render_panel(agency, appraisal_id, max_sections=4, max_findings=6, econ_done
     # switch, so it is visible before a record is opened. This module only
     # READS the choice, through _show_english().
     if agency == "G-BA":
-        return _render_gba(key, max_sections)
+        return _render_gba(key, max_sections, costs_done)
     if agency == "HAS":
         return _render_has(key, max_findings, econ_done)
     return False
