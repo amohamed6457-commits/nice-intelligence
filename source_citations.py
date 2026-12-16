@@ -54,7 +54,7 @@ _GBA = None        # appraisal_id -> DataFrame of passages
 _HAS_PAGES = None
 _FINDINGS = None
 _COSTS = None      # appraisal_id -> DataFrame of GBA_Treatment_Costs rows
-CITATIONS_BUILD = "2026-12-15a"   # app3 warns when a deploy is behind this
+CITATIONS_BUILD = "2026-12-16a"   # app3 warns when a deploy is behind this
 _TABLES = None     # appraisal_id -> [{page, header, rows, notes}]
 _TRANSLATIONS = None       # sha1(text)[:16] -> English rendering
 TRANSLATIONS_FILE = "translations.json"
@@ -1001,9 +1001,13 @@ def _format_value(value, unit):
     return f"{v} {u}" if u and u.lower() != "see passage" else v
 
 
-def _render_has(appraisal_id, max_findings):
+def _render_has(appraisal_id, max_findings, econ_done=False):
     findings = (_FINDINGS or {}).get(appraisal_id)
     pages = (_HAS_PAGES or {}).get(appraisal_id)
+    if econ_done:
+        # has_econ_panel has drawn the structured opinion; its figures replace
+        # these unstructured findings. The page text stays available below.
+        findings = None
     if (findings is None or not len(findings)) and (pages is None or not len(pages)):
         return False
 
@@ -1058,13 +1062,14 @@ def _render_has(appraisal_id, max_findings):
     return True
 
 
-def render_panel(agency, appraisal_id, max_sections=4, max_findings=6):
+def render_panel(agency, appraisal_id, max_sections=4, max_findings=6, econ_done=False):
     """
     Cited source passages for one G-BA or HAS record.
 
     Silent — renders nothing at all — for NICE, for a record with no indexed
     passages, and for a workbook without the sheets. The caller does not need
-    to guard the call.
+    to guard the call. econ_done: the HAS economic opinion has been drawn as
+    structured evidence, so its unstructured findings are left out.
     """
     if not is_attached():
         return False
@@ -1077,5 +1082,5 @@ def render_panel(agency, appraisal_id, max_sections=4, max_findings=6):
     if agency == "G-BA":
         return _render_gba(key, max_sections)
     if agency == "HAS":
-        return _render_has(key, max_findings)
+        return _render_has(key, max_findings, econ_done)
     return False

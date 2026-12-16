@@ -260,6 +260,41 @@ except (ImportError, AttributeError):
     endpoint_panel = _NoEndpoints()
 
 
+# --- the CEESP economic opinion of a HAS record, structured (optional) ---
+# Reads has_econ_handcoded.json / has_econ_extraction.json; draws nothing for
+# a record whose opinion is in neither. Without the module, ECON_BUILD "0"
+# makes the deploy check name the missing file.
+try:
+    import has_econ_panel
+    if not hasattr(has_econ_panel, "render"):
+        raise ImportError("has_econ_panel resolved to a namespace package")
+except (ImportError, AttributeError):
+    class _NoEconPanel:
+        ECON_BUILD = "0 (file missing)"
+
+        @staticmethod
+        def render(*a, **k):
+            return False
+
+        @staticmethod
+        def headline(*a, **k):
+            return None
+
+        @staticmethod
+        def coverage():
+            return {"opinions": 0, "hand": 0, "api": 0, "records": 0}
+
+        @staticmethod
+        def selection_table(*a, **k):
+            return pd.DataFrame()
+
+        @staticmethod
+        def selection_column_config():
+            return {}
+
+    has_econ_panel = _NoEconPanel()
+
+
 DATA_FILE = "NICE_HAS_GBA_updated_2026-11-07.xlsx"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -3930,8 +3965,9 @@ def render_batch_page():
 EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14j"),
                    "_pico_sim": ("SCHEMA", "28"),
                    "batch_screen": ("BATCH_BUILD", "2026-12-14f"),
-                   "source_citations": ("CITATIONS_BUILD", "2026-12-15a"),
-                   "gba_cost_fix": ("FIX_VERSION", "2026-12-15b")}
+                   "source_citations": ("CITATIONS_BUILD", "2026-12-16a"),
+                   "gba_cost_fix": ("FIX_VERSION", "2026-12-15b"),
+                   "has_econ_panel": ("ECON_BUILD", "2026-12-16a")}
 
 
 def render_build_warning():
@@ -4361,9 +4397,15 @@ def render_agency_record(agency, row, docs, hits):
         if value:
             st.markdown(f"**{label}:** "
                         f"{_md_safe(source_citations.display_text(value))}")
-    icer = format_eur_icer(row)
-    if icer:
-        st.markdown(f"**Published ICER:** {icer}")
+    # Where the CEESP opinion is structured, its base-case ICER replaces the
+    # workbook's ICER range, which mixed base case and scenarios.
+    base_case = has_econ_panel.headline(row.get("appraisal_id")) if agency == "HAS" else None
+    if base_case:
+        st.markdown(f"**CEESP base-case ICER:** {base_case}")
+    else:
+        icer = format_eur_icer(row)
+        if icer:
+            st.markdown(f"**Published ICER:** {icer}")
     note = _text(row.get("methodology_note"))
     if note:
         st.caption(_md_safe(note))
@@ -4380,7 +4422,10 @@ def render_agency_record(agency, row, docs, hits):
     # its page before the wall of source text.
     endpoint_panel.render(agency, row.get("appraisal_id"))
 
-    source_citations.render_panel(agency, row.get("appraisal_id"))
+    # The structured CEESP opinion, when there is one, takes the place of the
+    # older one-value-per-passage economic findings beneath it.
+    econ_drawn = has_econ_panel.render(agency, row.get("appraisal_id"))
+    source_citations.render_panel(agency, row.get("appraisal_id"), econ_done=econ_drawn)
 
     record_docs = docs[docs["Appraisal_ID"] == str(row["appraisal_id"])]
     def _doc_date(value):
@@ -4456,8 +4501,24 @@ def render_synthesis_block(block, frame):
                        f"your search in the Explorer to see a specific set.")
 
 
-def render_economic_block(frame):
+def render_economic_block(frame, agency=None):
     st.markdown("**Economic evaluation**")
+    if agency == "HAS":
+        ids = frame["appraisal_id"].astype(str)
+        names = dict(zip(ids, frame["inn"].astype(str)))
+        structured = has_econ_panel.selection_table(ids.tolist(), names)
+        if len(structured):
+            opinions = structured["ID"].nunique()
+            st.caption(f"CEESP base-case ICERs for the {opinions} result(s) whose economic "
+                       "opinion is structured — one row per ICER, with the reservation the "
+                       "CEESP stated. Open a record for its prices, costs, results and the "
+                       "CEESP's concerns, page by page.")
+            st.dataframe(structured, width="stretch", hide_index=True,
+                         column_config=has_econ_panel.selection_column_config())
+            frame = frame[~ids.isin(set(structured["ID"]))]
+            if not frame["icer_eur_lower"].notna().any():
+                return
+            st.markdown("**Other results — ICER as recorded in the workbook**")
     with_icer = frame[frame["icer_eur_lower"].notna()]
     if len(with_icer):
         table = pd.DataFrame({
@@ -5068,7 +5129,7 @@ def render_results_evidence(agency, results, docs):
                + _coverage_line(results, docs) + ".")
     for block in cfg["synthesis_blocks"]:
         render_synthesis_block(block, results)
-    render_economic_block(results)
+    render_economic_block(results, agency)
 
 
 def render_results_other_bodies(agency, results, matches):
@@ -5364,6 +5425,17 @@ def render_agency_view(agency):
             f"**Coverage.** {total:,} {cfg['noun']} dated {_date_span(frame['decision_dt'])} · "
             f"{len(docs):,} official source documents indexed for {documented:,} of them · "
             f"{nice_overlap}")
+        if agency == "HAS":
+            econ = has_econ_panel.coverage()
+            if econ["opinions"]:
+                how = " and ".join(x for x in (
+                    f"{econ['hand']} coded by hand" if econ["hand"] else "",
+                    f"{econ['api']} read with the Claude API and checked figure by figure "
+                    "against their pages" if econ["api"] else "") if x)
+                st.markdown(f"**CEESP economic evidence.** {econ['opinions']} economic opinions "
+                            f"structured ({how}): {econ['records']:,} prices, costs, results, "
+                            "uncertainty and budget-impact figures and CEESP concerns, each "
+                            "with its page.")
         for note in frame["methodology_note"].map(_text).dropna().unique():
             st.caption(f"Workbook methodology note: {_md_safe(note)}")
         log = load_enrichment_log(data_version())
