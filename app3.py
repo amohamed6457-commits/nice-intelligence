@@ -4003,7 +4003,7 @@ EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14j"),
                    "source_citations": ("CITATIONS_BUILD", "2026-12-16b"),
                    "gba_cost_fix": ("FIX_VERSION", "2026-12-15b"),
                    "has_econ_panel": ("ECON_BUILD", "2026-12-16d"),
-                   "gba_cost_panel": ("COST_BUILD", "2026-12-16g")}
+                   "gba_cost_panel": ("COST_BUILD", "2026-12-16h")}
 
 
 def render_build_warning():

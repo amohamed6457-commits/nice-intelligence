@@ -180,6 +180,15 @@ def main():
               OLD + "#page=14")
         fig = G.history_chart(annual)
         check("history chart: one trace per role present", [t.name for t in fig.data], ["As a comparator"])
+        bars = G.history_bars(annual)
+        check("bars: faint base and solid range per role", [(t.name, t.showlegend) for t in bars.data],
+              [(None, False), ("As a comparator", None)])
+        check("bars: one per resolution, in date order", list(bars.data[1].x),
+              ["Jan 2014 · D-999", "Mar 2019 · D-998"])
+        check("bars: faint up to the low end, solid across the range",
+              ([round(v, 2) for v in bars.data[0].y], [round(v, 2) for v in bars.data[1].base]),
+              ([6849.64, 7534.6], [6849.64, 7534.6]))
+        check("bars: hover names the resolution", bars.data[1].customdata[0][1], "D-999")
     finally:
         G.appraisals = real
     frame = G._frame(SAMPLE, SAMPLE["packs"], dict((k, c) for _l, k, c in G.DETAIL_TABS)["packs"])

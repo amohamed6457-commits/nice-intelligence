@@ -39,7 +39,7 @@ try:
 except ImportError:          # the export runs without Streamlit
     st = None
 
-COST_BUILD = "2026-12-16g"       # app3 warns when a deploy is behind this
+COST_BUILD = "2026-12-16h"       # app3 warns when a deploy is behind this
 DATA_FILE = "gba_costs_handcoded.json"
 API_FILE = "gba_costs_platform.json.gz"
 GREEN = {"Verified", "Verified (page corrected)", "Verified (across pages)"}
@@ -1357,6 +1357,83 @@ def history_chart(rows, mode="light"):
     return fig
 
 
+def history_bars(rows, mode="light"):
+    """One bar per resolution (and role): faint from zero to the lowest
+    annual cost the resolution prints for the medicine, solid across its
+    printed range, or solid up to a single value. The resolutions in date
+    order, evenly spaced; several lines of one resolution (groups, regimens,
+    periods) become that resolution's range."""
+    import plotly.graph_objects as go
+    colors = ROLE_COLORS.get(mode, ROLE_COLORS["light"])
+    surface = SURFACE.get(mode, SURFACE["light"])
+    bars = {}
+    for r in rows:
+        lo, hi = r["Low (€)"], r["High (€)"]
+        if lo is None and hi is None:
+            continue
+        lo, hi = (lo if lo is not None else hi), (hi if hi is not None else lo)
+        k = (r["Resolution"] or dt.date.min, r["Appraisal"], r["Role"])
+        b = bars.setdefault(k, {"lo": lo, "hi": hi, "rows": []})
+        b["lo"], b["hi"] = min(b["lo"], lo), max(b["hi"], hi)
+        b["rows"].append(r)
+    both = {(when, aid) for (when, aid, role) in bars
+            if (when, aid, "Assessed") in bars and (when, aid, "Comparator") in bars}
+
+    def label(k):
+        when, aid, role = k
+        text = f"{when:%b %Y} · {aid}" if when != dt.date.min else aid
+        return text + (f" · {role.lower()}" if (when, aid) in both else "")
+
+    order = [label(k) for k in sorted(bars)]
+    fig = go.Figure()
+    for role, name in (("Assessed", "As the medicine assessed"), ("Comparator", "As a comparator")):
+        keys = sorted(k for k in bars if k[2] == role)
+        if not keys:
+            continue
+        lo = [bars[k]["lo"] for k in keys]
+        hi = [bars[k]["hi"] for k in keys]
+        single = [h - l < 0.5 for l, h in zip(lo, hi)]
+        custom = []
+        for k in keys:
+            b = bars[k]
+            first = b["rows"][0]
+            groups = ", ".join(_ordered(str(r["Group"]) for r in b["rows"]))
+            periods = ", ".join(_ordered(str(r["Period"] or "—") for r in b["rows"]))
+            n = len(b["rows"])
+            custom.append([span(b["lo"], b["hi"], 0), k[1], first["Assessed medicine"],
+                           _date(k[0]) if k[0] != dt.date.min else "date not given",
+                           _date(first["Prices as of"]) or "not recorded",
+                           f"{n} printed line{'s' if n != 1 else ''}", groups, periods])
+        hover = ("<b>%{customdata[0]}</b> a year<br>%{customdata[1]} %{customdata[2]} · "
+                 "resolution of %{customdata[3]}<br>Prices as of %{customdata[4]}<br>"
+                 "%{customdata[5]} · group %{customdata[6]} · %{customdata[7]}<extra></extra>")
+        x = [label(k) for k in keys]
+        line = {"width": 2, "color": surface}
+        fig.add_trace(go.Bar(                 # faint: from zero to the lowest printed cost
+            x=x, y=[0 if s else l for s, l in zip(single, lo)], base=0, legendgroup=role,
+            showlegend=False, marker={"color": colors[role], "opacity": 0.35, "line": line},
+            customdata=custom, hovertemplate=hover))
+        fig.add_trace(go.Bar(                 # solid: across the range, or up to a single value
+            x=x, y=[h if s else h - l for s, l, h in zip(single, lo, hi)],
+            base=[0 if s else l for s, l in zip(single, lo)], name=name, legendgroup=role,
+            marker={"color": colors[role], "line": line, "cornerradius": 4},
+            customdata=custom, hovertemplate=hover))
+    fig.update_layout(
+        barmode="overlay", bargap=0.35, height=400, margin={"l": 8, "r": 8, "t": 36, "b": 8},
+        hovermode="closest",
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0,
+                "title": None},
+        yaxis={"title": "Annual cost per patient", "tickprefix": "€", "tickformat": ",.0f",
+               "rangemode": "tozero", "automargin": True},
+        xaxis={"title": None, "type": "category", "categoryorder": "array", "categoryarray": order,
+               "tickangle": -45 if len(order) > 8 else 0, "automargin": True})
+    if len(order) > 16:                       # crowded: every nth label, its date only
+        step = -(-len(order) // 16)
+        fig.update_xaxes(tickvals=order[::step], ticktext=[o.split(" · ")[0] for o in order[::step]])
+    return fig
+
+
+CHART_KINDS = ("Dots and ranges", "Bars")
 HISTORY_FORMATS = {"Resolution": "date", "Prices as of": "date", "Low (€)": "eur", "High (€)": "eur",
                    "Before rebates (€)": "eur", "§130 (€)": "eur", "§130a (€)": "eur",
                    "After rebates (€)": "eur"}
@@ -1470,20 +1547,34 @@ def render_history(ids=None, query="", key="gba_hist"):
                 f"{len(packs)} pack{'s' if len(packs) != 1 else ''}")
     periods = _ordered(r["Period"] for r in annual)
     shown = annual
+    left, right = st.columns([3, 2])
     if len(periods) > 1:
-        pkey, tip = f"w_{key}_periods", "Year 1 and later years are printed separately where they differ."
-        if pkey in st.session_state:          # another medicine: keep only periods it has
-            st.session_state[pkey] = [x for x in st.session_state[pkey] if x in periods] or periods
-            picked = st.multiselect("Periods", periods, key=pkey, help=tip)
-        else:
-            picked = st.multiselect("Periods", periods, default=periods, key=pkey, help=tip)
+        with left:
+            pkey, tip = f"w_{key}_periods", "Year 1 and later years are printed separately where they differ."
+            if pkey in st.session_state:          # another medicine: keep only periods it has
+                st.session_state[pkey] = [x for x in st.session_state[pkey] if x in periods] or periods
+                picked = st.multiselect("Periods", periods, key=pkey, help=tip)
+            else:
+                picked = st.multiselect("Periods", periods, default=periods, key=pkey, help=tip)
         shown = [r for r in annual if r["Period"] in picked]
     if shown:
-        st.plotly_chart(history_chart(shown, _theme()), width="stretch", key=f"{key}_chart")
-        st.caption("Each dot is one printed annual cost, at the date of its resolution; a bar spans "
-                   "a printed range (for example by body weight). Figures are at each resolution's "
-                   "price date and are not inflated, and they depend on the population and dosing "
-                   "of that resolution — hover for both.")
+        with right:
+            kind = st.radio("Chart", CHART_KINDS, horizontal=True, key=f"w_{key}_chart",
+                            help="Dots: every printed line at its resolution's date. Bars: one bar "
+                                 "per resolution, spanning the costs it prints.")
+        if kind == CHART_KINDS[1]:
+            st.plotly_chart(history_bars(shown, _theme()), width="stretch", key=f"{key}_bars")
+            st.caption("One bar per resolution, in date order: faint from zero to the lowest annual "
+                       "cost it prints for this medicine, solid across its printed range (or up to a "
+                       "single value). Several groups, regimens or periods of one resolution make up "
+                       "its range; the dots and the table below show each line. Figures are at each "
+                       "resolution's price date and are not inflated — hover for the details.")
+        else:
+            st.plotly_chart(history_chart(shown, _theme()), width="stretch", key=f"{key}_chart")
+            st.caption("Each dot is one printed annual cost, at the date of its resolution; a bar "
+                       "spans a printed range (for example by body weight). Figures are at each "
+                       "resolution's price date and are not inflated, and they depend on the "
+                       "population and dosing of that resolution — hover for both.")
     money = {h: st.column_config.NumberColumn(h, format="€%,.2f") for h in HISTORY_FORMATS
              if h.endswith("(€)")}
     dates_cfg = {h: st.column_config.DateColumn(h, format="D MMM YYYY") for h in ("Resolution", "Prices as of")}

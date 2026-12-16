@@ -20,3 +20,28 @@ has_econ_extraction.xlsx
 has_econ_quality.xlsx
 has_econ_scoring.xlsx
 has_econ_sample.json
+
+# local data and pipeline outputs
+.streamlit/secrets.toml
+__pycache__/
+*.bak*
+* - Copy*
+desktop.ini
+visitors.json
+feedback.json
+translations.json
+has_clinical_sections.json
+has_endpoints_full.json
+gba_tables.json
+iqwig_pdfs/
+has_ct_pdfs/
+gba_reasoning_pdfs/
+nice_chapter_cache/
+hta_index/
+gba_costs_pdfs/
+gba_costs/
+gba_costs_extraction.json
+gba_costs_extraction.xlsx
+gba_costs_quality.xlsx
+gba_costs_scoring.xlsx
+gba_cost_fix_report.xlsx
