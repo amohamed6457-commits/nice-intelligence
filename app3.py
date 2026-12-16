@@ -4127,9 +4127,12 @@ def gba_checked_cost_ids(version):
     later = set()
     recent = load_agency_sheet("G-BA_Recent", version)
     if "resolution_date" in costs.columns and recent is not None and len(recent):
+        # _to_datetime, not pd.to_datetime: read from the workbook (Streamlit
+        # Cloud's cold start) the column mixes datetimes, blanks and text,
+        # which pandas 3 refuses as "mixed timezones" even with errors="coerce"
         decided = dict(zip(recent["appraisal_id"].astype(str).str.strip(),
-                           pd.to_datetime(recent["decision_date"], errors="coerce")))
-        printed = pd.to_datetime(costs["resolution_date"], errors="coerce", dayfirst=True)
+                           _to_datetime(recent["decision_date"])))
+        printed = _to_datetime(costs["resolution_date"])
         for aid, when in zip(ids, printed):
             base = decided.get(aid)
             if not pd.isna(when) and base is not None and not pd.isna(base) \
@@ -4224,7 +4227,12 @@ def render_agency_explorer(agency, frame):
                 key=_explorer_key(slug, "evidence"),
                 help=evidence_filter.help_for(agency))
         if agency in STRUCTURED_FILTER:
-            with_evidence = structured_ids(agency, data_version())
+            # Nothing in here may raise: inside the form, an error would also
+            # cost the form its Search button.
+            try:
+                with_evidence = structured_ids(agency, data_version())
+            except Exception:
+                with_evidence = frozenset()
             on_page = int(frame["appraisal_id"].astype(str).str.strip().isin(with_evidence).sum())
             if on_page:
                 label, tip = STRUCTURED_FILTER[agency]
@@ -5509,8 +5517,12 @@ def render_agency_view(agency):
     listed = render_agency_list(agency, version)
     results, labels = cached_agency_search(agency, version, query)
     if query.get("structured"):
-        keep = structured_ids(agency, version)
-        results = results[results["appraisal_id"].astype(str).str.strip().isin(keep)]
+        try:
+            keep = structured_ids(agency, version)
+        except Exception:
+            keep = None
+        if keep is not None:
+            results = results[results["appraisal_id"].astype(str).str.strip().isin(keep)]
     if listed is not None:
         # The list decides which decisions; the Explorer's filters still
         # narrow them. Shown in the list's own order.
