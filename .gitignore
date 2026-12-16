@@ -13,3 +13,10 @@ has_econ_extraction.xlsx
 has_econ_quality.xlsx
 has_econ_scoring.xlsx
 has_econ_sample.json
+has_econ_pdfs/
+has_econ/
+has_econ_extraction.json
+has_econ_extraction.xlsx
+has_econ_quality.xlsx
+has_econ_scoring.xlsx
+has_econ_sample.json
