@@ -22,6 +22,20 @@ try:
 except ImportError:
     itc_chart = None
 
+# The economic side: the G-BA's costs and the CEESP's economic opinion.
+try:
+    import gba_cost_panel
+    if not hasattr(gba_cost_panel, "appraisal"):
+        raise ImportError
+except ImportError:
+    gba_cost_panel = None
+try:
+    import has_econ_panel
+    if not hasattr(has_econ_panel, "opinion"):
+        raise ImportError
+except ImportError:
+    has_econ_panel = None
+
 # The app sets this when model features are off for a licensing reason
 # rather than a configuration one.
 AI_NOTE = ""
@@ -117,7 +131,7 @@ GBA_FIELDS = [
 # Long prose. Shown behind their own expanders so they do not bury the
 # endpoint categories, which are what a screener is reading for.
 GBA_LONG = [
-    ("committee_reasoning", "What the committee concluded"),
+    ("committee_reasoning", "What the committee concluded, and why"),
     ("additional_data_requirement", "Data collection required"),
     ("quality_assured_use", "Quality-assured use"),
 ]
@@ -363,7 +377,7 @@ def render_has_detail(st, appraisal_id, key):
                    "randomised.")
 
 
-def _ticked(st, frame, key, label="Endpoints"):
+def _ticked(st, frame, key, label="Endpoints", help=None, extra=None):
     """Show a table with a tick column and return the rows ticked.
 
     st.data_editor cannot disable a checkbox per row, so every row gets
@@ -381,11 +395,12 @@ def _ticked(st, frame, key, label="Endpoints"):
         shown, width="stretch", hide_index=True, key=key,
         disabled=[c for c in shown.columns if c != label],
         column_config=dict(
-            _columns(st),
+            _columns(st), **(extra or {}),
             **{label: st.column_config.CheckboxColumn(
                 label, width="small",
-                help="Tick to pull the endpoint findings for this "
-                     "appraisal in below the table")}))
+                help=help or "Tick to pull the endpoint findings and the "
+                             "committee's reasoning for this appraisal in "
+                             "below the table")}))
     return edited[edited[label]]
 
 
@@ -417,6 +432,138 @@ def _render_picked(st, data, picked, key):
     if len(others):
         agencies = ", ".join(sorted(set(others["Agency"].astype(str))))
         st.caption(f"No detail panel exists for {agencies}.")
+
+
+ECON_COLUMNS = ["Agency", "Appraisal ID", "Product", "Agency decision",
+                "Economic evidence", "Assessed medicine, annual cost",
+                "Economic headline", "Prices as of", "Source document"]
+
+
+def _has_icer(appraisal_id):
+    """(has a structured CEESP opinion, its base-case ICER line or '')."""
+    op = has_econ_panel.opinion(appraisal_id) if has_econ_panel else None
+    if not op:
+        return False, ""
+    try:
+        _head, icers, _by_type, _apart = has_econ_panel._split(op)
+        priced = [r for r in icers if has_econ_panel._num(r.get("icer")) is not None]
+    except Exception:
+        return True, ""
+    if not priced:
+        return True, ""
+    first = priced[0]
+    text = has_econ_panel.icer_text(first.get("icer"), first.get("outcome_unit"))
+    if first.get("comparator"):
+        text += f" vs {first['comparator']}"
+    if len(priced) > 1:
+        text += f" (+{len(priced) - 1} more)"
+    return True, text
+
+
+def economic_rows(matched):
+    """One row per appraisal for the Economic & reimbursement side: the
+    agency's decision and the economic evidence behind it."""
+    rows, seen = [], set()
+    locked = bool(getattr(sim, "NICE_LOCKED", False))
+    for _, r in matched.iterrows():
+        agency, aid = _text(r.get("Agency")), _text(r.get("Appraisal ID"))
+        if not aid or (agency, aid) in seen:
+            continue
+        seen.add((agency, aid))
+        row = {"Agency": agency, "Appraisal ID": aid, "Product": _text(r.get("Product")),
+               "Agency decision": _text(r.get("Agency decision")),
+               "Economic evidence": "", "Assessed medicine, annual cost": "",
+               "Economic headline": "", "Prices as of": None,
+               "Source document": _text(r.get("Source document")) or None}
+        if agency == "G-BA" and gba_cost_panel is not None:
+            a = gba_cost_panel.appraisal(aid)
+            if a and a.get("annual"):
+                row["Economic evidence"] = ("Full cost evidence (by hand)"
+                                            if a.get("_source") == "hand"
+                                            else "Full cost evidence")
+                row["Assessed medicine, annual cost"] = gba_cost_panel.assessed_cost(a)
+                head = gba_cost_panel.headline_row(a)
+                row["Economic headline"] = (gba_cost_panel.headline_text(head) or ""
+                                            if head else "")
+                row["Prices as of"] = gba_cost_panel._as_date(gba_cost_panel.price_date_of(a))
+        elif agency == "HAS":
+            has_op, icer = _has_icer(aid)
+            if has_op:
+                row["Economic evidence"] = ("CEESP economic opinion, base-case ICER"
+                                            if icer else "CEESP economic opinion")
+                row["Economic headline"] = icer
+        elif agency == "NICE" and locked:
+            row["Economic evidence"] = "Locked"
+        rows.append(row)
+    return pd.DataFrame(rows, columns=ECON_COLUMNS)
+
+
+def render_economic(st, result, key):
+    """The Economic & reimbursement side of a screened list."""
+    table = economic_rows(result["matched"])
+    if not len(table):
+        st.caption("No appraisal to show.")
+        return
+    bits = []
+    gba = table[table["Agency"] == "G-BA"]
+    has = table[table["Agency"] == "HAS"]
+    if len(gba):
+        bits.append(f"G-BA: {int((gba['Economic evidence'] != '').sum())} of {len(gba)} "
+                    "with full cost evidence")
+    if len(has):
+        with_op = int((has["Economic evidence"] != "").sum())
+        with_icer = int((has["Economic headline"] != "").sum())
+        bits.append(f"HAS: {with_op} of {len(has)} with a CEESP economic opinion"
+                    + (f", {with_icer} with a base-case ICER" if with_icer else ""))
+    st.markdown(f"**{len(table)} appraisal(s)**" + (" — " + " · ".join(bits) if bits else ""))
+    st.caption("What each agency decided and the economic evidence behind it: for the G-BA, "
+               "the assessed medicine's annual therapy cost and its cost against the "
+               "comparator the benefit verdict names; for HAS, the CEESP's economic opinion "
+               "and base-case ICER. Blank means no structured economic evidence yet — the "
+               "record page may still show a cost table read automatically.")
+    picked = _ticked(
+        st, table, f"{key}_econ_tick", label="Details",
+        help="Tick to open the appraisal's economic evidence below the table",
+        extra={"Prices as of": st.column_config.DateColumn("Prices as of", format="D MMM YYYY"),
+               "Agency decision": st.column_config.TextColumn("Agency decision", width="medium"),
+               "Economic evidence": st.column_config.TextColumn("Economic evidence",
+                                                                width="medium"),
+               "Assessed medicine, annual cost": st.column_config.TextColumn(
+                   "Assessed medicine, annual cost", width="medium"),
+               "Economic headline": st.column_config.TextColumn("Economic headline",
+                                                                width="large")})
+    full = set(gba[gba["Economic evidence"] != ""]["Appraisal ID"])
+    ticked_gba = [aid for aid in picked[picked["Agency"] == "G-BA"]["Appraisal ID"] if aid in full]
+    chosen = ticked_gba or sorted(full)
+    if chosen and gba_cost_panel is not None and hasattr(gba_cost_panel, "workbook_for"):
+        selection = []
+        for aid in chosen:
+            a = gba_cost_panel.appraisal(aid)
+            selection.append((aid, gba_cost_panel.default_treatments(
+                a, gba_cost_panel.headline_row(a))))
+        st.download_button(
+            f"\U0001F4E5 Model inputs for {len(selection)} G-BA appraisal"
+            f"{'s' if len(selection) != 1 else ''} (Excel)",
+            data=gba_cost_panel.workbook_for(selection),
+            file_name="G-BA_model_inputs_from_list.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"{key}_econ_inputs")
+        st.caption(("The ticked G-BA rows" if ticked_gba else
+                    "Every G-BA row with full cost evidence (tick rows to narrow it)")
+                   + ": the assessed medicine and the comparator its verdict names, with "
+                     "annual costs, packs and rebates, dosing, preparation and SHI services, "
+                     "each row with its page.")
+    for _, r in picked.iterrows():
+        st.divider()
+        agency, aid = r["Agency"], r["Appraisal ID"]
+        st.markdown(f"**{aid} · {r['Product']}**")
+        drawn = False
+        if agency == "G-BA" and gba_cost_panel is not None:
+            drawn = gba_cost_panel.render("G-BA", aid, expanded=True)
+        elif agency == "HAS" and has_econ_panel is not None:
+            drawn = has_econ_panel.render("HAS", aid, expanded=True)
+        if not drawn:
+            st.caption("No structured economic evidence for this appraisal yet.")
 
 
 def methods_available():
@@ -458,7 +605,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-14f"
+BATCH_BUILD = "2026-12-16a"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -1840,40 +1987,48 @@ def render(st, data, comparators, key="batch", ask=None):
         _add_english(st, result, key)
         included, review = split_results(result["matched"])
         result["included"], result["review"] = included, review
+        clinical, economic = st.tabs(["\U0001FA7A Clinical",
+                                      "\U0001F4B6 Economic & reimbursement"])
+        with economic:
+            render_economic(st, result, key)
+        clinical.caption("Comparators and their evidence. Tick Endpoints to read "
+                         "each appraisal's endpoint findings and what the committee "
+                         "concluded from them, including its concerns about the "
+                         "evidence.")
+        with clinical:
+            if len(included):
+                st.markdown(f"**Included — {len(included)} appraisal(s)**")
+                st.caption("A comparator with readable provenance: a basis "
+                           "the extraction could place, and a passage behind "
+                           "it. This is about the evidence, not about your "
+                           "PICOS \u2014 whether a row meets your criteria is "
+                           "the Screening decision column, and the PICOS panel "
+                           "below suggests one.")
+                picked = _ticked(st, included, f"{key}_inc_tick")
+                _render_picked(st, data, picked, f"{key}_inc")
 
-        if len(included):
-            st.markdown(f"**Included — {len(included)} appraisal(s)**")
-            st.caption("A comparator with readable provenance: a basis "
-                       "the extraction could place, and a passage behind "
-                       "it. This is about the evidence, not about your "
-                       "PICOS \u2014 whether a row meets your criteria is "
-                       "the Screening decision column, and the PICOS panel "
-                       "below suggests one.")
-            picked = _ticked(st, included, f"{key}_inc_tick")
-            _render_picked(st, data, picked, f"{key}_inc")
-
-        if len(review):
-            st.markdown(f"**Needs review — {len(review)} "
-                        "appraisal(s)**")
-            st.caption("Found, but not something the platform can stand "
-                       "behind on its own. The last column says why for "
-                       "each row. Unverified is not the same as wrong.")
-            picked = _ticked(st, review, f"{key}_rev_tick")
-            _render_picked(st, data, picked, f"{key}_rev")
-        _render_passages(st, result, key)
-        if itc_chart is not None:
-            nice_ids = result["matched"]
-            nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
-            if len(nice_ids):
-                itc_chart.render(
-                    st, nice_ids.tolist(), key=f"{key}_itc",
-                    title="Indirect comparison methods in these NICE "
-                          "appraisals")
-                if methods_available():
-                    st.caption("NICE only — the method store is built "
-                               "from NICE committee chapters, so a blank "
-                               "Comparison method on a G-BA or HAS row "
-                               "means not extracted, not none used.")
+            if len(review):
+                st.markdown(f"**Needs review — {len(review)} "
+                            "appraisal(s)**")
+                st.caption("Found, but not something the platform can stand "
+                           "behind on its own. The last column says why for "
+                           "each row. Unverified is not the same as wrong.")
+                picked = _ticked(st, review, f"{key}_rev_tick")
+                _render_picked(st, data, picked, f"{key}_rev")
+            _render_passages(st, result, key)
+            if itc_chart is not None:
+                nice_ids = result["matched"]
+                nice_ids = nice_ids[nice_ids["Agency"] == "NICE"]["Appraisal ID"]
+                if len(nice_ids):
+                    itc_chart.render(
+                        st, nice_ids.tolist(), key=f"{key}_itc",
+                        title="Indirect comparison methods in these NICE "
+                              "appraisals")
+                    if methods_available():
+                        st.caption("NICE only — the method store is built "
+                                   "from NICE committee chapters, so a blank "
+                                   "Comparison method on a G-BA or HAS row "
+                                   "means not extracted, not none used.")
 
     # Shown whether or not anything matched, and never collapsed: a list
     # that returns 28 of 40 rows and says nothing about the other 12 reads
@@ -1895,8 +2050,9 @@ def render(st, data, comparators, key="batch", ask=None):
                  "spreadsheetml.sheet",
             key=f"{key}_download")
         st.caption("Sheets: Platform_search in the screening-workbook "
-                   "column order, Not matched, and About this export with "
-                   "the date and the verification notice.")
+                   "column order, Economic and reimbursement, Not matched, "
+                   "and About this export with the date and the "
+                   "verification notice.")
         if hasattr(sim, "evidence_notice"):
             st.caption(sim.evidence_notice())
 
@@ -2154,6 +2310,20 @@ def to_workbook(result):
                 for cell in row:
                     cell.alignment = Alignment(wrap_text=True,
                                                vertical="top")
+        try:
+            economic = economic_rows(result["matched"])
+        except Exception:
+            economic = pd.DataFrame()
+        if len(economic):
+            economic.to_excel(writer, sheet_name="Economic and reimbursement",
+                              index=False)
+            ws = writer.book["Economic and reimbursement"]
+            ws.freeze_panes = "C2"
+            for letter, width in {"A": 8, "B": 12, "C": 22, "D": 34, "E": 30,
+                                  "F": 26, "G": 52, "H": 13, "I": 40}.items():
+                ws.column_dimensions[letter].width = width
+            for (cell,) in ws.iter_rows(min_row=2, min_col=8, max_col=8):
+                cell.number_format = "d mmm yyyy"
         result["unmatched"].to_excel(writer, sheet_name="Not matched",
                                      index=False)
         pd.DataFrame({"Screening decision": DECISIONS}).to_excel(
@@ -2178,6 +2348,14 @@ def to_workbook(result):
                   "the Quote supporting the comparator column is the "
                   "evidence. NICE passages are English and are not "
                   "translated. Blank when English was not requested."),
+                 ("Economic and reimbursement",
+                  "One row per appraisal: the agency's decision and the "
+                  "economic evidence behind it. G-BA: the assessed "
+                  "medicine's annual therapy cost and its cost against the "
+                  "comparator the benefit verdict names, at the "
+                  "resolution's price date. HAS: the CEESP economic "
+                  "opinion and its base-case ICER. Blank: no structured "
+                  "economic evidence yet."),
                  ("Traceability",
                   "Verified passage: the quotation was found on the cited "
                   "page (or NICE section) of the linked document and states "

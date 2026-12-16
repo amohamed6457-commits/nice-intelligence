@@ -303,8 +303,10 @@ except (ImportError, AttributeError):
     has_econ_panel = _NoEconPanel()
 
 
-# --- the full cost evidence of a G-BA resolution, coded by hand (optional) ---
-# Reads gba_costs_handcoded.json; draws nothing for a record not coded in full.
+# --- the full cost evidence of a G-BA resolution (optional) ---
+# Reads gba_costs_handcoded.json (coded by hand) and gba_costs_platform.json.gz
+# (read with the Claude API, passed every check); draws nothing for a record
+# in neither.
 try:
     import gba_cost_panel
     if not hasattr(gba_cost_panel, "render"):
@@ -320,6 +322,10 @@ except (ImportError, AttributeError):
         @staticmethod
         def appraisal_ids():
             return frozenset()
+
+        @staticmethod
+        def coverage():
+            return {"resolutions": 0, "hand": 0, "api": 0, "rows": 0}
 
     gba_cost_panel = _NoCostPanel()
 
@@ -3993,11 +3999,11 @@ def render_batch_page():
 # into a one-line answer.
 EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14j"),
                    "_pico_sim": ("SCHEMA", "28"),
-                   "batch_screen": ("BATCH_BUILD", "2026-12-14f"),
+                   "batch_screen": ("BATCH_BUILD", "2026-12-16a"),
                    "source_citations": ("CITATIONS_BUILD", "2026-12-16b"),
                    "gba_cost_fix": ("FIX_VERSION", "2026-12-15b"),
                    "has_econ_panel": ("ECON_BUILD", "2026-12-16d"),
-                   "gba_cost_panel": ("COST_BUILD", "2026-12-16a")}
+                   "gba_cost_panel": ("COST_BUILD", "2026-12-16g")}
 
 
 def render_build_warning():
@@ -4121,6 +4127,8 @@ EXPLORER_FIELDS = ("drug", "condition", "areas", "outcomes", "procedures", "year
                    "structured")
 RESULTS_SECTIONS = ["📋 Decisions", "📊 Analysis", "🧾 Evidence", "🌍 Other HTA bodies",
                     "🎯 PICO", "💬 Ask AI"]
+# The G-BA page adds one: a medicine's published costs across resolutions.
+COST_SECTION = "💶 Cost history"
 if not _PICO_READY:
     RESULTS_SECTIONS = [s for s in RESULTS_SECTIONS if s != "🎯 PICO"]
 
@@ -4183,10 +4191,11 @@ CEESP_CHOICES = (CEESP_ANY, CEESP_OPINION, CEESP_ICER)
 GBA_CHECKED, GBA_FULL = "Checked cost table", "Full cost evidence"
 GBA_CHOICES = (CEESP_ANY, GBA_CHECKED, GBA_FULL)
 GBA_HELP = ("Checked cost table: every row of the annual treatment-cost table matched its "
-            "printed line, in the resolution of the decision date. Full cost evidence: coded "
-            "in full by hand — patient groups and added benefit, every regimen with its "
+            "printed line, in the resolution of the decision date. Full cost evidence: the "
+            "resolution read in full — patient groups and added benefit, every regimen with its "
             "components, cost differences, packs and rebates, dosing, preparation and SHI "
-            "services.")
+            "services — each figure found on its page and the sums checked (totals against "
+            "their components, prices after rebates, preparation fees).")
 CEESP_HELP = ("Economic opinion: the CEESP's opinion read figure by figure, each figure "
               "checked against its page (prices, costs, results, uncertainty, budget impact, "
               "concerns). Cost-effectiveness (ICER): only those whose conclusion gives a "
@@ -4494,7 +4503,7 @@ def describe_query(agency, query, labels, frame=None):
         parts.append(query["orphan"].lower())
     structured = _structured_on(query)
     if structured:
-        parts.append("with full cost evidence coded by hand" if structured == GBA_FULL
+        parts.append("with full cost evidence" if structured == GBA_FULL
                      else "with a fully checked cost table" if agency != "HAS"
                      else "with a CEESP base-case ICER" if structured == CEESP_ICER
                      else "with a structured CEESP economic opinion")
@@ -4570,8 +4579,8 @@ def render_agency_record(agency, row, docs, hits):
     # The structured CEESP opinion, when there is one, takes the place of the
     # older one-value-per-passage economic findings beneath it.
     econ_drawn = has_econ_panel.render(agency, row.get("appraisal_id"))
-    # A G-BA resolution coded in full by hand shows that evidence instead of
-    # the cost table read automatically from the same pages.
+    # A G-BA resolution read in full shows that evidence instead of the cost
+    # table read automatically from the same pages.
     costs_drawn = gba_cost_panel.render(agency, row.get("appraisal_id"))
     source_citations.render_panel(agency, row.get("appraisal_id"), econ_done=econ_drawn,
                                   costs_done=costs_drawn)
@@ -5154,17 +5163,43 @@ def render_results_header(agency, frame, results, query, labels, matches, from_l
         col.metric(label, value, help=help_text)
 
 
-def _section_nav(slug):
+def _sections_for(agency):
+    if agency == "G-BA" and hasattr(gba_cost_panel, "render_history"):
+        at = RESULTS_SECTIONS.index("📊 Analysis") + 1 if "📊 Analysis" in RESULTS_SECTIONS else 1
+        return RESULTS_SECTIONS[:at] + [COST_SECTION] + RESULTS_SECTIONS[at:]
+    return RESULTS_SECTIONS
+
+
+def _section_nav(slug, agency=None):
+    sections = _sections_for(agency)
     key = f"w_{slug}_section"
-    if st.session_state.get(key) not in RESULTS_SECTIONS:
-        st.session_state[key] = RESULTS_SECTIONS[0]
+    if st.session_state.get(key) not in sections:
+        st.session_state[key] = sections[0]
     if "required" in inspect.signature(st.segmented_control).parameters:
-        choice = st.segmented_control("Results section", RESULTS_SECTIONS, key=key,
+        choice = st.segmented_control("Results section", sections, key=key,
                                       required=True, label_visibility="collapsed")
     else:
-        choice = st.radio("Results section", RESULTS_SECTIONS, key=key, horizontal=True,
+        choice = st.radio("Results section", sections, key=key, horizontal=True,
                           label_visibility="collapsed")
-    return choice or RESULTS_SECTIONS[0]
+    return choice or sections[0]
+
+
+def render_results_costs(agency, results, query):
+    """The G-BA's Cost history section: one medicine's printed costs across
+    resolutions, starting from the medicine searched for."""
+    ids = results["appraisal_id"].astype(str).str.strip().tolist()
+    typed = _text(query.get("drug")) if isinstance(query, dict) else ""
+    if typed and {"brand", "inn"} <= set(results.columns):
+        # the cost tables name the active substance: a brand searched for
+        # starts the history on its INN
+        hit = results[results["brand"].astype(str).str.lower().str.contains(
+            re.escape(typed.lower()), na=False)]
+        if len(hit) and _text(hit["inn"].iloc[0]):
+            typed = _text(hit["inn"].iloc[0])
+    try:
+        gba_cost_panel.render_history(ids=ids, query=typed, key=f"{AGENCY_CONFIG[agency]['slug']}_hist")
+    except Exception as exc:
+        st.warning(f"Could not draw the cost history ({type(exc).__name__}: {str(exc)[:160]}).")
 
 
 @st.cache_resource(show_spinner=False)
@@ -5586,6 +5621,20 @@ def render_agency_view(agency):
                             f"structured ({how}): {econ['records']:,} prices, costs, results, "
                             "uncertainty and budget-impact figures and CEESP concerns, each "
                             "with its page.")
+        if agency == "G-BA":
+            try:
+                costs = gba_cost_panel.coverage()
+            except Exception:
+                costs = {}
+            if costs.get("resolutions"):
+                how = " and ".join(x for x in (
+                    f"{costs['hand']} coded by hand" if costs.get("hand") else "",
+                    f"{costs['api']:,} read with the Claude API, each figure checked against its "
+                    "page and the sums checked" if costs.get("api") else "") if x)
+                st.markdown(f"**G-BA cost evidence.** {costs['resolutions']:,} resolutions read in "
+                            f"full ({how}): {costs['rows']:,} rows of patient groups and added "
+                            "benefit, annual costs with their components, packs and rebates, "
+                            "dosing, preparation and SHI services, each with its page.")
         for note in frame["methodology_note"].map(_text).dropna().unique():
             st.caption(f"Workbook methodology note: {_md_safe(note)}")
         log = load_enrichment_log(data_version())
@@ -5629,11 +5678,13 @@ def render_agency_view(agency):
         _agency_footer(agency, total)
         return
 
-    section = _section_nav(slug)
+    section = _section_nav(slug, agency)
     if section == "📋 Decisions":
         render_results_decisions(agency, version, results, docs, matches, query)
     elif section == "📊 Analysis":
         render_agency_charts(agency, results)
+    elif section == COST_SECTION:
+        render_results_costs(agency, results, query)
     elif section == "🧾 Evidence":
         render_results_evidence(agency, results, docs)
     elif section == "🌍 Other HTA bodies":

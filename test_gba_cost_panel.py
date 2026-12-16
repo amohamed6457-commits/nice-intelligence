@@ -103,6 +103,85 @@ def main():
     check("differences signed", ("+€88,670 to +€90,395" in diff, "−€460 to −€1,839" in diff), (True, True))
     check("differences say they are calculated", "Calculated for comparison" in diff, True)
     check("headline", G.headline_from(SAMPLE), "€88,670–€90,395 a year more than Cisplatin")
+    # the headline starts on the comparator the verdict names, not the first line
+    swapped = {**SAMPLE, "differences": list(reversed(SAMPLE["differences"]))}
+    check("headline: verdict comparator first", G.headline_from(swapped),
+          "€88,670–€90,395 a year more than Cisplatin")
+    check("headline: another on request", G.headline_from(swapped, 0),
+          "€460–€1,839 less than Ranibizumab in year 1")
+    generic = {**swapped, "populations": [{**p, "comparator": "Appropriate comparator therapy"}
+                                          for p in SAMPLE["populations"]]}
+    check("headline: a generic verdict keeps the first", G.headline_from(generic),
+          "€460–€1,839 less than Ranibizumab in year 1")
+    check("medicine words", G.drug_words("Cisplatin in combination with pemetrexed"),
+          {"cisplatin", "pemetrexed"})
+    rows = G.headline_rows(swapped)
+    check("verdict label says so", G.headline_label(rows[G.verdict_index(swapped, rows)], True),
+          "Group a · €88,670–€90,395 a year more than Cisplatin · comparator of the benefit verdict")
+    check("treatments, assessed first", G.treatments(SAMPLE)[:2],
+          [("Testinib + X", "Assessed"), ("Cisplatin", "Comparator")])
+    check("export default: assessed and the headline's comparator",
+          G.default_treatments(SAMPLE, rows[G.verdict_index(swapped, rows)]), ["Testinib + X", "Cisplatin"])
+    check("annual lines by regimen", [r["line_id"] for r in G.chosen_rows(SAMPLE, "annual", ["Cisplatin"])],
+          ["DE-4"])
+    check("packs by medicine", (len(G.chosen_rows(SAMPLE, "packs", ["Testinib + X"])),
+                                len(G.chosen_rows(SAMPLE, "packs", ["Cisplatin"]))), (1, 0))
+    real = G.appraisal
+    G.appraisal = lambda aid: {**SAMPLE, "_source": "hand"} if aid == "D-999" else None
+    try:
+        import io
+        from openpyxl import load_workbook
+        wb = load_workbook(io.BytesIO(G.model_inputs_workbook([("D-999", ["Testinib + X", "Cisplatin"]),
+                                                               ("D-000", None)])))
+    finally:
+        G.appraisal = real
+    check("workbook sheets", wb.sheetnames, ["Read me", "Annual costs", "Packs and rebates",
+                                             "Patient groups", "Cost differences", "Sources"])
+    head = [c.value for c in wb["Annual costs"][1]]
+    first = dict(zip(head, [c.value for c in wb["Annual costs"][2]]))
+    check("workbook row", (first["Regimen"], first["Low (€)"], first["Check"], first["Page"]),
+          ("Testinib + X", 95519.49, "Coded by hand", 13))
+    check("price date on every row", str(first["Prices as of"])[:10], "2015-10-01")
+    link = wb["Annual costs"].cell(row=2, column=head.index("Link") + 1)
+    check("row links to its page", link.hyperlink.target, URL + "#page=13")
+    check("old resolution's row links there", wb["Annual costs"].cell(
+        row=5, column=head.index("Link") + 1).hyperlink.target, OLD + "#page=14")
+    check("euro format", wb["Annual costs"].cell(row=2, column=head.index("Low (€)") + 1).number_format,
+          G.FORMATS["eur"])
+    check("superseded and unpriced lines of other regimens left out", wb["Annual costs"].max_row, 5)
+    # one medicine across resolutions
+    later = {**SAMPLE, "appraisal_id": "D-998", "decision_date": "2019-03-01", "price_date": "2019-02-15",
+             "medicine": "Othermab", "sources": [{**SAMPLE["sources"][0], "resolution": "2019-03-01",
+                                                   "price_date": "2019-02-15"}],
+             "annual": [{**l, "resolution": "2019-03-01", "low": (l.get("low") or 0) * 1.1 or None,
+                         "high": (l.get("high") or 0) * 1.1 or None} for l in SAMPLE["annual"]],
+             "packs": [{**k, "resolution": "2019-03-01"} for k in SAMPLE["packs"]]}
+    real = G.appraisals
+    G.appraisals = lambda: {"D-999": {**SAMPLE, "_source": "hand"}, "D-998": {**later, "_source": "api"}}
+    try:
+        annual, packs = G.cost_history("cisplatin")
+        check("history: every resolution, oldest first", [r["Appraisal"] for r in annual], ["D-999", "D-998"])
+        check("history: role, group, population and price date kept",
+              (annual[0]["Role"], annual[0]["Group"], annual[0]["Population"], str(annual[1]["Prices as of"])),
+              ("Comparator", "a", "Adults, untreated", "2019-02-15"))
+        check("history: a component counts as the medicine's own cost",
+              [r["Line"] for r in G.cost_history("testinib")[0]], ["part of a regimen", "part of a regimen"])
+        check("history: packs of the medicine", len(G.cost_history("testinib")[1]), 2)
+        check("history: a regimen only by exactly its medicines", len(G.cost_history("cisplatin + testinib")[0]), 0)
+        check("history: nothing for a brand", G.cost_history("Keytruda"), ([], []))
+        check("history: only these appraisals", len(G.cost_history("cisplatin", {"D-998"})[0]), 1)
+        from openpyxl import load_workbook
+        import io
+        wb = load_workbook(io.BytesIO(G.history_workbook("cisplatin", annual, packs)))
+        check("history workbook", wb.sheetnames, ["Read me", "Annual cost history"])
+        hist = wb["Annual cost history"]
+        head = [c.value for c in hist[1]]
+        check("history workbook links", hist.cell(row=2, column=head.index("Link") + 1).hyperlink.target,
+              OLD + "#page=14")
+        fig = G.history_chart(annual)
+        check("history chart: one trace per role present", [t.name for t in fig.data], ["As a comparator"])
+    finally:
+        G.appraisals = real
     frame = G._frame(SAMPLE, SAMPLE["packs"], dict((k, c) for _l, k, c in G.DETAIL_TABS)["packs"])
     check("empty columns dropped", "Notes" in frame.columns, False)
     check("pack page link", frame.iloc[0]["Page"], URL + "#page=16")
