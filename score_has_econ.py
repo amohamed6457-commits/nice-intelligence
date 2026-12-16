@@ -289,6 +289,98 @@ def score(gold, extracted, opinions=None):
     return rows, fields, pairs, unmatched
 
 
+def by_opinion(pairs, unmatched, extracted, path=None):
+    """One row per opinion: how its extraction compares with the hand coding,
+    and whether the extractor's own checks would ship it — the test of those
+    checks is that the opinions they ship are the ones that score well."""
+    shipping = {}
+    if path:
+        try:
+            import extract_has_econ as E
+            limits = {"min_verified": E.MIN_VERIFIED, "max_unconfirmed": E.MAX_UNCONFIRMED,
+                      "max_scanned": E.MAX_SCANNED}
+            with open(path, encoding="utf-8") as f:
+                for op in json.load(f).get("opinions", []):
+                    q = op.get("quality")
+                    shipping[str(op.get("appraisal_id"))] = (
+                        E.ready(q, limits) if q else (None, ["no quality record: run --revalidate"]))
+        except Exception:
+            shipping = {}
+    stats = {}
+    for g, e, both, agree in pairs:
+        if g["type"] == "opinion":
+            continue
+        row = stats.setdefault(g["appraisal_id"], [0, 0, 0, 0])
+        row[0] += 1
+        row[1] += e is not None
+        row[2] += both
+        row[3] += agree
+    extracted_n = {}
+    for r in extracted:
+        if r["type"] != "opinion":
+            extracted_n[r["appraisal_id"]] = extracted_n.get(r["appraisal_id"], 0) + 1
+    repeated = repeats(extracted)
+    rows = []
+    for aid in sorted(stats):
+        coded, found, both, agree = stats[aid]
+        n_ext = extracted_n.get(aid, 0)
+        ships, why = shipping.get(aid, (None, []))
+        rows.append({"Appraisal ID": aid, "Hand-coded": coded, "Extracted": n_ext, "Found": found,
+                     "Recall": found / coded if coded else None,
+                     "Precision": found / n_ext if n_ext else None,
+                     "Value accuracy": agree / both if both else None,
+                     "Repeats": repeated.get(aid, 0),
+                     "Would ship": {True: "Yes", False: "No", None: ""}[ships],
+                     "Why not": "; ".join(why)})
+    return rows
+
+
+def write_sample(path, opinions, out="has_econ_sample.json"):
+    """The extraction of the hand-coded opinions alone: a small file to send
+    for a closer look, instead of the whole extraction."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    data["opinions"] = [o for o in data.get("opinions", []) if o.get("appraisal_id") in opinions]
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+
+
+def _figures(rec):
+    return [float(rec[n]) for n, _k in _numbers(rec["type"])
+            if isinstance(rec.get(n), (int, float)) and rec.get(n) != 0]
+
+
+def elsewhere(g, extracted):
+    """For a hand-coded record the extraction did not match: the extracted
+    records of the same opinion that hold one of its figures — the same
+    figure on another page, or filed under another record type."""
+    figures = _figures(g)
+    if not figures:
+        return []
+    hits = []
+    for e in extracted:
+        if e["appraisal_id"] != g["appraisal_id"] or e["type"] == "opinion":
+            continue
+        if any(S.close(a, b) for a in figures for b in _figures(e)):
+            hits.append(e)
+    return hits
+
+
+def repeats(extracted):
+    """Per opinion, extracted records that repeat an earlier record's type
+    and figures (a table from the summary again in the annex)."""
+    seen, out = set(), {}
+    for e in extracted:
+        figures = tuple(sorted(round(x, 2) for x in _figures(e)))
+        if not figures:
+            continue
+        key = (e["appraisal_id"], e["type"], figures)
+        if key in seen:
+            out[e["appraisal_id"]] = out.get(e["appraisal_id"], 0) + 1
+        seen.add(key)
+    return out
+
+
 def _fmt(t):
     p, lo, hi = t
     return "—" if p != p else f"{p:6.1%} ({lo:.0%}–{hi:.0%})"
@@ -302,9 +394,13 @@ def main():
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
     gold = load_gold(sys.argv[1])
-    extracted = load_extraction(sys.argv[2])
-    opinions = sorted({r["appraisal_id"] for r in extracted})
+    everything = load_extraction(sys.argv[2])
+    # Only the opinions coded by hand can be scored: an extraction of all 229
+    # must not count the other opinions' records against the hand coding.
+    opinions = sorted({r["appraisal_id"] for r in gold} & {r["appraisal_id"] for r in everything})
+    extracted = [r for r in everything if r["appraisal_id"] in set(opinions)]
     rows, fields, pairs, unmatched = score(gold, extracted, set(opinions))
+    write_sample(sys.argv[2], set(opinions))
     print(f"{len(opinions)} opinions scored\n")
     print(f"{'Record type':<26}{'coded':>6}{'found':>7}{'extr.':>7}  "
           f"{'recall':<22}{'precision':<22}{'values'}")
@@ -314,12 +410,46 @@ def main():
     print()
     for f in fields:
         print(f"{f['Opinion field']:<22}{f['Agree']:>4}/{f['Compared']:<4} {_fmt(f['Accuracy'])}")
+    per_opinion = by_opinion(pairs, unmatched, extracted, sys.argv[2])
+    for label, want in (("would ship", "Yes"), ("held back", "No")):
+        group = [r for r in per_opinion if r["Would ship"] == want]
+        if group:
+            coded = sum(r["Hand-coded"] for r in group)
+            found = sum(r["Found"] for r in group)
+            ext = sum(r["Extracted"] for r in group)
+            print(f"Opinions that {label}: {len(group):>2} · recall {found / coded:.0%} · "
+                  f"precision {found / ext if ext else 0:.0%}")
     out = sys.argv[3] if len(sys.argv) > 3 else "has_econ_scoring.xlsx"
-    misses = [{"Type": g["type"], "Appraisal": g["appraisal_id"], "Page": g.get("page"),
-               "Label": _labels(g)[:120],
-               "Figures": ", ".join(f"{n}={g.get(n)}" for n, _ in _numbers(g["type"])
-                                    if g.get(n) is not None)}
-              for g, e, _, _ in pairs if e is None and g["type"] != "opinion"]
+    misses, where = [], {"same type, other page": 0, "other record type": 0,
+                         "figures not extracted": 0, "no figures to compare": 0}
+    for g, e, _, _ in pairs:
+        if e is not None or g["type"] == "opinion":
+            continue
+        hits = elsewhere(g, extracted)
+        same = [h for h in hits if h["type"] == g["type"]]
+        if not _figures(g):
+            where["no figures to compare"] += 1
+        elif same:
+            where["same type, other page"] += 1
+        elif hits:
+            where["other record type"] += 1
+        else:
+            where["figures not extracted"] += 1
+        misses.append({"Type": g["type"], "Appraisal": g["appraisal_id"], "Page": g.get("page"),
+                       "Label": _labels(g)[:120],
+                       "Figures": ", ".join(f"{n}={g.get(n)}" for n, _ in _numbers(g["type"])
+                                            if g.get(n) is not None),
+                       "Same figures extracted as": "; ".join(
+                           f"{h['type']} p.{h.get('page')} ({_labels(h)[:50]})" for h in hits[:3])})
+    missed_n = sum(where.values())
+    if missed_n:
+        print("\nWhere the missed records went: " + " · ".join(
+            f"{k} {v} ({v / missed_n:.0%})" for k, v in where.items() if v))
+    n_ext = sum(1 for e in extracted if e["type"] != "opinion")
+    n_rep = sum(repeats(extracted).values())
+    if n_ext:
+        print(f"{n_rep:,} of {n_ext:,} extracted records ({n_rep / n_ext:.0%}) repeat a record "
+              "already extracted with the same figures")
     extra = [{"Type": e["type"], "Appraisal": e["appraisal_id"], "Page": e.get("page"),
               "Label": _labels(e)[:120], "Status": e.get("check", ""),
               "Quote": (e.get("quote") or "")[:200]} for e in unmatched]
@@ -329,9 +459,11 @@ def main():
                      ).to_excel(xw, sheet_name="By record type", index=False)
         pd.DataFrame([{k: (_fmt(v) if isinstance(v, tuple) else v) for k, v in f.items()}
                       for f in fields]).to_excel(xw, sheet_name="Opinion fields", index=False)
+        pd.DataFrame(per_opinion).to_excel(xw, sheet_name="By opinion", index=False)
         pd.DataFrame(misses).to_excel(xw, sheet_name="Missed", index=False)
         pd.DataFrame(extra).to_excel(xw, sheet_name="Not in hand coding", index=False)
-    print(f"\ndetail -> {out}")
+    print(f"\ndetail -> {out}; the extraction of these {len(opinions)} opinions -> "
+          "has_econ_sample.json")
 
 
 if __name__ == "__main__":

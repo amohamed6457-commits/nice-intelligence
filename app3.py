@@ -292,6 +292,10 @@ except (ImportError, AttributeError):
         def selection_column_config():
             return {}
 
+        @staticmethod
+        def appraisal_ids():
+            return frozenset()
+
     has_econ_panel = _NoEconPanel()
 
 
@@ -3967,7 +3971,7 @@ EXPECTED_BUILDS = {"pico_panel": ("PANEL_BUILD", "2026-12-14j"),
                    "batch_screen": ("BATCH_BUILD", "2026-12-14f"),
                    "source_citations": ("CITATIONS_BUILD", "2026-12-16a"),
                    "gba_cost_fix": ("FIX_VERSION", "2026-12-15b"),
-                   "has_econ_panel": ("ECON_BUILD", "2026-12-16a")}
+                   "has_econ_panel": ("ECON_BUILD", "2026-12-16c")}
 
 
 def render_build_warning():
@@ -4087,7 +4091,8 @@ def agency_sidebar_guide(agency):
 
 # ── HTA Evidence Explorer (search) ───────────────────────────────────────────
 
-EXPLORER_FIELDS = ("drug", "condition", "areas", "outcomes", "procedures", "years", "orphan", "evidence")
+EXPLORER_FIELDS = ("drug", "condition", "areas", "outcomes", "procedures", "years", "orphan", "evidence",
+                   "structured")
 RESULTS_SECTIONS = ["📋 Decisions", "📊 Analysis", "🧾 Evidence", "🌍 Other HTA bodies",
                     "🎯 PICO", "💬 Ask AI"]
 if not _PICO_READY:
@@ -4107,6 +4112,48 @@ def _clear_agency_search(slug):
 
 def _counted(counts):
     return lambda option: f"{option} · {counts.get(option, 0):,}"
+
+
+@st.cache_data(show_spinner=False)
+def gba_checked_cost_ids(version):
+    """G-BA decisions whose whole cost table passed gba_cost_fix's checks:
+    no row left to verify in the source, read from the resolution of the
+    decision date rather than a later amendment."""
+    costs = load_repaired_costs(version)
+    if costs is None or not len(costs) or "cost_check" not in costs.columns:
+        return frozenset()
+    ids = costs["appraisal_id"].astype(str).str.strip()
+    flagged = set(ids[costs["cost_check"].astype(str).str.startswith("Verify")])
+    later = set()
+    recent = load_agency_sheet("G-BA_Recent", version)
+    if "resolution_date" in costs.columns and recent is not None and len(recent):
+        decided = dict(zip(recent["appraisal_id"].astype(str).str.strip(),
+                           pd.to_datetime(recent["decision_date"], errors="coerce")))
+        printed = pd.to_datetime(costs["resolution_date"], errors="coerce", dayfirst=True)
+        for aid, when in zip(ids, printed):
+            base = decided.get(aid)
+            if not pd.isna(when) and base is not None and not pd.isna(base) \
+                    and (when - base).days > 3:
+                later.add(aid)
+    return frozenset(set(ids) - flagged - later)
+
+
+STRUCTURED_FILTER = {
+    "HAS": ("💶 Only decisions with a structured CEESP economic opinion",
+            "The economic opinion read figure by figure, each figure checked against its page: "
+            "prices, costs, results, uncertainty, budget impact and the CEESP's concerns."),
+    "G-BA": ("€ Only decisions with a fully checked cost table",
+             "Every row of the annual treatment-cost table matched its printed line, in the "
+             "resolution of the decision date."),
+}
+
+
+def structured_ids(agency, version):
+    if agency == "HAS":
+        return has_econ_panel.appraisal_ids()
+    if agency == "G-BA":
+        return gba_checked_cost_ids(version)
+    return frozenset()
 
 
 def render_agency_explorer(agency, frame):
@@ -4176,6 +4223,13 @@ def render_agency_explorer(agency, frame):
                 format_func=_counted(evidence_filter.counts_for(agency)),
                 key=_explorer_key(slug, "evidence"),
                 help=evidence_filter.help_for(agency))
+        if agency in STRUCTURED_FILTER:
+            with_evidence = structured_ids(agency, data_version())
+            on_page = int(frame["appraisal_id"].astype(str).str.strip().isin(with_evidence).sum())
+            if on_page:
+                label, tip = STRUCTURED_FILTER[agency]
+                st.checkbox(f"{label} · {on_page:,}", key=_explorer_key(slug, "structured"),
+                            help=tip)
         c3, c4 = st.columns([3, 2])
         with c3:
             if year_bounds and year_bounds[0] < year_bounds[1]:
@@ -4353,6 +4407,9 @@ def describe_query(agency, query, labels, frame=None):
         parts.append(f"years {years[0]}–{years[1]}")
     if query.get("orphan") and query["orphan"] != "All":
         parts.append(query["orphan"].lower())
+    if query.get("structured"):
+        parts.append("with a structured economic opinion" if agency == "HAS"
+                     else "with a fully checked cost table")
     return " · ".join(parts)
 
 
@@ -4959,7 +5016,7 @@ def _is_narrowed(frame, query):
               if frame["year"].notna().any() else None)
     return bool(_text(query.get("drug")) or _text(query.get("condition"))
                 or query.get("areas") or query.get("outcomes") or query.get("procedures")
-                or query.get("orphan") not in (None, "All")
+                or query.get("orphan") not in (None, "All") or query.get("structured")
                 or (years and bounds and tuple(int(y) for y in years) != bounds))
 
 
@@ -5451,6 +5508,9 @@ def render_agency_view(agency):
     query = render_agency_explorer(agency, frame)
     listed = render_agency_list(agency, version)
     results, labels = cached_agency_search(agency, version, query)
+    if query.get("structured"):
+        keep = structured_ids(agency, version)
+        results = results[results["appraisal_id"].astype(str).str.strip().isin(keep)]
     if listed is not None:
         # The list decides which decisions; the Explorer's filters still
         # narrow them. Shown in the list's own order.

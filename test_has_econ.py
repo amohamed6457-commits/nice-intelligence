@@ -158,13 +158,62 @@ def main():
         check("revalidate makes no call", len(calls), 0)
         check("revalidate same records", len(again["records"]), len(result["records"]))
 
-        data = E.assemble([opinion])
-        check("combined file", os.path.exists(E.COMBINED) and len(data["opinions"]), 1)
+        # The shipping check: 5 of 7 figures found on their page, 1 made up
+        q = again["quality"]
+        check("quality counts", (q["records"], q["icers"], q["icers_verified"], q["summary"]),
+              (7, 1, 1, "Verified"))
+        strict = {"min_verified": E.MIN_VERIFIED, "max_unconfirmed": E.MAX_UNCONFIRMED,
+                  "max_scanned": E.MAX_SCANNED}
+        lenient = {"min_verified": 0.5, "max_unconfirmed": 0.2, "max_scanned": 0.5}
+        ok, why = E.ready(q, strict)
+        check("held back at the default bar", (ok, len(why)), (False, 2))
+        check("reason names the share", any("71% of figures found" in w for w in why), True)
+        check("ships at a lower bar", E.ready(q, lenient)[0], True)
+
+        import gzip
+        data = E.assemble([opinion], strict)
+        check("combined file keeps everything", len(data["opinions"]), 1)
+        with gzip.open(E.PLATFORM, "rt", encoding="utf-8") as f:
+            check("platform file holds back the opinion", len(json.load(f)["opinions"]), 0)
         check("review workbook", os.path.exists(E.REVIEW), True)
+        check("quality workbook", os.path.exists(E.QUALITY), True)
+        import pandas as pd
+        quality_rows = pd.read_excel(E.QUALITY, sheet_name="Opinions")
+        check("quality says why", (quality_rows.iloc[0]["Ships"],
+                                   "found on their page" in quality_rows.iloc[0]["Why not"]),
+              ("No", True))
         records = SC.load_extraction(E.COMBINED)
         check("scorer reads the output", len(records), len(result["records"]))
+        E.assemble([opinion], lenient)
+        with gzip.open(E.PLATFORM, "rt", encoding="utf-8") as f:
+            check("platform file ships it at the lower bar", len(json.load(f)["opinions"]), 1)
 
-        # The platform panel reads the combined file
+        # 16 Dec: a control character from a PDF's text layer in a quote broke
+        # the review workbook, and with it everything written after it
+        with open(E.opinion_path(opinion), encoding="utf-8") as f:
+            stored = json.load(f)
+        stored["records"][1]["quote"] += "\x0c\x02"
+        stored["records"][1]["notes"] = "form\x0cfeed"
+        with open(E.opinion_path(opinion), "w", encoding="utf-8") as f:
+            json.dump(stored, f)
+        for path in (E.PLATFORM, E.REVIEW, E.QUALITY):
+            os.remove(path)
+        E.assemble([opinion], lenient)
+        check("control characters do not stop the outputs",
+              [os.path.exists(x) for x in (E.PLATFORM, E.QUALITY, E.REVIEW)], [True, True, True])
+        real_review = E.write_review
+        E.write_review = lambda done: (_ for _ in ()).throw(ValueError("Excel said no"))
+        try:
+            os.remove(E.PLATFORM)
+            E.assemble([opinion], lenient)
+        finally:
+            E.write_review = real_review
+        check("a failing workbook never stops the platform file", os.path.exists(E.PLATFORM), True)
+        with gzip.open(E.PLATFORM, "rt", encoding="utf-8") as f:
+            shipped_text = f.read()
+        check("platform file is clean", "\\f" in shipped_text or "\\u000c" in shipped_text, False)
+
+        # The platform panel reads the shipped file only
         import has_econ_panel as P
         P._load.clear()
         check("panel finds the opinion", P.opinion("CT-99999") is not None, True)
@@ -174,6 +223,13 @@ def main():
         check("confirmed prices in the tables", len(by_type.get("pack_price", [])), 1)
         html = P.summary_html(P.opinion("CT-99999"))
         check("reservation chip", "Important methodological reservation" in html, True)
+        check("weak summary fields hidden for the API",
+              ("ICER interpretable" in html, "Collective perspective" in html), (False, False))
+        doubled = dict(P.opinion("CT-99999"))
+        price = next(r for r in doubled["records"] if r["type"] == "pack_price" and r.get("ht_eur") == 2960.5)
+        doubled["records"] = doubled["records"] + [dict(price, page=40, check="Figures verified, wording not found")]
+        check("a repeated record is shown once, the better-checked copy",
+              [(r["page"], r["check"]) for r in P._split(doubled)[2]["pack_price"]], [(2, "Verified")])
         check("summary page link", "medz_avis_efficience.pdf#page=1" in html, True)
         table = P.selection_table(["CT-99999", "CT-00000"], {"CT-99999": "medzumab"})
         check("selection table rows", (len(table), table.iloc[0]["Base-case ICER"],
@@ -185,6 +241,39 @@ def main():
         frame = P._frame(by_type["pack_price"], "https://www.has-sante.fr/x.pdf", "pack_price")
         check("empty columns dropped", "With fees (€)" in frame.columns, False)
         check("page link column", frame.iloc[0]["Page"], "https://www.has-sante.fr/x.pdf#page=2")
+
+        # A part of the PDF with euro amounts that came back empty is caught
+        long_doc = [{"page": i, "text": ("Prix 1 200,00 € ; 3 400,50 € ; 980 €" if 31 <= i <= 34
+                                         else "texte"), "scanned": False} for i in range(1, 41)]
+        texts = ['{"type": "pack_price", "page": 3, "quote": "x"}', ""]
+        q2 = E.quality([{"type": "pack_price", "page": 3, "check": "Verified"}], long_doc, texts)
+        check("empty part flagged", q2["empty_parts"], ["31–40"])
+        check("empty part holds back", any("31–40" in w for w in E.ready(q2, lenient)[1]), True)
+        q3 = E.quality([{"type": "pack_price", "page": 3, "check": "Verified"}], long_doc, texts[:1] + [None])
+        check("missing part holds back", E.ready(q3, lenient)[1][0], "part of the output is missing: run again")
+
+        # An opinion finished by an older version is re-checked, no API call
+        with open(E.opinion_path(opinion), encoding="utf-8") as f:
+            stored = json.load(f)
+        stored.pop("quality"); stored["pipeline_version"] = "2026-12-16a"
+        with open(E.opinion_path(opinion), "w", encoding="utf-8") as f:
+            json.dump(stored, f)
+        E.refresh_stale([opinion], "claude-test")
+        with open(E.opinion_path(opinion), encoding="utf-8") as f:
+            refreshed = json.load(f)
+        check("stale opinion re-checked", ("quality" in refreshed, refreshed["usage"]["input_tokens"]),
+              (True, 2100))
+
+        # Re-checking an opinion never extracted writes nothing, so it cannot
+        # block the batch that would extract it
+        fresh = dict(opinion, appraisal_id="CT-88888")
+        shutil.copy(os.path.join(E.PDF_DIR, "CT-99999.pdf"), os.path.join(E.PDF_DIR, "CT-88888.pdf"))
+        check("re-check of an unextracted opinion is a no-op",
+              (E.process(fresh, None, "m", revalidate=True), os.path.exists(E.opinion_path(fresh)),
+               E.complete(fresh)), (None, False, False))
+
+        # Message Batches, against a stand-in for the API
+        check_batches(opinion)
 
         # A chunked document: no chunk over the page cap
         many = [{"page": i, "text": "x" * 2400, "scanned": False} for i in range(1, 101)]
@@ -213,10 +302,125 @@ def main():
     print("has_econ: all checks passed")
 
 
+class _Resp:
+    def __init__(self, status=200, payload=None, text=""):
+        self.status_code, self._payload, self.text = status, payload, text
+
+    def json(self):
+        return self._payload
+
+
+def check_batches(opinion):
+    """Submit and collect with requests.post / requests.get replaced: the
+    opinion's saved output is removed, sent as a batch, comes back as a batch
+    result; then the user's case on 16 Dec: a batch marked collected by an
+    earlier run whose parts were never saved; then a batch whose parts failed."""
+    import io
+    import contextlib
+    import requests
+    for k in range(3):
+        if os.path.exists(E.raw_path(opinion, k)):
+            os.remove(E.raw_path(opinion, k))
+    os.remove(E.opinion_path(opinion))
+    sent, preflights = [], []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        if url == E.API_URL:
+            preflights.append(dict(json))
+            if "temperature" in json:   # what the API said on 16 Dec
+                return _Resp(400, None, '{"type":"error","error":{"type":"invalid_request_error",'
+                                        '"message":"`temperature` is deprecated for this model."}}')
+            return _Resp(200, {"content": [{"type": "text", "text": "OK"}]})
+        sent.append(json)
+        return _Resp(200, {"id": f"msgbatch_{len(sent)}"})
+
+    text = "\n".join(json.dumps(x, ensure_ascii=False) for x in LINES + TAIL)
+    good = json.dumps({"custom_id": "CT-99999__1", "result": {"type": "succeeded", "message": {
+        "content": [{"type": "text", "text": text}], "stop_reason": "end_turn",
+        "usage": {"input_tokens": 5000, "output_tokens": 1200}}}})
+    errored = json.dumps({"custom_id": "CT-99999__1", "result": {"type": "errored", "error": {
+        "type": "error", "error": {"type": "invalid_request_error",
+                                   "message": "Your credit balance is too low"}}}})
+    world = {"status": ["in_progress", "ended"], "results": good}
+    polls = []
+
+    def fake_get(url, headers=None, timeout=None):
+        polls.append(url)
+        if url.endswith("/results"):
+            return _Resp(200, None, world["results"])
+        status = world["status"].pop(0) if len(world["status"]) > 1 else world["status"][0]
+        if status != "ended":
+            return _Resp(200, {"processing_status": status, "request_counts": {"processing": 1}})
+        return _Resp(200, {"processing_status": "ended", "results_url": url + "/results",
+                           "request_counts": {"succeeded": 1}})
+
+    real_post, real_get, real_api = requests.post, requests.get, E.post
+    requests.post, requests.get = fake_post, fake_get
+    E.post = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no direct call expected"))
+    try:
+        E.batch_submit([opinion], "test-key", "claude-test")
+        check("test request retried without temperature",
+              ["temperature" in b for b in preflights], [True, False])
+        check("test request shaped like the real ones",
+              (preflights[-1]["max_tokens"], preflights[-1]["system"][0]["text"] == E.SYSTEM,
+               any(b.get("type") == "image" for b in preflights[-1]["messages"][0]["content"])),
+              (E.MAX_TOKENS, True, True))
+        check("one batch sent", len(sent), 1)
+        item = sent[0]["requests"][0]
+        check("batch sent without temperature", "temperature" in item["params"], False)
+        check("custom id", item["custom_id"], "CT-99999__1")
+        check("batch output cap", item["params"]["max_tokens"], E.MAX_TOKENS)
+        check("batch state saved", E._load_state()["batches"], ["msgbatch_1"])
+        check("no second submit while running",
+              _raises(lambda: E.batch_submit([opinion], "test-key", "claude-test")), True)
+
+        waiting = E.batch_collect([opinion], "test-key", "claude-test")
+        check("collected and checked", (waiting, E.complete(opinion)), (0, True))
+
+        # 16 Dec: an earlier run marked the batch collected, nothing was saved
+        for k in range(3):
+            if os.path.exists(E.raw_path(opinion, k)):
+                os.remove(E.raw_path(opinion, k))
+        os.remove(E.opinion_path(opinion))
+        state = E._load_state()
+        state["collected"] = ["msgbatch_1"]
+        E._save_state(state)
+        E.batch_collect([opinion], "test-key", "claude-test")
+        check("results read again and saved", E.complete(opinion), True)
+
+        # parts that fail in the batch are reported with the API's reason
+        os.remove(E.raw_path(opinion, 0))
+        os.remove(E.opinion_path(opinion))
+        world["results"] = errored
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            E.batch_collect([opinion], "test-key", "claude-test")
+        said = out.getvalue()
+        check("failure reason shown", "credit balance is too low" in said, True)
+        check("tells you to resend", "run --batch submit" in said, True)
+        check("not complete after failures", E.complete(opinion), False)
+
+        # resending sends only what is missing
+        sent.clear()
+        E.batch_submit([opinion], "test-key", "claude-test")
+        check("resend only the missing part", [r["custom_id"] for r in sent[0]["requests"]],
+              ["CT-99999__1"])
+        world["status"], world["results"] = ["ended"], good
+        E.batch_collect([opinion], "test-key", "claude-test")
+        check("complete after the resend", E.complete(opinion), True)
+    finally:
+        requests.post, requests.get, E.post = real_post, real_get, real_api
+    with open(E.opinion_path(opinion), encoding="utf-8") as f:
+        done = json.load(f)
+    check("batch result checked like a direct one",
+          sorted(r["check"] for r in done["records"] if r["type"] == "pack_price"),
+          ["Not found on page", "Verified"])
+
+
 def _raises(fn):
     try:
         fn()
-    except Exception:
+    except (Exception, SystemExit):
         return True
     return False
 

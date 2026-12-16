@@ -7,9 +7,10 @@ Read from two files, both optional:
 
     has_econ_handcoded.json    opinions coded by hand and checked page by page
                                (python score_has_econ.py --export <workbook>)
-    has_econ_extraction.json   opinions read from the PDF with the Claude API
-                               by extract_has_econ.py, every figure checked
-                               against the text of its page (.json.gz also read)
+    has_econ_platform.json.gz  opinions read from the PDF with the Claude API by
+                               extract_has_econ.py that passed every check: each
+                               figure was checked against the text of its page.
+                               Opinions that did not pass are never in this file.
 
 An opinion in both is shown from the hand coding. A record whose opinion is
 in neither keeps the economic findings it always had, and nothing here draws.
@@ -39,11 +40,11 @@ import streamlit as st
 
 import has_econ_schema as S
 
-ECON_BUILD = "2026-12-16a"     # app3 warns when a deploy is behind this
+ECON_BUILD = "2026-12-16c"     # app3 warns when a deploy is behind this
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = (("has_econ_handcoded.json", "hand"),
-           ("has_econ_extraction.json.gz", "api"),
-           ("has_econ_extraction.json", "api"))
+           ("has_econ_platform.json.gz", "api"),
+           ("has_econ_platform.json", "api"))
 
 VERIFIED, LOCATED, REVIEW = "verified", "located", "review"
 ICON = {VERIFIED: "\U0001F7E2", LOCATED: "\U0001F7E1", REVIEW: "\U0001F7E0"}
@@ -84,6 +85,12 @@ NOTES = {
 }
 USE_ORDER = ["Conclusion", "Supporting", "LY only", "HAS scenario", "No conclusion", "Rejected"]
 RESERVATION_CLASS = {"none": "ok", "minor": "ok", "important": "warn", "major": "bad"}
+
+# Summary fields the API reads less reliably than the hand coding (pilot of 30
+# opinions, 16 Dec: "ICER interpretable" agreed 27%, perspective 83%; the rest
+# 90–100%). They are shown for hand-coded opinions only; the base-case ICERs
+# themselves are shown either way, each checked against its page.
+API_HIDDEN_FIELDS = {"icer_interpretable", "perspective"}
 
 _CSS = """
 <style>
@@ -171,6 +178,11 @@ def opinions():
 
 def opinion(appraisal_id):
     return opinions().get(str(appraisal_id or "").strip())
+
+
+def appraisal_ids():
+    """Every HAS record with a structured opinion: for the Explorer's filter."""
+    return frozenset(opinions())
 
 
 def coverage():
@@ -306,14 +318,33 @@ def _order(rec):
 
 # ── the pieces ───────────────────────────────────────────────────────────────
 
+def _repeat_key(rec):
+    """Records with the same type, labels and figures say the same thing (a
+    table from the summary again in the annex): shown once."""
+    figures = tuple(sorted(round(f, 2) for f in (
+        _num(rec.get(name)) for name in S.numeric_fields(rec["type"])) if f is not None))
+    words = " ".join(str(rec.get(f) or "") for f in S.MATCH_LABELS.get(rec["type"], []))
+    if not figures and rec["type"] == "pricing_review":
+        words += " " + str(rec.get("finding") or "")[:120]
+    return rec["type"], figures, S.fold(re.sub(r"\s+", " ", words)).strip()
+
+
 def _split(op):
-    """(opinion record or None, ICERs, other records by type, unconfirmed)."""
+    """(opinion record or None, ICERs, other records by type, unconfirmed).
+    A record repeating an earlier one is dropped, the better-checked copy kept."""
     head, icers, by_type, unconfirmed = None, [], {}, []
-    for rec in op["records"]:
+    rank = {VERIFIED: 0, LOCATED: 1, REVIEW: 2}
+    ordered = sorted(op["records"], key=lambda r: (rank[grade(r)[0]], _order(r)))
+    seen = set()
+    for rec in ordered:
         rtype = rec["type"]
         if rtype == "opinion":
             head = head or rec
             continue
+        key = _repeat_key(rec)
+        if key in seen:
+            continue
+        seen.add(key)
         if grade(rec)[0] == REVIEW:
             unconfirmed.append(rec)
             continue
@@ -325,9 +356,19 @@ def _split(op):
     return head, icers, by_type, unconfirmed
 
 
-def _chips(head):
+def _date_text(value):
+    try:
+        when = pd.Timestamp(str(value or "")[:10])
+    except (TypeError, ValueError):
+        return ""
+    return "" if pd.isna(when) else f"{when.day} {when:%B %Y}"
+
+
+def _chips(head, when="", source="hand"):
     if not head:
         return ""
+    if source == "api":
+        head = {k: v for k, v in head.items() if k not in API_HIDDEN_FIELDS}
     chips = []
 
     def add(text, cls=""):
@@ -335,7 +376,9 @@ def _chips(head):
             chips.append(f'<span class="hece-chip{" hece-" + cls if cls else ""}">'
                          f"{_esc(text)}</span>")
 
-    add(head.get("opinion_type"))
+    kind = str(head.get("opinion_type") or "").strip()
+    dated = _date_text(when)
+    add(f"{kind} · {dated}" if kind and dated else (kind or (f"Opinion of {dated}" if dated else "")))
     level = str(head.get("reservation_level") or "").strip()
     if level and level != "Not stated":
         add("No methodological reservation" if level == "None"
@@ -389,7 +432,7 @@ def _icer_rows(icers, url):
 
 def summary_html(op):
     head, icers, _by_type, _unconfirmed = _split(op)
-    parts = [_CSS, '<div class="hece">', _chips(head)]
+    parts = [_CSS, '<div class="hece">', _chips(head, op.get("opinion_date"), op.get("_source"))]
     if head and op.get("_source") == "api" and head.get("check") in CHECKS:
         g, why = grade(head)
         page = head.get("page")
@@ -404,7 +447,7 @@ def summary_html(op):
         parts.append('<table class="hece-t"><tr class="hece-sec"><td colspan="4">'
                      "Base-case ICERs in the CEESP conclusion</td></tr>"
                      + "".join(rows) + "</table>")
-    elif head and str(head.get("icer_interpretable") or "") == "No":
+    elif head and op.get("_source") == "hand" and str(head.get("icer_interpretable") or "") == "No":
         parts.append('<div class="hece-note">The CEESP did not retain an interpretable '
                      "base-case ICER.</div>")
     note = str((head or {}).get("notes") or "").strip()
@@ -607,6 +650,8 @@ def selection_table(appraisal_ids, names=None):
             continue
         head, icers, _by_type, _unconfirmed = _split(op)
         head = head or {}
+        if op.get("_source") == "api":
+            head = {k: v for k, v in head.items() if k not in API_HIDDEN_FIELDS}
         base = {"ID": str(aid), "Drug": names.get(str(aid)) or op.get("medicine") or "",
                 "Reservation": str(head.get("reservation_level") or ""),
                 "Interpretable": str(head.get("icer_interpretable") or ""),
