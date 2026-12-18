@@ -4214,6 +4214,136 @@ def structured_ids(agency, version, choice=None):
     return frozenset()
 
 
+# ── what a decision carries beyond its verdict and description ──────────────
+
+EVIDENCE_ALL = "All decisions"
+EVIDENCE_ANY = "With any evidence beyond the verdict"
+EVIDENCE_FOCUS = {"HAS": "With CEESP economic evidence", "G-BA": "With cost evidence"}
+EVIDENCE_COLUMN = "Evidence beyond the verdict"
+_NO_TEXT = {"", "nan", "none", "<na>", "—", "-"}
+
+
+@st.cache_data(show_spinner=False)
+def evidence_sources(agency, version):
+    """{kind: appraisal IDs} for the evidence a decision can carry beyond its
+    verdict and description, whatever the search. Cached per data version."""
+    def ids(frame):
+        if frame is None or not len(frame) or "appraisal_id" not in frame.columns:
+            return frozenset()
+        return frozenset(frame["appraisal_id"].astype(str).str.strip())
+
+    out = {}
+    if agency == "HAS":
+        # the CEESP's avis d'efficience, read as pages and findings
+        out["ceesp_text"] = (ids(load_agency_sheet("Economic_Findings", version))
+                             | ids(load_agency_sheet("HAS_Economic_Pages", version)))
+        designs = {}
+        try:
+            if batch_screen is not None and hasattr(batch_screen, "_json_store"):
+                designs = batch_screen._json_store("has_design.json") or {}
+        except Exception:
+            designs = {}
+        out["design"] = frozenset(
+            re.sub(r"[^A-Za-z0-9]+", "", str(k)).upper() for k, v in designs.items()
+            if isinstance(v, dict) and (v.get("study_design") or v.get("phases")
+                                        or v.get("patients_enrolled") is not None or v.get("quote")))
+    elif agency == "G-BA":
+        sub = load_agency_sheet("GBA_Subgroups", version)
+        cols = [c for c in ("mortality", "morbidity", "quality_of_life", "adverse_events")
+                if sub is not None and c in sub.columns]
+        if cols:
+            filled = sub[cols].apply(lambda c: ~c.astype(str).str.strip().str.lower().isin(_NO_TEXT))
+            out["endpoints"] = frozenset(sub.loc[filled.any(axis=1), "appraisal_id"]
+                                         .astype(str).str.strip())
+    return out
+
+
+def evidence_labels(agency, version, results):
+    """For each decision, what it carries beyond the verdict and description,
+    as short labels joined by ' · ' ('' when nothing): the CEESP's economic
+    opinion, extracted endpoints and study design for HAS; cost evidence and
+    endpoint findings for the G-BA."""
+    if agency not in ("HAS", "G-BA") or results is None or not len(results):
+        return pd.Series("", index=getattr(results, "index", None), dtype=object)
+    src = evidence_sources(agency, version)
+    ids = results["appraisal_id"].astype(str).str.strip()
+    labels = []
+    if agency == "HAS":
+        structured, with_icer = has_econ_panel.appraisal_ids(), has_econ_panel.ids_with_icer()
+        counts = [0] * len(results)
+        try:
+            found = hep.endpoint_counts(load_has_endpoints(version))
+            column = hep.counts_for_frame(found, results) if found else None
+            if column is not None:
+                counts = list(column.to_numpy())
+        except Exception:
+            pass
+        for aid, n in zip(ids, counts):
+            bits = []
+            if aid in with_icer:
+                bits.append("CEESP ICER")
+            elif aid in structured:
+                bits.append("CEESP opinion")
+            elif aid in src.get("ceesp_text", ()):
+                bits.append("CEESP opinion text")
+            try:
+                n = int(n)
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                bits.append(f"{n} endpoint{'s' if n != 1 else ''}")
+            if re.sub(r"[^A-Za-z0-9]+", "", aid).upper() in src.get("design", ()):
+                bits.append("Study design")
+            labels.append(" · ".join(bits))
+    else:
+        full = gba_cost_panel.appraisal_ids()
+        try:
+            checked = gba_checked_cost_ids(version)
+        except Exception:
+            checked = frozenset()
+        for aid in ids:
+            bits = []
+            if aid in full:
+                bits.append("Full cost evidence")
+            elif aid in checked:
+                bits.append("Checked cost table")
+            if aid in src.get("endpoints", ()):
+                bits.append("Endpoint findings")
+            labels.append(" · ".join(bits))
+    return pd.Series(labels, index=results.index, dtype=object)
+
+
+def render_evidence_filter(agency, slug, results, labels):
+    """All decisions, those with any evidence beyond the verdict, or those
+    with the agency's economic evidence: (kept results, note for the header)."""
+    if agency not in EVIDENCE_FOCUS or not len(results):
+        return results, None
+    focus = EVIDENCE_FOCUS[agency]
+    has_any = labels.astype(str) != ""
+    in_focus = labels.astype(str).str.contains("CEESP" if agency == "HAS" else "cost evidence|cost table",
+                                               regex=True)
+    counts = {EVIDENCE_ALL: len(results), EVIDENCE_ANY: int(has_any.sum()), focus: int(in_focus.sum())}
+    options = [EVIDENCE_ALL, EVIDENCE_ANY, focus]
+    key = f"w_{slug}_evidence"
+    if st.session_state.get(key) not in options:
+        st.session_state[key] = EVIDENCE_ALL
+    what = ("the CEESP's economic opinion (structured, or its text), extracted clinical "
+            "endpoints, or the study design" if agency == "HAS" else
+            "full or checked cost evidence, or endpoint findings")
+    choice = st.radio("Show", options, key=key, horizontal=True,
+                      format_func=lambda o: f"{o} ({counts[o]:,})",
+                      help=f"Evidence beyond the verdict and description: {what}. The "
+                           f"'{EVIDENCE_COLUMN}' column of the decisions table says which "
+                           "each decision has.")
+    if choice == EVIDENCE_ANY:
+        kept = results[has_any]
+    elif choice == focus:
+        kept = results[in_focus]
+    else:
+        return results, None
+    return kept, f"Showing the {len(kept):,} of {len(results):,} {choice[0].lower() + choice[1:]}."
+
+
 def _structured_on(query):
     """The structured-evidence filter's setting, False when it is off: the G-BA
     tick box stores True or False, the HAS choice one of CEESP_CHOICES."""
@@ -5122,7 +5252,8 @@ def _is_narrowed(frame, query):
                 or (years and bounds and tuple(int(y) for y in years) != bounds))
 
 
-def render_results_header(agency, frame, results, query, labels, matches, from_list=None):
+def render_results_header(agency, frame, results, query, labels, matches, from_list=None,
+                          note=None):
     cfg = AGENCY_CONFIG[agency]
     n, total = len(results), len(frame)
     if from_list:
@@ -5148,6 +5279,8 @@ def render_results_header(agency, frame, results, query, labels, matches, from_l
     else:
         st.markdown(f"### All {total:,} {cfg['noun']}, newest first")
         st.caption("No search yet — use the Explorer above to narrow this down.")
+    if note:
+        st.caption(note)
     if not n:
         return
     tiles = [(f"{cfg['noun_title']} found", f"{n:,}", None)] + cfg["headlines_fn"](results)
@@ -5271,6 +5404,8 @@ def render_results_decisions(agency, version, results, docs, matches, query):
             _col = hep.counts_for_frame(_counts, results)
             if _col is not None:
                 table["Endpoints"] = _col.to_numpy()
+    if "_evidence" in results.columns:
+        table[EVIDENCE_COLUMN] = results["_evidence"].map(lambda v: _text(v) or "—").to_numpy()
     table["Source"] = results["official_source_url"]
     event = st.dataframe(
         table.reset_index(drop=True),
@@ -5278,6 +5413,12 @@ def render_results_decisions(agency, version, results, docs, matches, query):
             "Decided": st.column_config.DateColumn("Decided", format="D MMM YYYY"),
             "Condition": st.column_config.TextColumn("Condition", width="medium"),
             "Source": st.column_config.LinkColumn("Source", display_text="Open ↗"),
+            EVIDENCE_COLUMN: st.column_config.TextColumn(
+                EVIDENCE_COLUMN, width="medium",
+                help="What the record holds beyond the verdict and description. HAS: the "
+                     "CEESP's economic opinion (ICER, structured opinion, or its text), "
+                     "extracted endpoints, study design. G-BA: full or checked cost evidence, "
+                     "endpoint findings. '—': the verdict and description only."),
             "Endpoints": st.column_config.NumberColumn(
                 "Endpoints", help="Clinical endpoints extracted from the "
                                   "committee opinion, cited to the page. "
@@ -5665,11 +5806,24 @@ def render_agency_view(agency):
         results = results[results.index.isin(rank)]
         results = (results.assign(_list_rank=results.index.map(rank))
                    .sort_values("_list_rank", kind="stable").drop(columns="_list_rank"))
-    matches = all_matches[all_matches["_src"].isin(results.index)]
 
     st.divider()
+    note = None
+    if agency in EVIDENCE_FOCUS and len(results):
+        try:
+            evidence = evidence_labels(agency, version, results)
+            results, note = render_evidence_filter(agency, slug, results, evidence)
+            results = results.assign(_evidence=evidence.reindex(results.index).fillna(""))
+        except Exception as exc:
+            st.caption(f"The evidence filter is unavailable ({type(exc).__name__}).")
+    matches = all_matches[all_matches["_src"].isin(results.index)]
     render_results_header(agency, frame, results, query, labels, matches,
-                          from_list=listed[2] if listed is not None else None)
+                          from_list=listed[2] if listed is not None else None, note=note)
+    if results.empty and note:
+        st.warning("None of these decisions has that evidence. Choose 'All decisions' above "
+                   "to see them all.")
+        _agency_footer(agency, total)
+        return
     if results.empty:
         st.warning(f"Nothing on your list was found at the {agency}{' with that search' if _is_narrowed(frame, query) else ''}. "
                    "Check the list report above." if listed is not None else
