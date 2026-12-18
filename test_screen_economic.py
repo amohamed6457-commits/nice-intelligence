@@ -67,11 +67,46 @@ def main():
           sorted({c.value for (c,) in book["Annual costs"].iter_rows(min_row=2, max_col=1)}),
           ["D-163", "D-226"])
 
+    # the findings a tick opens are translated too, long ones in pieces
+    long_text = "Erster Satz der Begründung.\n\n" + " ".join(
+        f"Satz {i} mit Unsicherheiten in der Studie." for i in range(120))
+    pieces = B._pieces(long_text)
+    check("long passage in one-line pieces",
+          (len(pieces) > 1, all("\n" not in p and len(p) <= 1500 for p in pieces),
+           " ".join(pieces) == " ".join(long_text.split())), (True, True, True))
+    check("short passage whole", B._pieces("Es traten keine Todesfälle auf."),
+          ["Es traten keine Todesfälle auf."])
+
+    class _Spin:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    fake_st = type("S", (), {"spinner": staticmethod(lambda *_a, **_k: _Spin())})()
+    real_for, real_tl = B._english_for, B.translate_live
+    B.translate_live = object()
+    try:
+        B._english_for = lambda st_, texts, status: {t: "EN " + t for t in texts}
+        got = B.detail_english(fake_st, [long_text, "Anhaltspunkt", ""])
+        check("every piece back: the passage in English",
+              (got["Anhaltspunkt"], got[long_text].count("EN ")), ("EN Anhaltspunkt", len(pieces)))
+        B._english_for = lambda st_, texts, status: {t: "EN " + t for t in texts[:1]}
+        check("a piece missing: the original stays", long_text in B.detail_english(fake_st, [long_text]),
+              False)
+        B.translate_live = None
+        check("no translator: nothing", B.detail_english(fake_st, ["Anhaltspunkt"]), {})
+    finally:
+        B._english_for, B.translate_live = real_for, real_tl
+    check("English only shown when it differs", (B._in_english({"a b": "a b"}, "a b"),
+                                                 B._in_english({"x": "y"}, "x")), (None, "y"))
+
     if FAILS:
         print("\n".join(FAILS))
         print(f"\n{len(FAILS)} failed")
         sys.exit(1)
-    print("screen economic side: all checks passed")
+    print("screen economic side and translated findings: all checks passed")
 
 
 if __name__ == "__main__":

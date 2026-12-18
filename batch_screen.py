@@ -170,8 +170,16 @@ def gba_endpoints(data, appraisal_id):
     return out
 
 
-def render_gba_detail(st, data, appraisal_id, key):
-    """The endpoint findings behind one G-BA row of a screening table."""
+def _in_english(english, value):
+    """The English of one passage, when it differs from the original."""
+    shown = (english or {}).get(value)
+    return shown if shown and shown.strip() != value.strip() else None
+
+
+def render_gba_detail(st, data, appraisal_id, key, english=None):
+    """The endpoint findings behind one G-BA row of a screening table.
+    english: original -> English, when English is wanted; each finding is
+    then shown in English with its original wording beneath it."""
     groups = gba_endpoints(data, appraisal_id)
     if not groups:
         st.caption(f"{appraisal_id}: no subgroup record found in the G-BA "
@@ -180,26 +188,44 @@ def render_gba_detail(st, data, appraisal_id, key):
     plural = "subgroup" if len(groups) == 1 else "subgroups"
     st.markdown(f"**{appraisal_id} — {len(groups)} assessed "
                 f"{plural}**")
-    st.caption("Verbatim from the Beschluss. G-BA reaches a separate "
-               "verdict per subgroup, so read the one matching your "
-               "population rather than the appraisal as a whole.")
+    if english:
+        st.caption("In English by machine translation, for reading; the "
+                   "Beschluss wording beneath each finding is the evidence. "
+                   "G-BA reaches a separate verdict per subgroup, so read the "
+                   "one matching your population rather than the appraisal "
+                   "as a whole.")
+    else:
+        st.caption("Verbatim from the Beschluss. G-BA reaches a separate "
+                   "verdict per subgroup, so read the one matching your "
+                   "population rather than the appraisal as a whole.")
     for number, group in enumerate(groups, start=1):
         head = group.get("Patient subgroup") or f"Subgroup {number}"
+        head = _in_english(english, head) or head
         extent = group.get("Added benefit")
+        extent = _in_english(english, extent) or extent if extent else extent
         with st.expander(f"{number}. {head}"
                          + (f" — {extent}" if extent else ""),
                          expanded=len(groups) == 1):
+            original = group.get("Patient subgroup")
+            if original and _in_english(english, original):
+                st.caption(f"Original: {original}")
             for _field, label in GBA_FIELDS:
                 if label == "Patient subgroup":
                     continue
                 value = group.get(label)
                 if value:
-                    st.markdown(f"**{label}.** {value}")
+                    shown = _in_english(english, value)
+                    st.markdown(f"**{label}.** {shown or value}")
+                    if shown:
+                        st.caption(f"Original: {value}")
             for _field, label in GBA_LONG:
                 value = group.get(label)
                 if value:
                     with st.expander(label):
-                        st.write(value)
+                        shown = _in_english(english, value)
+                        st.write(shown or value)
+                        if shown:
+                            st.caption(f"Original: {value}")
 
 
 TREATMENT_LABEL = {
@@ -343,7 +369,7 @@ def render_nice_detail(st, appraisal_id, key, store=None):
             st.caption("States a restriction on the recommendation.")
 
 
-def render_has_detail(st, appraisal_id, key):
+def render_has_detail(st, appraisal_id, key, english=None):
     """Study design for one HAS appraisal, from has_design.json."""
     found = _json_store("has_design.json").get(_key(appraisal_id))
     st.markdown(f"**{appraisal_id}**")
@@ -363,7 +389,10 @@ def render_has_detail(st, appraisal_id, key):
         st.markdown(f"**Patients enrolled.** "
                     f"{found['patients_enrolled']:,}")
     if found.get("quote"):
-        st.markdown(f"> {found['quote']}")
+        shown = _in_english(english, found["quote"])
+        st.markdown(f"> {shown or found['quote']}")
+        if shown:
+            st.caption(f"Original: {found['quote']}")
         sources = found.get("sources") or []
         if sources:
             # Whether a design came from a methods section or a result
@@ -404,7 +433,66 @@ def _ticked(st, frame, key, label="Endpoints", help=None, extra=None):
     return edited[edited[label]]
 
 
-def _render_picked(st, data, picked, key):
+def _pieces(text, size=1500):
+    """A passage as one-line, sentence-aligned pieces: the translator
+    answers one line per line, so a paragraph break or a long reasoning
+    section must not reach it whole."""
+    flat = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(flat) <= size:
+        return [flat] if flat else []
+    out, current = [], ""
+    for sentence in re.split(r"(?<=[.;:!?])\s+", flat):
+        if current and len(current) + 1 + len(sentence) > size:
+            out.append(current)
+            current = sentence
+        else:
+            current = (current + " " + sentence).strip()
+    if current:
+        out.append(current)
+    return out
+
+
+def detail_english(st, texts):
+    """original -> English for the findings a tick opens (G-BA endpoints
+    and reasoning, HAS study-design quotes): the same cached, batched
+    translation as the comparator passages. A passage is only given if
+    every piece of it came back."""
+    if translate_live is None:
+        return {}
+    pieces_of = {t: _pieces(t) for t in dict.fromkeys(
+        str(t) for t in texts if t and len(str(t).strip()) >= 3)}
+    flat = [p for ps in pieces_of.values() for p in ps]
+    if not flat:
+        return {}
+    try:
+        with st.spinner("Translating the findings\u2026"):
+            mapping = _english_for(st, flat, {})
+    except Exception:
+        return {}
+    out = {}
+    for text, pieces in pieces_of.items():
+        parts = [mapping.get(p) for p in pieces]
+        if pieces and all(parts):
+            out[text] = " ".join(parts)
+    return out
+
+
+def _detail_texts(data, picked):
+    """Every German or French passage the ticked rows will show."""
+    texts = []
+    for agency, appraisal_id in zip(picked["Agency"].astype(str),
+                                    picked["Appraisal ID"].astype(str)):
+        if agency == "G-BA":
+            for group in gba_endpoints(data, appraisal_id):
+                texts += [v for v in group.values() if v]
+        elif agency == "HAS":
+            found = _json_store("has_design.json").get(_key(appraisal_id))
+            if found and found.get("quote"):
+                texts.append(found["quote"])
+    return texts
+
+
+def _render_picked(st, data, picked, key, english=False):
     """Findings for every ticked row, whichever agency it came from.
 
     Each agency publishes a different thing, so each panel shows what that
@@ -416,10 +504,12 @@ def _render_picked(st, data, picked, key):
         return
     agency_column = picked["Agency"].astype(str)
     nice_store = _json_store("nice_endpoints.json")
+    # NICE is English already, and NICE text is never sent to a model.
+    mapping = detail_english(st, _detail_texts(data, picked)) if english else {}
     renderers = (
-        ("G-BA", lambda aid, k: render_gba_detail(st, data, aid, k)),
+        ("G-BA", lambda aid, k: render_gba_detail(st, data, aid, k, mapping)),
         ("NICE", lambda aid, k: render_nice_detail(st, aid, k, nice_store)),
-        ("HAS", lambda aid, k: render_has_detail(st, aid, k)),
+        ("HAS", lambda aid, k: render_has_detail(st, aid, k, mapping)),
     )
     seen = set()
     for agency, render_one in renderers:
@@ -605,7 +695,7 @@ def nice_decision_group(value):
             return label
     return ""
 
-BATCH_BUILD = "2026-12-16a"
+BATCH_BUILD = "2026-12-18a"
 
 # Matches the Platform_search sheet in the screening workbooks, so a result
 # pastes straight in without re-ordering columns.
@@ -1726,8 +1816,9 @@ def _add_english(st, result, key):
         "Add English translations beside German and French passages",
         value=True, key=f"{key}_english",
         help="Adds a Quote in English column to the results and the "
-             "Excel download. The original passage stays in its own "
-             "column and remains the evidence.")
+             "Excel download, and shows the findings you tick (G-BA "
+             "endpoints and reasoning, HAS study design) in English. The "
+             "original wording stays beside it and remains the evidence.")
     foreign = matched["Agency"].isin(["G-BA", "HAS"])
     result["english_map"] = {}
     if not wanted:
@@ -2005,7 +2096,8 @@ def render(st, data, comparators, key="batch", ask=None):
                            "the Screening decision column, and the PICOS panel "
                            "below suggests one.")
                 picked = _ticked(st, included, f"{key}_inc_tick")
-                _render_picked(st, data, picked, f"{key}_inc")
+                _render_picked(st, data, picked, f"{key}_inc",
+                               english=bool(st.session_state.get(f"{key}_english")))
 
             if len(review):
                 st.markdown(f"**Needs review — {len(review)} "
@@ -2014,7 +2106,8 @@ def render(st, data, comparators, key="batch", ask=None):
                            "behind on its own. The last column says why for "
                            "each row. Unverified is not the same as wrong.")
                 picked = _ticked(st, review, f"{key}_rev_tick")
-                _render_picked(st, data, picked, f"{key}_rev")
+                _render_picked(st, data, picked, f"{key}_rev",
+                               english=bool(st.session_state.get(f"{key}_english")))
             _render_passages(st, result, key)
             if itc_chart is not None:
                 nice_ids = result["matched"]
