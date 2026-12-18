@@ -54,7 +54,7 @@ _GBA = None        # appraisal_id -> DataFrame of passages
 _HAS_PAGES = None
 _FINDINGS = None
 _COSTS = None      # appraisal_id -> DataFrame of GBA_Treatment_Costs rows
-CITATIONS_BUILD = "2026-12-16b"   # app3 warns when a deploy is behind this
+CITATIONS_BUILD = "2026-12-18a"   # app3 warns when a deploy is behind this
 _TABLES = None     # appraisal_id -> [{page, header, rows, notes}]
 _TRANSLATIONS = None       # sha1(text)[:16] -> English rendering
 TRANSLATIONS_FILE = "translations.json"
@@ -1023,6 +1023,11 @@ def _render_has(appraisal_id, max_findings, econ_done=False):
             "avis d'efficience. Scenario and comparator are NOT recorded, so a "
             "value is not comparable with another appraisal's until you have "
             "checked the passage.")
+        try:                       # the ratios placed among the CEESP opinions
+            import has_econ_panel
+            has_econ_panel.render_reported(findings, appraisal_id)
+        except Exception:
+            pass
 
         for block_label, subset, note in (
             ("Reported cost-effectiveness ratios", findings[is_icer], None),

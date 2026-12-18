@@ -32,15 +32,17 @@ Each figure is graded on what could be checked, as in the PICO panel:
 import gzip
 import html as _html
 import json
+import math
 import os
 import re
+import zlib
 
 import pandas as pd
 import streamlit as st
 
 import has_econ_schema as S
 
-ECON_BUILD = "2026-12-16d"     # app3 warns when a deploy is behind this
+ECON_BUILD = "2026-12-18a"     # app3 warns when a deploy is behind this
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = (("has_econ_handcoded.json", "hand"),
            ("has_econ_platform.json.gz", "api"),
@@ -602,6 +604,343 @@ def has_evidence(agency, appraisal_id):
     return agency == "HAS" and opinion(appraisal_id) is not None
 
 
+# ── figures ──────────────────────────────────────────────────────────────────
+
+FIG = {"light": {"this": "#257de0", "up": "#f47230", "grey": "#9aa0ab", "surface": "#ffffff"},
+       "dark": {"this": "#338ced", "up": "#e76624", "grey": "#6b7280", "surface": "#0e1117"}}
+LOG_TICKS = [(1e3, "€1k"), (3e3, "€3k"), (1e4, "€10k"), (3e4, "€30k"), (1e5, "€100k"),
+             (3e5, "€300k"), (1e6, "€1M"), (3e6, "€3M"), (1e7, "€10M")]
+
+
+def _theme():
+    try:
+        return "dark" if st.context.theme.type == "dark" else "light"
+    except Exception:
+        return "light"
+
+
+_BASES = {}
+
+
+def base_cases():
+    """One base-case cost per QALY per opinion: its first priced QALY ICER
+    confirmed on its page. [(appraisal_id, medicine, value, comparator)]."""
+    ops = opinions()
+    if id(ops) not in _BASES:
+        out = []
+        for aid, op in ops.items():
+            for rec in _split(op)[1]:
+                value = _num(rec.get("icer"))
+                if value is not None and value > 0 and _unit(rec.get("outcome_unit")) == "QALY":
+                    out.append((aid, str(op.get("medicine") or ""), value,
+                                str(rec.get("comparator") or "")))
+                    break
+        _BASES.clear()
+        _BASES[id(ops)] = out
+    return _BASES[id(ops)]
+
+
+def _short(text, size=34):
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= size else text[: size - 1].rstrip() + "…"
+
+
+def share_below(value, others=None):
+    """The share of CEESP base cases below a value, and how many there are."""
+    values = [v for _a, _m, v, _c in (base_cases() if others is None else others)]
+    if not values:
+        return None, 0
+    return sum(v < value for v in values) / len(values), len(values)
+
+
+def benchmark_figure(points, mode="light", skip=None, wtp=None):
+    """Where one opinion's costs per QALY sit among every CEESP base case:
+    the others a grey strip, these larger blue diamonds; a log axis, as
+    ratios run from thousands to millions. points: [(value, label, hover)]."""
+    import plotly.graph_objects as go
+    c = FIG.get(mode, FIG["light"])
+    others = [b for b in base_cases() if b[0] != skip]
+    fig = go.Figure()
+    if others:
+        jitter = [((zlib.crc32(aid.encode()) % 1000) / 1000 - 0.5) * 0.55 for aid, *_ in others]
+        fig.add_trace(go.Scatter(
+            x=[v for _a, _m, v, _c in others], y=jitter, mode="markers",
+            name=f"Base case of each CEESP opinion ({len(others)})",
+            marker={"size": 8, "color": c["grey"], "opacity": 0.75,
+                    "line": {"width": 1, "color": c["surface"]}},
+            customdata=[[a, _short(m, 40), _short(cmp, 40)] for a, m, _v, cmp in others],
+            hovertemplate="%{customdata[0]} · %{customdata[1]}<br><b>€%{x:,.0f}/QALY</b>"
+                          " vs %{customdata[2]}<extra></extra>"))
+    if points:
+        fig.add_trace(go.Scatter(
+            x=[v for v, _l, _h in points],
+            y=[0.62 if len(points) == 1 else (0.55, 0.72)[i % 2] for i in range(len(points))],
+            mode="markers+text" if len(points) == 1 else "markers",
+            name="This opinion", text=[lab for _v, lab, _h in points], textposition="top center",
+            marker={"size": 15, "symbol": "diamond", "color": c["this"],
+                    "line": {"width": 2, "color": c["surface"]}},
+            customdata=[[h] for _v, _l, h in points],
+            hovertemplate="<b>€%{x:,.0f}/QALY</b><br>%{customdata[0]}<extra></extra>"))
+    values = [v for _a, _m, v, _c in others] + [v for v, _l, _h in points]
+    if wtp:
+        values.append(wtp)
+        # a log axis puts annotations at log10(x): the line is named in the legend instead
+        fig.add_vline(x=wtp, line_dash="dash", line_width=1.5, line_color=c["up"])
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="lines", hoverinfo="skip",
+                                 line={"dash": "dash", "width": 1.5, "color": c["up"]},
+                                 name=f"Willingness to pay cited: {eur(wtp, 0)}"))
+    if values:
+        low, high = max(min(values) * 0.6, 100), max(values) * 1.6
+        ticks = [(t, label) for t, label in LOG_TICKS if low <= t <= high]
+        fig.update_xaxes(type="log", range=[math.log10(low), math.log10(high)],
+                         tickvals=[t for t, _ in ticks], ticktext=[label for _, label in ticks])
+    fig.update_layout(
+        height=250, margin={"l": 8, "r": 8, "t": 40, "b": 8}, hovermode="closest",
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0},
+        yaxis={"visible": False, "range": [-0.55, 1.15], "fixedrange": True},
+        xaxis={"title": "Cost per QALY gained (log scale)", "automargin": True})
+    return fig
+
+
+def _scenario_rows(op, icers, by_type):
+    """(base case, [(label, value, hover)]) for the scenario figure: every
+    sensitivity or scenario result in € per QALY, and the HAS's own
+    reanalyses, each against the base case."""
+    base = next((_num(r.get("icer")) for r in icers
+                 if _num(r.get("icer")) and _unit(r.get("outcome_unit")) == "QALY"), None)
+    if base is None:
+        base = next((_num(r.get("icer_qaly")) for r in by_type.get("model_result", [])
+                     if r.get("use") == "Conclusion" and _num(r.get("icer_qaly"))), None)
+    rows, seen = [], set()
+    for r in by_type.get("scenario", []):
+        value = _num(r.get("result"))
+        if value is None or value <= 0 or r.get("result_unit") != "€/QALY":
+            continue
+        what = " — ".join(x for x in (str(r.get("variable") or "").strip(),
+                                      str(r.get("scenario") or "").strip()) if x)
+        rows.append((what or "Scenario", value, r))
+    for r in by_type.get("model_result", []):
+        value = _num(r.get("icer_qaly"))
+        if r.get("use") == "HAS scenario" and value and value > 0:
+            what = "HAS reanalysis: " + (str(r.get("notes") or r.get("analysis") or "").strip())
+            rows.append((what, value, r))
+    out = []
+    for what, value, r in rows:
+        key = (_short(what, 60).lower(), round(value))
+        if key in seen:
+            continue
+        seen.add(key)
+        page = r.get("page")
+        hover = (f"{_short(what, 90)}<br>{('page ' + str(page)) if page else ''}"
+                 + (f" · {_short(r.get('notes'), 80)}" if r.get("notes") and not
+                    what.startswith("HAS reanalysis") else ""))
+        out.append((what, value, hover))
+    return base, out
+
+
+def scenario_figure(base, rows, mode="light", limit=15):
+    """Each scenario's cost per QALY as a bar from the base case: the longest
+    bars move the ratio most; orange raises it, blue lowers it."""
+    import plotly.graph_objects as go
+    c = FIG.get(mode, FIG["light"])
+    rows = sorted(rows, key=lambda r: abs(r[1] - base))[-limit:]
+    labels = [_short(what, 58) for what, _v, _h in rows]
+    if len(set(labels)) < len(labels):          # the same words twice: keep both apart
+        labels = [f"{lab} ({i + 1})" for i, lab in enumerate(labels)]
+    fig = go.Figure(go.Bar(
+        y=labels, x=[v - base for _w, v, _h in rows], base=[base] * len(rows), orientation="h",
+        marker={"color": [c["up"] if v > base else c["this"] for _w, v, _h in rows],
+                "line": {"width": 1, "color": c["surface"]}, "cornerradius": 3},
+        text=[f"{(v - base) / base:+.0%}" for _w, v, _h in rows], textposition="outside",
+        cliponaxis=False,
+        customdata=[[h, eur(v, 0)] for _w, v, h in rows],
+        hovertemplate="<b>%{customdata[1]}/QALY</b><br>%{customdata[0]}<extra></extra>"))
+    fig.add_vline(x=base, line_width=2, line_color=c["grey"],
+                  annotation_text=f"Base case {eur(base, 0)}", annotation_position="top",
+                  annotation_font_size=11)
+    fig.update_layout(
+        height=110 + 30 * len(rows), margin={"l": 8, "r": 40, "t": 36, "b": 8}, showlegend=False,
+        bargap=0.35, xaxis={"title": "Cost per QALY gained", "tickprefix": "€", "tickformat": ",.0f",
+                            "automargin": True},
+        yaxis={"automargin": True})
+    return fig
+
+
+def _plane_points(by_type):
+    """(Δ QALY, Δ cost, group, hover) for each result with both, printed or
+    from the two arms' totals."""
+    out = []
+    for r in by_type.get("model_result", []):
+        dq = _num(r.get("delta_qaly"))
+        if dq is None and _num(r.get("qaly_a")) is not None and _num(r.get("qaly_b")) is not None:
+            dq = _num(r.get("qaly_a")) - _num(r.get("qaly_b"))
+        dc = _num(r.get("delta_cost"))
+        if dc is None and _num(r.get("cost_a")) is not None and _num(r.get("cost_b")) is not None:
+            dc = _num(r.get("cost_a")) - _num(r.get("cost_b"))
+        if dq is None or dc is None:
+            continue
+        use = r.get("use") or ""
+        group = ("Retained by the CEESP" if use == "Conclusion" else
+                 "HAS reanalysis" if use == "HAS scenario" else "Other analyses")
+        who = " vs ".join(x for x in (_short(r.get("treatment_a"), 40), _short(r.get("comparator_b"), 40)) if x)
+        icer = _num(r.get("icer_qaly"))
+        hover = (f"{_short(r.get('analysis') or use, 50)}<br>{who}<br>Δ cost {eur(dc, 0)} · "
+                 f"Δ QALY {dq:+.3f}" + (f"<br><b>{eur(icer, 0)}/QALY</b>" if icer else ""))
+        out.append((dq, dc, group, hover))
+    return out
+
+
+def plane_figure(points, mode="light"):
+    """The cost-effectiveness plane: each analysis by its extra QALYs and
+    extra cost; the line from the origin through the retained analysis has
+    its cost per QALY as slope."""
+    import plotly.graph_objects as go
+    c = FIG.get(mode, FIG["light"])
+    color = {"Retained by the CEESP": c["this"], "HAS reanalysis": c["up"], "Other analyses": c["grey"]}
+    fig = go.Figure()
+    retained = [p for p in points if p[2] == "Retained by the CEESP"]
+    if retained:
+        dq, dc = retained[0][0], retained[0][1]
+        fig.add_trace(go.Scatter(x=[0, dq * 1.15], y=[0, dc * 1.15], mode="lines",
+                                 line={"dash": "dot", "width": 1.5, "color": c["this"]},
+                                 hoverinfo="skip", showlegend=False))
+    for group in ("Other analyses", "HAS reanalysis", "Retained by the CEESP"):
+        pts = [p for p in points if p[2] == group]
+        if not pts:
+            continue
+        fig.add_trace(go.Scatter(
+            x=[p[0] for p in pts], y=[p[1] for p in pts], mode="markers", name=group,
+            marker={"size": 13 if group == "Retained by the CEESP" else 10, "color": color[group],
+                    "line": {"width": 2, "color": c["surface"]}},
+            customdata=[[p[3]] for p in pts], hovertemplate="%{customdata[0]}<extra></extra>"))
+    xs = [p[0] for p in points] + [0]
+    ys = [p[1] for p in points] + [0]
+    pad_x = (max(xs) - min(xs)) * 0.25 or 0.5
+    pad_y = (max(ys) - min(ys)) * 0.25 or 10_000
+    low_x = min(xs) - (pad_x if min(xs) < 0 else pad_x * 0.12)
+    low_y = min(ys) - (pad_y if min(ys) < 0 else pad_y * 0.12)
+    fig.update_layout(
+        height=360, margin={"l": 8, "r": 8, "t": 40, "b": 8}, hovermode="closest",
+        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "left", "x": 0},
+        xaxis={"title": "Incremental QALYs", "zeroline": True, "zerolinewidth": 1.5,
+               "zerolinecolor": c["grey"], "range": [low_x, max(xs) + pad_x],
+               "automargin": True},
+        yaxis={"title": "Incremental cost", "tickprefix": "€", "tickformat": ",.0f",
+               "zeroline": True, "zerolinewidth": 1.5, "zerolinecolor": c["grey"],
+               "range": [low_y, max(ys) + pad_y], "automargin": True})
+    return fig
+
+
+def figures(op, head, icers, by_type, mode="light"):
+    """[(title, figure, caption)] for one structured opinion; empty when it
+    has nothing to draw."""
+    out = []
+    aid = op.get("appraisal_id")
+    mine = [r for r in icers if _num(r.get("icer")) and _num(r.get("icer")) > 0
+            and _unit(r.get("outcome_unit")) == "QALY"]
+    if mine and len(base_cases()) >= 5:
+        points = [(_num(r.get("icer")), f"vs {_short(r.get('comparator'), 28)}" if r.get("comparator")
+                   else "base case", f"vs {_short(r.get('comparator'), 60)}") for r in mine[:4]]
+        share, n = share_below(points[0][0], [b for b in base_cases() if b[0] != aid])
+        values = sorted(v for _a, _m, v, _c in base_cases() if _a != aid)
+        median = values[len(values) // 2] if values else None
+        out.append(("Where this base case sits among CEESP opinions",
+                    benchmark_figure(points, mode, skip=aid),
+                    f"{eur(points[0][0], 0)} per QALY is higher than {share:.0%} of the {n} other "
+                    f"opinions' base cases (median {eur(median, 0)}). Each grey dot is one opinion; "
+                    "hover for it. Populations, comparators and price levels differ, so this places "
+                    "the ratio, it does not judge it." if share is not None else ""))
+    base, rows = _scenario_rows(op, icers, by_type)
+    if base and rows:
+        shown = min(len(rows), 15)
+        out.append(("How the scenarios move the ratio",
+                    scenario_figure(base, rows, mode),
+                    f"Each bar runs from the base case ({eur(base, 0)} per QALY) to a scenario's "
+                    "result: orange raises the ratio, blue lowers it; the label is the change. "
+                    + (f"The {shown} largest of {len(rows)} are shown. " if len(rows) > shown else "")
+                    + "As the opinion reports them; see Uncertainty for every figure and its page."))
+    points = _plane_points(by_type)
+    if points:
+        out.append(("Cost-effectiveness plane",
+                    plane_figure(points, mode),
+                    "Each analysis by its extra QALYs (across) and extra cost (up); the dotted line's "
+                    "slope is the first retained analysis's cost per QALY. Arm differences are taken "
+                    "from the printed totals where no difference is printed."))
+    return out
+
+
+def render_figures(op, head, icers, by_type):
+    """The Figures tab of one opinion."""
+    mode = _theme()
+    drawn = figures(op, head, icers, by_type, mode)
+    key = re.sub(r"[^A-Za-z0-9]+", "_", str(op.get("appraisal_id") or ""))
+    for n, (title, fig, caption) in enumerate(drawn):
+        st.markdown(f"**{title}**")
+        st.plotly_chart(fig, width="stretch", key=f"hasfig_{key}_{n}")
+        if caption:
+            st.caption(caption)
+    return bool(drawn)
+
+
+_SPLIT_NUMBER = re.compile(r"\d")
+
+
+def render_reported(findings, appraisal_id, others=None):
+    """For an opinion without a structured review: the costs per QALY its
+    text prints, placed among the CEESP base cases. findings: its economic
+    findings (finding_type, value, unit, document_page, source_context)."""
+    if findings is None or not len(findings) or len(base_cases()) < 5:
+        return False
+    mode = _theme()
+    kinds = findings["finding_type"].astype(str)
+    units = findings["unit"].astype(str).str.upper()
+    values = pd.to_numeric(findings["value"], errors="coerce")
+    ratio = kinds.str.contains("cost-effectiveness ratio", case=False) & values.notna()
+    per_qaly = ratio & units.str.contains("QALY")
+    per_ly = ratio & ~units.str.contains("QALY") & units.str.contains("AVG|LY|LIFE")
+    printed = sorted({round(v) for v in values[per_qaly] if v > 0})
+    # "297 840 €/QALY" read as 840 when the space splits the number: a value
+    # that is only the tail of a larger one printed in the same opinion.
+    split = [v for v in printed if v < 10_000 and any(w > v and str(w).endswith(str(v)) for w in printed)]
+    kept = [v for v in printed if v not in split]
+    if not kept:
+        return False
+    pages = {}
+    for v, page in zip(values[per_qaly], findings.loc[per_qaly, "document_page"]):
+        if round(v) in kept and pd.notna(page):
+            pages.setdefault(round(v), set()).add(int(page))
+    points = []
+    for v in kept:
+        where = sorted(pages.get(v, []))
+        label = ("p. " + ", ".join(str(p) for p in where[:4])) if where else ""
+        points.append((v, label, f"printed on page{'s' if len(where) != 1 else ''} "
+                                  + ", ".join(str(p) for p in where) if where else "printed in the opinion"))
+    wtp_rows = values[kinds.str.contains("willingness", case=False) & units.str.contains("QALY")]
+    wtp = float(wtp_rows.mode().iloc[0]) if len(wtp_rows.dropna()) else None
+    st.markdown("**Where these ratios sit among CEESP opinions**")
+    st.plotly_chart(benchmark_figure(points, mode, skip=appraisal_id, wtp=wtp), width="stretch",
+                    key=f"hasrep_{re.sub(r'[^A-Za-z0-9]+', '_', str(appraisal_id))}")
+    share_low, n = share_below(min(kept), [b for b in base_cases() if b[0] != appraisal_id])
+    share_high, _n = share_below(max(kept), [b for b in base_cases() if b[0] != appraisal_id])
+    ly = sorted({round(v) for v in values[per_ly] if v > 0})
+    text = ("Diamonds: the costs per QALY this opinion prints (base case or scenario: the "
+            "extraction does not record which, so read the passages below). Grey: the base case of "
+            f"each of the {n} opinions with a structured CEESP review. ")
+    if share_low is not None:
+        text += (f"{eur(kept[0], 0)} per QALY is higher than {share_low:.0%} of them"
+                 + (f", {eur(kept[-1], 0)} higher than {share_high:.0%}" if len(kept) > 1 else "") + ". ")
+    if wtp:
+        text += f"The dashed line is a willingness-to-pay value the opinion cites ({eur(wtp, 0)}). "
+    if ly:
+        text += ("Also printed, per life-year gained and not plotted: "
+                 + ", ".join(eur(v, 0) for v in ly) + ". ")
+    if split:
+        text += ("Left out as misread numbers: " + ", ".join(eur(v, 0) for v in split)
+                 + " (the tail of a larger figure split by a space in the PDF).")
+    st.caption(text.strip())
+    return True
+
+
 def render(agency, appraisal_id, expanded=False):
     """The CEESP opinion of one HAS record. Draws nothing, and returns False,
     for another agency or a record with no structured opinion."""
@@ -638,9 +977,19 @@ def render(agency, appraisal_id, expanded=False):
         st.markdown(summary_html(op), unsafe_allow_html=True)
         tabs = [(label, [t for t in types if by_type.get(t)]) for label, types in TABS]
         tabs = [(label, types) for label, types in tabs if types]
-        if tabs:
-            names = [f"{label} ({sum(len(by_type[t]) for t in types)})" for label, types in tabs]
-            for tab, (_label_text, types) in zip(st.tabs(names), tabs):
+        try:
+            drawn = figures(op, head, icers, by_type)
+        except Exception:
+            drawn = []
+        if tabs or drawn:
+            names = ([f"📈 Figures ({len(drawn)})"] if drawn else []) + \
+                [f"{label} ({sum(len(by_type[t]) for t in types)})" for label, types in tabs]
+            panes = st.tabs(names)
+            if drawn:
+                with panes[0]:
+                    render_figures(op, head, icers, by_type)
+                panes = panes[1:]
+            for tab, (_label_text, types) in zip(panes, tabs):
                 with tab:
                     for rtype in types:
                         _section(rtype, by_type[rtype], op.get("url"))
