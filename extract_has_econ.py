@@ -9,10 +9,13 @@ French sentence it was read from; the script then checks that sentence and
 each figure against the text of that page, and labels the record:
 
     Verified                            wording and every figure on the page
-    Verified (page corrected)           found on the next or previous page
+    Verified (page corrected)           found on another page of the opinion
+    Verified (across pages)             the wording runs over a page break
+    Verified (OCR)                      found in the OCR text of a scanned page
     Figures verified, wording not found
     Wording found, check figures
-    Scanned page — checked visually     the page has no text layer
+    Scanned page — checked visually     the page has no text layer (or OCR
+                                        did not confirm it)
     Not found on page
 
 Only opinions that pass every check below ship to the platform; the rest
@@ -22,7 +25,11 @@ stay on your computer, listed with the reason, for a look by hand:
     every base-case ICER is found on its page
     at least 85% of all figures are found on their page, at most 5% are not
     no part of the PDF that prints euro amounts came back empty
-    no more than half of the pages are scans
+    no more than half of the pages are scans that could not be read
+
+Scanned pages can be read with Tesseract OCR (French), so that what Claude
+read from their images is checked too: add --ocr. It needs Tesseract on this
+computer; the OCR text is kept in has_econ/ocr/ and read once.
 
 Only HAS documents are sent: the script refuses any URL that is not on
 has-sante.fr.
@@ -35,6 +42,7 @@ has-sante.fr.
     python extract_has_econ.py --all --batch collect                   # run again until done
     python extract_has_econ.py --all                                   # or straight through
     python extract_has_econ.py --all --revalidate                      # re-check, no API calls
+    python extract_has_econ.py --all --revalidate --ocr                # and read scanned pages
 
 The API key is read from ANTHROPIC_API_KEY, or from a local .streamlit/secrets.toml.
 Outputs:
@@ -60,7 +68,7 @@ import time
 
 import has_econ_schema as S
 
-PIPELINE_VERSION = "2026-12-16f"
+PIPELINE_VERSION = "2026-12-18a"
 DEFAULT_MODEL = "claude-sonnet-5-5"
 API_URL = "https://api.anthropic.com/v1/messages"
 BATCH_URL = "https://api.anthropic.com/v1/messages/batches"
@@ -86,6 +94,9 @@ MAX_CHUNK_TOKENS = 90_000       # estimated input tokens per request
 MAX_TOKENS = 32_000             # output tokens per request
 TEXT_MIN_CHARS = 60             # fewer characters than this: a scanned page
 RENDER_SCALE = 1.6              # ~115 dpi for scanned pages
+OCR_SCALE = 300 / 72            # 300 dpi for OCR
+OCR_DIR = os.path.join(OUT_DIR, "ocr")
+OCR_MIN_CHARS = 20              # OCR text shorter than this: the page stays unread
 CHARS_PER_TOKEN = 3.0           # French text, rough
 IMAGE_TOKENS = 1_700            # one rendered page, rough
 RECORDS_PER_PAGE = 0.65         # hand-coded workbook: 1,704 rows / 2,630 pages
@@ -491,6 +502,9 @@ def clean_text(value):
     return _UNSAFE.sub(" ", value) if isinstance(value, str) else value
 
 
+_QUOTE_MARKS = str.maketrans({"\ufffe": "-", "\x02": "-", "\u00ad": None})
+
+
 def clean(obj):
     """clean_text through a JSON-like structure."""
     if isinstance(obj, str):
@@ -511,7 +525,10 @@ def coerce(raw, appraisal_id):
         rec["page"] = S.page_ref(raw.get("page"))[0]
     table = str(raw.get("table") or "").strip()
     rec["table"] = table if re.fullmatch(r"T\d+", table) else ""
-    rec["quote"] = clean_text(str(raw.get("quote") or "")).strip()[:400]
+    # PDFium marks a line-end hyphen with U+FFFE (older builds: \x02); when
+    # Claude copies one, it is a printed hyphen. Soft hyphens are dropped.
+    quote = str(raw.get("quote") or "").translate(_QUOTE_MARKS)
+    rec["quote"] = clean_text(quote).strip()[:400]
     for name, _column, kind, values, _note in spec["fields"]:
         value = raw.get(name)
         if kind in ("eur", "number"):
@@ -527,22 +544,185 @@ def coerce(raw, appraisal_id):
 
 
 # ── checking against the page ────────────────────────────────────────────────
+#
+# PDFium's text needs care before a quote can be found in it:
+#   - a hyphen at the end of a line comes back as U+FFFE, with the two lines
+#     joined: "indési\ufffferables", "coût\uffferésultat"; some PDFs carry
+#     soft hyphens (U+00AD) instead, and OCR keeps "-" and a line break
+#   - thousands are separated by any of several spaces (U+00A0, U+202F, U+2009…)
+#   - the cells of a table row are separated by single spaces, so a row is one
+#     run of numbers: "KRd 3,17 280 499 0,46 132 186 287 035"
+#   - footnote calls stick to words: "QALY1"
+# Quotes and pages are compared in a normalised form: accents and case folded,
+# hyphenated words joined (and, as a second form, split), every other mark a
+# gap, and digit groups run together. The first version of these checks is
+# kept, and anything it confirmed stays confirmed.
+
+GREEN = {"Verified", "Verified (page corrected)", "Verified (across pages)", "Verified (OCR)"}
+YELLOW = {"Figures verified, wording not found", "Scanned page — checked visually"}
+ORANGE = {"Wording found, check figures", "Not found on page"}
+
+_LINE_HYPHEN = re.compile("[\ufffe\u00ad\x02]\\s*")
+_IN_WORD_HYPHEN = re.compile("(?<=[a-z])(?:[-\u2010\u2011]\\s*\\n\\s*|[-\u2010\u2011]+)(?=[a-z])")
+_PUA_LIGATURES = str.maketrans({"\uf001": "fi", "\uf002": "fl"})
+_LETTERS = str.maketrans({"œ": "oe", "æ": "ae", "ß": "ss"})
+_RUN = re.compile(r"\d+(?: \d+)*|[a-z][a-z0-9]*")
+_ELLIPSIS = re.compile(r"…|\.\.\.+|\[\s*(?:…|\.\.\.)?\s*\]|\(\s*(?:…|\.\.\.)\s*\)")
+MAX_GROUPS = 12          # digit groups looked at together in one run of numbers
+
 
 def _norm(text):
+    """The first version's normalisation (kept for its checks)."""
     text = S.fold(text)
     text = re.sub(r"-\s*\n\s*", "", text)
     text = text.replace("’", "'").replace("«", '"').replace("»", '"')
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _folded(text):
+    return S.fold(str(text or "").translate(_PUA_LIGATURES)).translate(_LETTERS)
+
+
+def _gaps(text, merge):
+    """Letters and digits only, one space between, digit groups joined if merge."""
+    text = re.sub(r"[^a-z0-9]+", " ", text).strip()
+    return re.sub(r"(?<=\d) (?=\d)", "", text) if merge else text
+
+
+def _page_forms(text):
+    """(forms for substring search, tokens) of a page. Form A joins hyphenated
+    words (indésirables, coûtefficacité); form C splits them."""
+    folded = _folded(text)
+    a = _IN_WORD_HYPHEN.sub("", _LINE_HYPHEN.sub("", folded))
+    c = _LINE_HYPHEN.sub(" ", folded)
+    forms, tokens = [], set()
+    for variant in (a, c):
+        forms.append(_gaps(variant, True))
+        tokens |= _tokens(_gaps(variant, False))
+    return forms, tokens
+
+
+def _tokens(unmerged):
+    """Words, words without a footnote call, and every run of up to MAX_GROUPS
+    neighbouring digit groups written together."""
+    out = set()
+    for m in _RUN.finditer(unmerged):
+        s = m.group(0)
+        if s[0].isdigit():
+            groups = s.split(" ")
+            for i in range(len(groups)):
+                acc = ""
+                for j in range(i, min(len(groups), i + MAX_GROUPS)):
+                    acc += groups[j]
+                    out.add(acc)
+        else:
+            out.add(s)
+            call = re.fullmatch(r"([a-z]{2,})\d{1,2}", s)
+            if call:
+                out.add(call.group(1))
+    return out
+
+
+def _quote_form(text):
+    """(merged, unmerged) form of a quote or a piece of one."""
+    folded = _IN_WORD_HYPHEN.sub("", _LINE_HYPHEN.sub("", _folded(text)))
+    return _gaps(folded, True), _gaps(folded, False)
+
+
+def _fragments(quote):
+    """The checkable pieces of a quote, split at its ellipses: at least eight
+    characters, or a number of four digits or more."""
+    out = []
+    for part in _ELLIPSIS.split(_folded(quote)):
+        merged, unmerged = _quote_form(part)
+        if len(merged) >= 8 or re.search(r"\d{4}", merged):
+            out.append((merged, unmerged))
+    return out
+
+
+def _terms(unmerged):
+    """What the word-overlap test counts in a quote: words of three letters or
+    more, and numbers of two digits or more (a run of groups written together)."""
+    out = []
+    for m in _RUN.finditer(unmerged):
+        s = m.group(0)
+        if s[0].isdigit():
+            s = s.replace(" ", "")
+            if len(s) >= 2:
+                out.append(s)
+        elif len(s) >= 3:
+            out.append(s)
+    return out
+
+
+def _quote_v1(quote, page):
+    """The first version's quote check."""
+    if "norm" not in page:
+        return None
+    q = _norm(quote).strip(" .…\"'")
+    frags = [f.strip(" .\"'") for f in re.split(r"…|\.\.\.|\[\s*\]", q)]
+    frags = [f for f in frags if len(f) >= 8]
+    if not frags:
+        return None
+    for f in frags:
+        if f in page["norm"]:
+            continue
+        words = [w for w in re.findall(r"[a-z0-9]+", f) if len(w) >= 3]
+        if not words or sum(w in page["words"] for w in words) / len(words) < 0.85:
+            return False
+    return True
+
+
+def quote_on_page(quote, page, strict=False):
+    """True if the quote is on the page, False if not, None if it is too short
+    to tell. strict: only an exact (normalised) match counts."""
+    if "forms" not in page:
+        return _quote_v1(quote, page)
+    frags = _fragments(quote)
+    new = None
+    if frags:
+        new = True
+        for merged, unmerged in frags:
+            if any(merged in f for f in page["forms"]):
+                continue
+            terms = [] if strict else _terms(unmerged)
+            if not terms or sum(t in page["tokens"] for t in terms) / len(terms) < 0.85:
+                # a piece kept only for its number ("57 558€") is too short to
+                # count against the quote
+                new = None if len(merged) < 8 and len(frags) == 1 else False
+                break
+    if strict:
+        return new
+    old = _quote_v1(quote, page)
+    if True in (new, old):
+        return True
+    return False if False in (new, old) else None
+
+
+def _quote_across(quote, a, b):
+    """True if the quote runs from page a into page b: each piece is on one of
+    them, or starts on a and ends on b."""
+    frags = _fragments(quote)
+    if not frags:
+        return None
+    for merged, _unmerged in frags:
+        if any(merged in f for f in a["forms"] + b["forms"]):
+            continue
+        words = merged.split(" ")
+        if not any(len(" ".join(words[:k])) >= 6 and len(" ".join(words[k:])) >= 6
+                   and any(" ".join(words[:k]) in f for f in a["forms"])
+                   and any(" ".join(words[k:]) in f for f in b["forms"])
+                   for k in range(1, len(words))):
+            return False
+    return True
+
+
 _NUM = re.compile(r"-?\d{1,3}(?:[ .]\d{3})+(?:,\d+)?|-?\d+(?:[.,]\d+)?")
 
 
-def page_values(text):
-    """Every number printed on a page, read the French way (and, for a
-    point, both ways), plus each digit group on its own."""
+def _page_values_v1(text):
     out = set()
-    clean = str(text or "").replace(" ", " ").replace(" ", " ")
+    clean = str(text or "").replace("\u00a0", " ").replace("\u202f", " ")
     for m in _NUM.finditer(clean):
         s = m.group(0)
         compact = s.replace(" ", "")
@@ -568,7 +748,74 @@ def page_values(text):
     return out
 
 
+def page_values(text):
+    """Every number printed on a page, read the French way (and, for a
+    point, both ways), plus each digit group on its own. (As before: the
+    G-BA pipeline uses it.)"""
+    return _page_values_v1(text)
+
+
+def _page_values_all(text):
+    """page_values, and again with every kind of space read as a space."""
+    text = str(text or "")
+    return _page_values_v1(text) | _page_values_v1(re.sub(r"\s+", " ", text))
+
+
+def _one_number(token):
+    """The values one printed token can stand for: '3,17', '1.666.589', '12.5'."""
+    out = set()
+    try:
+        if re.fullmatch(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?", token):
+            out.add(float(token.replace(".", "").replace(",", ".")))
+        if re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", token):
+            out.add(float(token.replace(",", "")))
+        if re.fullmatch(r"\d+(?:[.,]\d+)?", token):
+            out.add(float(token.replace(",", ".")))
+    except ValueError:
+        pass
+    return out
+
+
+def page_numbers(text):
+    """Every number a run of digit groups can print. A table row is one run
+    ("109 449 0 2 216 5 790 32 468 149 923"), so each stretch of groups that
+    reads as a number with spaces between thousands is a candidate: 32 468 and
+    149 923 as well as 109 449."""
+    out = set()
+    flat = re.sub(r"\s+", " ", str(text or ""))
+    for run in re.finditer(r"\d+(?:[.,]\d+)*(?: \d+(?:[.,]\d+)*)*", flat):
+        toks = run.group(0).split(" ")
+        for i, tok in enumerate(toks):
+            out |= _one_number(tok)
+            if not re.fullmatch(r"\d{1,3}", tok):
+                continue
+            acc = tok
+            for nxt in toks[i + 1: i + MAX_GROUPS]:
+                m = re.fullmatch(r"(\d{3})(?:,(\d+))?", nxt)
+                if not m:
+                    break
+                acc += m.group(1)
+                out.add(float(acc + ("." + m.group(2) if m.group(2) else "")))
+                if m.group(2):
+                    break
+    return out
+
+
+def _sorted(values):
+    return values if isinstance(values, list) else sorted(abs(float(v)) for v in values)
+
+
+def _near(sorted_values, x, tol, nonzero):
+    import bisect
+    low = max(x - tol, 1e-9) if nonzero else x - tol     # a figure never matches a printed 0
+    i = bisect.bisect_left(sorted_values, low)
+    return i < len(sorted_values) and sorted_values[i] <= x + tol
+
+
 def value_on_page(value, values):
+    """The first version's figure check, kept unchanged for the G-BA pipeline
+    (which imports it). It lets any figure under 6,000 match a printed 0;
+    the HAS checks use figure_on_page instead."""
     v = abs(float(value))
     for candidate in (v, v / 1e3, v / 1e6, v * 100):
         tol = max(0.006, 0.0006 * candidate)
@@ -577,52 +824,152 @@ def value_on_page(value, values):
     return False
 
 
-def quote_on_page(quote, page):
-    q = _norm(quote).strip(" .…\"'")
-    frags = [f.strip(" .\"'") for f in re.split(r"…|\.\.\.|\[\s*\]", q)]
-    frags = [f for f in frags if len(f) >= 8]
-    if not frags:
-        return None
-    for f in frags:
-        if f in page["norm"]:
-            continue
-        words = [w for w in re.findall(r"[a-z0-9]+", f) if len(w) >= 3]
-        if not words or sum(w in page["words"] for w in words) / len(words) < 0.85:
-            return False
-    return True
+def figure_on_page(value, values, exact=(), tight=False):
+    """Is the figure printed on the page, as it is, in thousands or millions
+    (k€, M€, Md€), or as a percentage? values: the page's numbers
+    (page_values), matched with a small tolerance; exact: page_numbers,
+    matched closely. tight: match everything closely (to look for a record
+    across a whole opinion). A figure that is not zero never matches a printed
+    0, and a figure read in thousands or millions gets no absolute leeway:
+    with it, any figure under 6,000 matched the 0 of "45 000"."""
+    v = abs(float(value))
+    loose, close = _sorted(values), _sorted(exact)
+    for candidate, scaled in ((v, False), (v / 1e3, True), (v / 1e6, True), (v / 1e9, True),
+                              (v * 100, False)):
+        floor = 0.0 if scaled else 0.006
+        near = max(floor, 0.00001 * candidate)
+        if _near(loose, candidate, near if tight else max(floor, 0.0006 * candidate), v != 0):
+            return True
+        if close and _near(close, candidate, near, v != 0):
+            return True
+    return False
+
+
+def _page_info(text, scanned, ocr=False):
+    forms, tokens = _page_forms(text)
+    norm = _norm(text)
+    return {"scanned": scanned, "ocr": ocr, "norm": norm,
+            "words": set(re.findall(r"[a-z0-9]+", norm)),
+            "forms": forms, "tokens": tokens,
+            "values": sorted(abs(v) for v in _page_values_all(text)),
+            "exact": sorted(abs(v) for v in page_numbers(text))}
+
+
+def ocr_usable(p):
+    """A scanned page whose OCR text can be checked against."""
+    return bool(p.get("scanned")) and len(re.sub(r"\s+", "", p.get("ocr_text") or "")) >= OCR_MIN_CHARS
+
+
+def page_text(p):
+    """What a page can be checked against: its text layer, or its OCR text."""
+    return (p.get("ocr_text") or "") if p.get("scanned") else p.get("text", "")
 
 
 def prepare(pages):
-    return {p["page"]: {"scanned": p["scanned"], "norm": _norm(p["text"]),
-                        "words": set(re.findall(r"[a-z0-9]+", _norm(p["text"]))),
-                        "values": page_values(p["text"])} for p in pages}
+    return {p["page"]: _page_info(page_text(p), p["scanned"], ocr_usable(p)) for p in pages}
+
+
+def _usable(info):
+    return info is not None and (not info["scanned"] or info.get("ocr"))
+
+
+def _joined(a, b):
+    import heapq
+    return {"scanned": False, "ocr": a.get("ocr") or b.get("ocr"),
+            "norm": a["norm"] + " " + b["norm"], "words": a["words"] | b["words"],
+            "forms": [x + " " + y for x, y in zip(a["forms"], b["forms"])],
+            "tokens": a["tokens"] | b["tokens"],
+            "values": list(heapq.merge(a["values"], b["values"])),
+            "exact": list(heapq.merge(a["exact"], b["exact"]))}
+
+
+def _significant(value):
+    digits = f"{abs(float(value)):.6f}".replace(".", "").strip("0")
+    return len(digits)
+
+
+def _distinctive(figures):
+    """Figures specific enough to find a record by them alone: two or more of
+    four significant digits or more, or a single figure of five or more."""
+    sig = sorted((_significant(v) for v in figures), reverse=True)
+    if len(sig) == 1:
+        return sig[0] >= 5
+    return len(sig) >= 2 and sig[1] >= 4
+
+
+def _figures_on(info, figures, tight=False):
+    return sum(figure_on_page(v, info["values"], info.get("exact", ()), tight) for v in figures)
+
+
+def _verified(infos, label):
+    return "Verified (OCR)" if any(i.get("ocr") for i in infos) else label
+
+
+def _locate(rec, book, figures):
+    """Another page of the opinion that holds the record: every figure, closely
+    matched, and the wording word for word (or, where the wording is not
+    word for word or there is none, figures specific enough on their own;
+    without figures, at least 25 characters of wording word for word). The
+    nearest such page to the one cited."""
+    page = rec.get("page")
+    quote = rec.get("quote")
+    if not figures and len(_quote_form(quote)[0]) < 25:
+        return None
+    strong = _distinctive(figures)
+    best = None
+    for p, info in book.items():
+        if p == page or not _usable(info):
+            continue
+        if figures:
+            if _figures_on(info, figures, tight=True) < len(figures):
+                continue
+            if quote_on_page(quote, info, strict=True) is not True:
+                if not strong or quote_on_page(quote, info) is False:
+                    continue
+        elif quote_on_page(quote, info, strict=True) is not True:
+            continue
+        distance = abs(p - page) if isinstance(page, int) else p
+        if best is None or distance < best[0]:
+            best = (distance, p)
+    return best[1] if best else None
 
 
 def check(rec, book):
     """Label one record by what its page supports. May correct the page."""
     page = rec.get("page")
-    if page not in book:
-        return "Not found on page"
-    if book[page]["scanned"]:
-        return "Scanned page — checked visually"
+    info = book.get(page) if isinstance(page, int) else None
     figures = [rec[f] for f in S.numeric_fields(rec["type"]) if rec.get(f) is not None]
-
-    def verdict(p):
-        quote = quote_on_page(rec.get("quote"), book[p])
-        found = sum(value_on_page(v, book[p]["values"]) for v in figures)
-        return quote, found
-
-    quote, found = verdict(page)
-    if quote is not False and found == len(figures) and (quote or figures):
-        return "Verified"
-    for alt in (page - 1, page + 1):
-        if alt in book and not book[alt]["scanned"]:
-            q2, f2 = verdict(alt)
-            if q2 and f2 == len(figures):
+    quote, found = None, 0
+    if _usable(info):
+        quote = quote_on_page(rec.get("quote"), info)
+        found = _figures_on(info, figures)
+        if quote is not False and found == len(figures) and (quote or figures):
+            return _verified([info], "Verified")
+    if isinstance(page, int):
+        for alt in (page - 1, page + 1):
+            other = book.get(alt)
+            if _usable(other) and quote_on_page(rec.get("quote"), other) \
+                    and _figures_on(other, figures) == len(figures):
                 rec["page"] = alt
-                return "Verified (page corrected)"
+                return _verified([other], "Verified (page corrected)")
+        if _usable(info):
+            for first, second in ((page, page + 1), (page - 1, page)):
+                a, b = book.get(first), book.get(second)
+                if _usable(a) and _usable(b) and _quote_across(rec.get("quote"), a, b) \
+                        and _figures_on(_joined(a, b), figures) == len(figures):
+                    return _verified([a, b], "Verified (across pages)")
+    where = _locate(rec, book, figures)
+    if where is not None:
+        rec["page"] = where
+        return _verified([book[where]], "Verified (page corrected)")
+    if info is None:
+        return "Not found on page"
+    if info["scanned"] and not info.get("ocr"):
+        return "Scanned page — checked visually"
     if figures and found == len(figures):
         return "Figures verified, wording not found"
+    if info.get("ocr"):
+        return "Scanned page — checked visually"      # OCR could not confirm it
     if quote and found < len(figures):
         return "Wording found, check figures"
     return "Not found on page"
@@ -631,19 +978,175 @@ def check(rec, book):
 def check_opinion(rec, book):
     """The opinion summary has judgments, not figures: its quote (the
     CEESP's own words on the reservation, the price, the model) is looked
-    for on the cited page and the pages either side."""
+    for on the cited page, the pages either side, across a page break, and
+    then word for word anywhere in the opinion."""
     page = rec.get("page")
-    if page not in book:
+    info = book.get(page) if isinstance(page, int) else None
+    quote = rec.get("quote")
+    if _usable(info) and quote_on_page(quote, info):
+        return _verified([info], "Verified")
+    if isinstance(page, int):
+        for alt in (page - 1, page + 1):
+            other = book.get(alt)
+            if _usable(other) and quote_on_page(quote, other):
+                rec["page"] = alt
+                return _verified([other], "Verified (page corrected)")
+        if _usable(info):
+            for first, second in ((page, page + 1), (page - 1, page)):
+                a, b = book.get(first), book.get(second)
+                if _usable(a) and _usable(b) and _quote_across(quote, a, b):
+                    return _verified([a, b], "Verified (across pages)")
+    where = _locate(rec, book, [])
+    if where is not None:
+        rec["page"] = where
+        return _verified([book[where]], "Verified (page corrected)")
+    if info is None:
         return "Not found on page"
-    if book[page]["scanned"]:
+    if info["scanned"]:
         return "Scanned page — checked visually"
-    if quote_on_page(rec.get("quote"), book[page]):
-        return "Verified"
-    for alt in (page - 1, page + 1):
-        if alt in book and not book[alt]["scanned"] and quote_on_page(rec.get("quote"), book[alt]):
-            rec["page"] = alt
-            return "Verified (page corrected)"
     return "Not found on page"
+
+
+# ── OCR of scanned pages (optional) ──────────────────────────────────────────
+
+def ocr_path(opinion):
+    return os.path.join(OCR_DIR, f"{safe_id(opinion['appraisal_id'])}.json")
+
+
+def _load_ocr(opinion):
+    try:
+        with open(ocr_path(opinion), encoding="utf-8") as f:
+            return {int(k): str(v) for k, v in (json.load(f).get("pages") or {}).items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def attach_ocr(opinion, pages):
+    """Put the saved OCR text on the scanned pages that have it."""
+    done = _load_ocr(opinion)
+    for p in pages:
+        if p["scanned"] and p["page"] in done:
+            p["ocr_text"] = done[p["page"]]
+    return pages
+
+
+OCR_HELP = """To read scanned pages, install Tesseract with French, then run again:
+    winget install --id UB-Mannheim.TesseractOCR -e
+    mkdir tessdata
+    Invoke-WebRequest https://github.com/tesseract-ocr/tessdata_best/raw/main/fra.traineddata -OutFile tessdata\\fra.traineddata
+(the French data can also go in Tesseract's own tessdata folder, or set TESSERACT to tesseract.exe's path)"""
+
+
+def tesseract():
+    """(command, None) for Tesseract with French data, or (None, why not)."""
+    import shutil
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    found = [os.environ.get("TESSERACT"), shutil.which("tesseract"),
+             r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+             r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+             os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Tesseract-OCR", "tesseract.exe")]
+    exe = next((c for c in found if c and os.path.isfile(c)), None)
+    if not exe:
+        return None, "Tesseract is not installed on this computer"
+    cmd = [exe]
+    for folder in (os.path.join(here, "tessdata"), os.path.join(os.getcwd(), "tessdata")):
+        if os.path.isfile(os.path.join(folder, "fra.traineddata")):
+            cmd += ["--tessdata-dir", folder]
+            break
+    try:
+        out = subprocess.run(cmd + ["--list-langs"], capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"Tesseract would not start ({type(exc).__name__}: {exc})"
+    langs = (out.stdout + out.stderr).decode("utf-8", "replace").split()
+    if "fra" not in langs:
+        return None, "Tesseract has no French data (fra.traineddata)"
+    return cmd, None
+
+
+def _page_png(pdf_path, page_number, scale=OCR_SCALE):
+    import pypdfium2 as pdfium
+    with _pdf_lock:
+        pdf = pdfium.PdfDocument(pdf_path)
+        try:
+            page = pdf[page_number - 1]
+            image = page.render(scale=scale).to_pil().convert("L")
+            page.close()
+        finally:
+            pdf.close()
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _ocr_page(cmd, pdf_path, page_number):
+    import subprocess
+    import tempfile
+    png = _page_png(pdf_path, page_number)
+    env = dict(os.environ, OMP_THREAD_LIMIT="1")     # one core per page; pages run side by side
+    fd, image = tempfile.mkstemp(suffix=".png", prefix="has_ocr_")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(png)
+        out = subprocess.run(cmd + [image, "stdout", "-l", "fra", "--psm", "3"],
+                             capture_output=True, timeout=600, env=env)
+    finally:
+        try:
+            os.remove(image)
+        except OSError:
+            pass
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.decode("utf-8", "replace").strip()[-300:])
+    return out.stdout.decode("utf-8", "replace")
+
+
+def run_ocr(opinions, workers=None):
+    """Read every scanned page of the opinions extracted so far, once; the
+    text is kept in has_econ/ocr/. Returns how many pages were read."""
+    cmd, why = tesseract()
+    if not cmd:
+        say(f"\nScanned pages not read: {why}.\n{OCR_HELP}\n")
+        return 0
+    jobs, saved = [], {}
+    for op in opinions:
+        if not os.path.exists(raw_path(op, 0)):
+            continue
+        try:
+            pdf, pages = load_document(op)
+        except Exception as exc:
+            say(f"  {op['appraisal_id']}: no PDF for OCR ({type(exc).__name__})")
+            continue
+        done = _load_ocr(op)
+        saved[op["appraisal_id"]] = (op, done)
+        jobs += [(op, pdf, p["page"]) for p in pages if p["scanned"] and p["page"] not in done]
+    if not jobs:
+        say("OCR: every scanned page has been read already")
+        return 0
+    workers = workers or max(1, (os.cpu_count() or 2) - 1)
+    say(f"OCR: reading {len(jobs)} scanned pages in {len({j[0]['appraisal_id'] for j in jobs})} "
+        f"opinions ({workers} at a time; a few seconds a page)…")
+    os.makedirs(OCR_DIR, exist_ok=True)
+    read = failed = 0
+    with cf.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_ocr_page, cmd, pdf, page): (op, page) for op, pdf, page in jobs}
+        for n, fut in enumerate(cf.as_completed(futures), 1):
+            op, page = futures[fut]
+            try:
+                text = fut.result()
+            except Exception as exc:
+                failed += 1
+                if failed <= 3:
+                    say(f"  {op['appraisal_id']} p. {page}: OCR failed ({str(exc)[:150]})")
+                continue
+            read += 1
+            _op, done = saved[op["appraisal_id"]]
+            done[page] = text
+            with open(ocr_path(op), "w", encoding="utf-8") as f:
+                json.dump({"pages": {str(k): v for k, v in sorted(done.items())}}, f, ensure_ascii=False)
+            if n % 50 == 0:
+                say(f"  {n} of {len(jobs)} pages read")
+    say(f"OCR: {read} pages read" + (f", {failed} failed" if failed else ""))
+    return read
 
 
 def dedupe(records):
@@ -671,14 +1174,13 @@ def opinion_path(opinion):
 
 
 def load_document(opinion):
+    """The PDF's path and its pages, with the OCR text of any scanned page
+    read before (run_ocr)."""
     pdf = fetch_pdf(opinion["url"], os.path.join(PDF_DIR, safe_id(opinion["appraisal_id"]) + ".pdf"))
-    pages = read_pages(pdf)
+    pages = attach_ocr(opinion, read_pages(pdf))
     return pdf, pages
 
 
-GREEN = {"Verified", "Verified (page corrected)"}
-YELLOW = {"Figures verified, wording not found", "Scanned page — checked visually"}
-ORANGE = {"Wording found, check figures", "Not found on page"}
 _MONEY = re.compile(r"\d[\d   .,]*\s?(?:€|euros?\b|[kKmM]\s?€)|€\s?\d")
 
 
@@ -689,8 +1191,8 @@ def quality(records, pages, texts):
     n = len(recs)
     icers = [r for r in recs if r["type"] == "icer"]
     cited = {r["page"] for r in recs if isinstance(r.get("page"), int)}
-    money = [p["page"] for p in pages
-             if not p["scanned"] and len(_MONEY.findall(p["text"])) >= MONEY_PER_PAGE]
+    readable = [p for p in pages if not p["scanned"] or ocr_usable(p)]
+    money = [p["page"] for p in readable if len(_MONEY.findall(page_text(p))) >= MONEY_PER_PAGE]
     covered = [p for p in money if {p - 1, p, p + 1} & cited]
     empty = []
     for k, (a, b) in enumerate(chunks(pages)):
@@ -708,7 +1210,8 @@ def quality(records, pages, texts):
             "summary": head["check"] if head else "Missing",
             "icer_interpretable": str((head or {}).get("icer_interpretable") or ""),
             "icers": len(icers), "icers_verified": sum(r["check"] in GREEN for r in icers),
-            "pages": len(pages), "scanned": sum(p["scanned"] for p in pages),
+            "pages": len(pages), "scanned": sum(p["scanned"] and not ocr_usable(p) for p in pages),
+            "ocr_pages": sum(ocr_usable(p) for p in pages),
             "money_pages": len(money), "money_pages_covered": len(covered),
             "parts": len(texts), "parts_missing": sum(t is None for t in texts),
             "empty_parts": empty}
@@ -738,7 +1241,8 @@ def ready(q, limits):
     if q.get("empty_parts"):
         why.append("pages " + ", ".join(q["empty_parts"]) + " print euro amounts but gave no figures")
     if q.get("pages") and q.get("scanned", 0) / q["pages"] > limits["max_scanned"]:
-        why.append(f"{q['scanned']} of {q['pages']} pages are scans")
+        why.append(f"{q['scanned']} of {q['pages']} pages are scans"
+                   + (" that OCR could not read" if q.get("ocr_pages") else ""))
     return not why, why
 
 
@@ -773,6 +1277,7 @@ def finish(opinion, pages, raw_texts, usage, model, extracted=None):
     result = {"appraisal_id": opinion["appraisal_id"], "medicine": opinion.get("medicine", ""),
               "url": opinion["url"], "opinion_date": opinion.get("opinion_date") or file_date(opinion["url"]),
               "pages": len(pages), "scanned_pages": [p["page"] for p in pages if p["scanned"]],
+              "ocr_pages": [p["page"] for p in pages if ocr_usable(p)],
               "model": model, "pipeline_version": PIPELINE_VERSION,
               "extracted": extracted or dt.datetime.now().isoformat(timespec="seconds"),
               "usage": usage, "unreadable_lines": bad,
@@ -867,6 +1372,16 @@ def refresh_stale(opinions, model):
 
 # ── all opinions ─────────────────────────────────────────────────────────────
 
+def _shipped_before():
+    """The opinions in the platform file as it stands, or None."""
+    import gzip
+    try:
+        with gzip.open(PLATFORM, "rt", encoding="utf-8") as f:
+            return {o["appraisal_id"] for o in json.load(f).get("opinions", [])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def _hand_coded():
     try:
         with open("has_econ_handcoded.json", encoding="utf-8") as f:
@@ -890,13 +1405,16 @@ def assemble(opinions, limits):
     with open(COMBINED, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
 
-    shipped, rows, reasons = [], [], Counter()
+    before = _shipped_before()
+    shipped, rows, reasons, held = [], [], Counter(), []
     hand = _hand_coded()
     for res in done:
         q = res.get("quality")
         ok, why = ready(q, limits) if q else (False, ["checked by an older version: run with --revalidate"])
         if ok:
             shipped.append(res)
+        else:
+            held.append(res)
         for w in why:
             reasons[reason_label(w)] += 1
         q = q or {}
@@ -910,6 +1428,7 @@ def assemble(opinions, limits):
                      "Summary check": q.get("summary"),
                      "Base-case ICERs found / total": f"{q.get('icers_verified', 0)} / {q.get('icers', 0)}",
                      "Pages": q.get("pages"), "Scanned pages": q.get("scanned"),
+                     "Scanned pages read by OCR": q.get("ocr_pages", 0),
                      "Pages with euro amounts": q.get("money_pages"),
                      "of which with figures": q.get("money_pages_covered"),
                      "Coded by hand": "Yes" if res["appraisal_id"] in hand else "",
@@ -920,7 +1439,7 @@ def assemble(opinions, limits):
                    "limits": limits, "opinions": shipped}, f, ensure_ascii=False)
     # The workbooks are for reading; the platform file above is what ships,
     # so nothing that goes wrong with Excel may stop it.
-    for name, write in ((QUALITY, lambda: write_quality(rows, limits)),
+    for name, write in ((QUALITY, lambda: write_quality(rows, limits, held)),
                         (REVIEW, lambda: write_review(done))):
         try:
             write()
@@ -929,6 +1448,13 @@ def assemble(opinions, limits):
         except Exception as exc:
             say(f"  {name} could not be written ({type(exc).__name__}: {str(exc)[:150]})")
     n_hand = len({r["appraisal_id"] for r in shipped} & hand)
+    labels = Counter(r.get("check") for res in done for r in res.get("records", []))
+    say("\nChecks: " + "; ".join(f"{k} {n:,}" for k, n in labels.most_common()))
+    if before is not None:
+        now = {r["appraisal_id"] for r in shipped}
+        say(f"Before this run: {len(before)} passed. Now: {len(now)} "
+            f"({len(now - before)} added, {len(before - now)} dropped"
+            + (": " + ", ".join(sorted(before - now)[:10]) if before - now else "") + ")")
     say(f"\n{len(shipped)} of {len(done)} opinions pass every check -> {PLATFORM} (commit this file)"
         + (f"; {n_hand} of them are also coded by hand, and the platform shows your coding "
            "for those" if n_hand else ""))
@@ -939,7 +1465,7 @@ def assemble(opinions, limits):
     return data
 
 
-def write_quality(rows, limits):
+def write_quality(rows, limits, held=()):
     import pandas as pd
     frame = pd.DataFrame(rows)
     if len(frame):
@@ -948,21 +1474,46 @@ def write_quality(rows, limits):
         frame.to_excel(xw, sheet_name="Opinions", index=False)
         sheet = xw.sheets["Opinions"]
         sheet.freeze_panes = "C2"
-        for col in ("H", "I", "J"):
-            for cell in sheet[col][1:]:
-                cell.number_format = "0%"
-        widths = {"A": 16, "B": 30, "C": 12, "D": 7, "E": 60, "K": 26, "Q": 60}
-        for col, width in widths.items():
-            sheet.column_dimensions[col].width = width
+        from openpyxl.utils import get_column_letter
+        letter = {name: get_column_letter(i + 1) for i, name in enumerate(frame.columns)}
+        for name in ("Found on page", "Figures on page, wording not", "Not found"):
+            if name in letter:
+                for cell in sheet[letter[name]][1:]:
+                    cell.number_format = "0%"
+        widths = {"Appraisal ID": 16, "Medicine": 30, "Opinion date": 12, "Ships": 7, "Why not": 60,
+                  "Summary check": 26, "Base-case ICERs found / total": 14, "PDF": 60}
+        for name, width in widths.items():
+            if name in letter:
+                sheet.column_dimensions[letter[name]].width = width
         notes = pd.DataFrame({"Check": [
             "The CEESP's words behind the opinion summary are found on their page",
             "Every base-case ICER is found on its page (unless the CEESP judged it not interpretable)",
             f"At least {limits['min_verified']:.0%} of figures are found on their page",
             f"At most {limits['max_unconfirmed']:.0%} of figures are not found on their page",
             "No part of the PDF that prints euro amounts came back without figures",
-            f"No more than {limits['max_scanned']:.0%} of pages are scans"]})
+            f"No more than {limits['max_scanned']:.0%} of pages are scans that could not be read "
+            "(with --ocr, a scanned page read by OCR is checked like any other)"]})
         notes.to_excel(xw, sheet_name="What ships", index=False)
         xw.sheets["What ships"].column_dimensions["A"].width = 95
+        # The records that hold an opinion back, to look at (or to send back
+        # to Claude): every one not confirmed on its page.
+        unconfirmed = []
+        for res in held:
+            for r in res.get("records", []):
+                if r.get("check") in GREEN:
+                    continue
+                figures = {f: r.get(f) for f in S.numeric_fields(r["type"]) if r.get(f) is not None}
+                unconfirmed.append({"Appraisal ID": res["appraisal_id"], "Type": r["type"],
+                                    "Page": r.get("page"), "Check": r.get("check"),
+                                    "Figures": "; ".join(f"{k} {v:g}" for k, v in figures.items()),
+                                    "Quote": r.get("quote"), "PDF": res.get("url")})
+        if unconfirmed:
+            sheet_name = "Held back - unconfirmed"
+            pd.DataFrame(unconfirmed).to_excel(xw, sheet_name=sheet_name, index=False)
+            ws = xw.sheets[sheet_name]
+            ws.freeze_panes = "A2"
+            for col, width in {"A": 16, "B": 15, "C": 6, "D": 32, "E": 40, "F": 90}.items():
+                ws.column_dimensions[col].width = width
 
 
 def write_review(done):
@@ -1298,6 +1849,9 @@ def main():
     ap.add_argument("--revalidate", action="store_true",
                     help="re-check saved output against the pages; no API calls")
     ap.add_argument("--force", action="store_true", help="redo opinions already extracted")
+    ap.add_argument("--ocr", action="store_true",
+                    help="read scanned pages with Tesseract (French) so they can be checked")
+    ap.add_argument("--ocr-workers", type=int, help="pages read at once (default: cores - 1)")
     ap.add_argument("--batch", choices=["submit", "collect"])
     ap.add_argument("--price-in", type=float, default=2.0, help="USD per million input tokens")
     ap.add_argument("--price-out", type=float, default=10.0, help="USD per million output tokens")
@@ -1327,6 +1881,10 @@ def main():
     if args.batch == "submit":
         batch_submit(opinions, key, args.model)
         return
+    if args.ocr:
+        read = run_ocr(opinions, args.ocr_workers)
+        if read and not args.revalidate:
+            say("Run with --revalidate to check the opinions against the pages just read.")
     if not args.revalidate:      # --revalidate re-checks every opinion anyway
         refresh_stale(opinions, args.model)
     if args.batch == "collect":

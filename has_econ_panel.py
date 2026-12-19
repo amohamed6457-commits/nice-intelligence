@@ -42,7 +42,7 @@ import streamlit as st
 
 import has_econ_schema as S
 
-ECON_BUILD = "2026-12-18a"     # app3 warns when a deploy is behind this
+ECON_BUILD = "2026-12-18b"     # app3 warns when a deploy is behind this
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = (("has_econ_handcoded.json", "hand"),
            ("has_econ_platform.json.gz", "api"),
@@ -53,8 +53,10 @@ ICON = {VERIFIED: "\U0001F7E2", LOCATED: "\U0001F7E1", REVIEW: "\U0001F7E0"}
 CHECKS = {
     "Hand-coded": (VERIFIED, "Coded by hand from the cited page"),
     "Verified": (VERIFIED, "Figures and wording found on the cited page"),
-    "Verified (page corrected)": (VERIFIED, "Found on the page next to the one cited; "
+    "Verified (page corrected)": (VERIFIED, "Found on another page of the opinion; "
                                             "the page has been corrected"),
+    "Verified (across pages)": (VERIFIED, "Found running over the cited page and the next one"),
+    "Verified (OCR)": (VERIFIED, "Scanned page: figures and wording found in its OCR text"),
     "Figures verified, wording not found": (LOCATED, "Figures found on the cited page; "
                                                      "the wording was not confirmed"),
     "Scanned page — checked visually": (LOCATED, "Scanned page, read from its image; "
@@ -63,9 +65,10 @@ CHECKS = {
                                              "cited page"),
     "Not found on page": (REVIEW, "Not confirmed on the cited page"),
 }
-GRADE_HELP = ("🟢 found on the cited page, or coded by hand from it · 🟡 figures on the "
-              "page but the wording not confirmed, or a scanned page · 🟠 not confirmed "
-              "(listed apart, below the tables)")
+GRADE_HELP = ("🟢 found on the cited page (or on another page, over a page break, or in "
+              "the OCR text of a scanned page), or coded by hand from it · 🟡 figures on "
+              "the page but the wording not confirmed, or a scanned page not confirmed · "
+              "🟠 not confirmed (listed apart, below the tables)")
 
 TABS = (("Results", ("model_result", "cost_by_arm")),
         ("Prices and costs", ("pack_price", "annual_cost", "treatment_input",

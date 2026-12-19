@@ -232,8 +232,9 @@ def main():
               [(r["page"], r["check"]) for r in P._split(doubled)[2]["pack_price"]], [(2, "Verified")])
         check("summary page link", "medz_avis_efficience.pdf#page=1" in html, True)
         table = P.selection_table(["CT-99999", "CT-00000"], {"CT-99999": "medzumab"})
-        check("selection table rows", (len(table), table.iloc[0]["Base-case ICER"],
-                                       table.iloc[0]["Drug"]), (1, "€124,000/QALY", "medzumab"))
+        check("selection table rows", (len(table), table.iloc[0]["ICER (€)"], table.iloc[0]["Per"],
+                                       table.iloc[0]["Drug"]), (1, 124000.0, "QALY", "medzumab"))
+        check("cost-effectiveness filter", "CT-99999" in P.ids_with_icer(), True)
         check("euro format", [P.eur(2960.5), P.eur(574390), P.eur(-1234.5), P.eur(None)],
               ["€2,960.50", "€574,390", "−€1,234.50", ""])
         check("percent format", [P.pct(-0.1, True), P.pct(0.8), P.pct(12.5), P.plain(1.70)],
