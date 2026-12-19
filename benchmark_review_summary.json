@@ -1,0 +1,275 @@
+{
+ "generated": "2026-12-19T20:16:12",
+ "model": "claude-opus-5-5",
+ "reviews": 1,
+ "unreadable": 0,
+ "usage": {
+  "input_tokens": 46008,
+  "cache_creation_input_tokens": 3852,
+  "cache_read_input_tokens": 0,
+  "output_tokens": 2399
+ },
+ "parts": {
+  "has_econ": {
+   "documents": 1,
+   "items": 61,
+   "shipped": {
+    "n": 61,
+    "graded": 59,
+    "ok": 59,
+    "accuracy": 1.0,
+    "low": 0.9388685202159079,
+    "high": 1.0000000000000002,
+    "unclear": 2,
+    "not_graded": 0,
+    "ci_documents": [
+     null,
+     null
+    ],
+    "missed": 3,
+    "completeness": 0.953125,
+    "completeness_ci": [
+     null,
+     null
+    ],
+    "documents": 1,
+    "documents_all_ok": 1,
+    "by_type": {
+     "annual_cost": {
+      "n": 2,
+      "graded": 2,
+      "ok": 2,
+      "accuracy": 1.0,
+      "low": 0.3423719528896193,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "budget_impact": {
+      "n": 2,
+      "graded": 2,
+      "ok": 2,
+      "accuracy": 1.0,
+      "low": 0.3423719528896193,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "care_cost": {
+      "n": 2,
+      "graded": 2,
+      "ok": 2,
+      "accuracy": 1.0,
+      "low": 0.3423719528896193,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "cost_range": {
+      "n": 1,
+      "graded": 1,
+      "ok": 1,
+      "accuracy": 1.0,
+      "low": 0.20654329147389294,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "icer": {
+      "n": 2,
+      "graded": 2,
+      "ok": 2,
+      "accuracy": 1.0,
+      "low": 0.3423719528896193,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "model_result": {
+      "n": 28,
+      "graded": 28,
+      "ok": 28,
+      "accuracy": 1.0,
+      "low": 0.8793527963418923,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "opinion": {
+      "n": 1,
+      "graded": 1,
+      "ok": 1,
+      "accuracy": 1.0,
+      "low": 0.20654329147389294,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "pack_price": {
+      "n": 1,
+      "graded": 1,
+      "ok": 1,
+      "accuracy": 1.0,
+      "low": 0.20654329147389294,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "pricing_review": {
+      "n": 9,
+      "graded": 9,
+      "ok": 9,
+      "accuracy": 1.0,
+      "low": 0.7008472464490406,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 2,
+      "completeness": 0.8181818181818182
+     },
+     "probability": {
+      "n": 2,
+      "graded": 0,
+      "ok": 0,
+      "accuracy": null,
+      "low": null,
+      "high": null,
+      "unclear": 2,
+      "not_graded": 0,
+      "missed": 1,
+      "completeness": 0.6666666666666666
+     },
+     "scenario": {
+      "n": 10,
+      "graded": 10,
+      "ok": 10,
+      "accuracy": 1.0,
+      "low": 0.7224598312333834,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "treatment_input": {
+      "n": 1,
+      "graded": 1,
+      "ok": 1,
+      "accuracy": 1.0,
+      "low": 0.20654329147389294,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     }
+    },
+    "why": {},
+    "fields": {},
+    "by_check": {
+     "Verified": {
+      "n": 61,
+      "graded": 59,
+      "ok": 59,
+      "accuracy": 1.0,
+      "low": 0.9388685202159079,
+      "high": 1.0000000000000002,
+      "unclear": 2,
+      "not_graded": 0
+     }
+    }
+   },
+   "calibration": {}
+  }
+ },
+ "examples": {
+  "has_econ": {
+   "flagged": [
+    {
+     "doc": "CT-13005",
+     "type": "probability",
+     "page": 6,
+     "verdict": "unclear",
+     "why": "attribution",
+     "fields": [
+      "probability",
+      "threshold_eur"
+     ],
+     "note": "Text gives a 40-47% range over 120-156k; it does not pair 40% with 120k.",
+     "extracted": "type: probability · strategy: diméthyle fumarate · statement: Probability cost-effective · probability: 0.4 · threshold_eur: 120000.0 · per_outcome: €/QALY",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "CT-13005",
+     "type": "probability",
+     "page": 6,
+     "verdict": "unclear",
+     "why": "attribution",
+     "fields": [
+      "probability",
+      "threshold_eur"
+     ],
+     "note": "Text gives a 40-47% range over 120-156k; it does not pair 47% with 156k.",
+     "extracted": "type: probability · strategy: diméthyle fumarate · statement: Probability cost-effective · probability: 0.47 · threshold_eur: 156000.0 · per_outcome: €/QALY",
+     "check": "Verified",
+     "shipped": true
+    }
+   ],
+   "missed": [
+    {
+     "doc": "CT-13005",
+     "type": "pricing_review",
+     "page": 24,
+     "what": "Sensitivity analysis using reimbursed amounts, 80% reimbursement rate applied to tariffs",
+     "value": 0.8,
+     "quote": "les auteurs appliquent un taux de remboursement de 80%"
+    },
+    {
+     "doc": "CT-13005",
+     "type": "probability",
+     "page": 6,
+     "what": "DMF probability of being cost-effective never exceeds 50% at any threshold",
+     "value": 0.5,
+     "quote": "La probabilité du diméthyle fumarate d’être coût-efficace ne dépasse jamais 50%"
+    },
+    {
+     "doc": "CT-13005",
+     "type": "pricing_review",
+     "page": 22,
+     "what": "85% of patients assumed in ALD, reimbursed 100% in public payer perspective",
+     "value": 0.85,
+     "quote": "les auteurs considèrent que 85% des patients sont en ALD"
+    }
+   ]
+  },
+  "gba_costs": {
+   "flagged": [],
+   "missed": []
+  },
+  "has_endpoints": {
+   "flagged": [],
+   "missed": []
+  },
+  "translations": {
+   "flagged": [],
+   "missed": []
+  }
+ }
+}
