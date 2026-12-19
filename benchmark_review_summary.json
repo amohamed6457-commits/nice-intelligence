@@ -1,161 +1,587 @@
 {
- "generated": "2026-12-19T20:16:12",
+ "generated": "2026-12-19T21:35:51",
  "model": "claude-opus-5-5",
- "reviews": 1,
+ "reviews": 2395,
  "unreadable": 0,
  "usage": {
-  "input_tokens": 46008,
-  "cache_creation_input_tokens": 3852,
-  "cache_read_input_tokens": 0,
-  "output_tokens": 2399
+  "input_tokens": 36880977,
+  "cache_creation_input_tokens": 19782,
+  "cache_read_input_tokens": 5161293,
+  "output_tokens": 3014998
  },
  "parts": {
   "has_econ": {
-   "documents": 1,
-   "items": 61,
+   "documents": 229,
+   "items": 38803,
    "shipped": {
-    "n": 61,
-    "graded": 59,
-    "ok": 59,
-    "accuracy": 1.0,
-    "low": 0.9388685202159079,
-    "high": 1.0000000000000002,
-    "unclear": 2,
-    "not_graded": 0,
+    "n": 25931,
+    "graded": 25900,
+    "ok": 25648,
+    "accuracy": 0.9902702702702703,
+    "low": 0.9889999859048699,
+    "high": 0.9913951381913182,
+    "unclear": 25,
+    "not_graded": 6,
     "ci_documents": [
-     null,
-     null
+     0.9885462904248573,
+     0.9920014477017735
     ],
-    "missed": 3,
-    "completeness": 0.953125,
+    "missed": 5456,
+    "completeness": 0.8261368343902361,
     "completeness_ci": [
-     null,
-     null
+     0.8164936701265975,
+     0.8356187014703453
     ],
-    "documents": 1,
-    "documents_all_ok": 1,
+    "documents": 161,
+    "documents_all_ok": 63,
     "by_type": {
      "annual_cost": {
-      "n": 2,
-      "graded": 2,
-      "ok": 2,
-      "accuracy": 1.0,
-      "low": 0.3423719528896193,
-      "high": 1.0,
-      "unclear": 0,
+      "n": 299,
+      "graded": 297,
+      "ok": 293,
+      "accuracy": 0.9865319865319865,
+      "low": 0.9658879156579852,
+      "high": 0.9947505066878607,
+      "unclear": 2,
       "not_graded": 0,
-      "missed": 0,
-      "completeness": 1.0
+      "missed": 32,
+      "completeness": 0.9033232628398792
      },
      "budget_impact": {
-      "n": 2,
-      "graded": 2,
-      "ok": 2,
-      "accuracy": 1.0,
-      "low": 0.3423719528896193,
-      "high": 1.0,
+      "n": 2399,
+      "graded": 2399,
+      "ok": 2380,
+      "accuracy": 0.992080033347228,
+      "low": 0.9876627597699821,
+      "high": 0.9949238576749632,
       "unclear": 0,
       "not_graded": 0,
-      "missed": 0,
-      "completeness": 1.0
+      "missed": 839,
+      "completeness": 0.7408894379246448
      },
      "care_cost": {
-      "n": 2,
-      "graded": 2,
-      "ok": 2,
-      "accuracy": 1.0,
-      "low": 0.3423719528896193,
-      "high": 1.0,
-      "unclear": 0,
+      "n": 5353,
+      "graded": 5350,
+      "ok": 5328,
+      "accuracy": 0.9958878504672897,
+      "low": 0.9937812852706621,
+      "high": 0.9972827760941715,
+      "unclear": 3,
       "not_graded": 0,
-      "missed": 0,
-      "completeness": 1.0
+      "missed": 1045,
+      "completeness": 0.8366677086589559
+     },
+     "cost_by_arm": {
+      "n": 1266,
+      "graded": 1265,
+      "ok": 1264,
+      "accuracy": 0.9992094861660079,
+      "low": 0.9955356707829419,
+      "high": 0.9998604448551329,
+      "unclear": 1,
+      "not_graded": 0,
+      "missed": 172,
+      "completeness": 0.8803894297635605
      },
      "cost_range": {
-      "n": 1,
-      "graded": 1,
-      "ok": 1,
-      "accuracy": 1.0,
-      "low": 0.20654329147389294,
-      "high": 1.0,
+      "n": 1340,
+      "graded": 1339,
+      "ok": 1338,
+      "accuracy": 0.9992531740104555,
+      "low": 0.9957816638901668,
+      "high": 0.9998681580992624,
+      "unclear": 1,
+      "not_graded": 0,
+      "missed": 232,
+      "completeness": 0.8524173027989822
+     },
+     "dispensing_fee": {
+      "n": 76,
+      "graded": 76,
+      "ok": 72,
+      "accuracy": 0.9473684210526315,
+      "low": 0.8723414339669251,
+      "high": 0.9793449049841979,
       "unclear": 0,
       "not_graded": 0,
-      "missed": 0,
-      "completeness": 1.0
+      "missed": 1,
+      "completeness": 0.987012987012987
      },
      "icer": {
-      "n": 2,
-      "graded": 2,
-      "ok": 2,
-      "accuracy": 1.0,
-      "low": 0.3423719528896193,
-      "high": 1.0,
+      "n": 198,
+      "graded": 198,
+      "ok": 197,
+      "accuracy": 0.9949494949494949,
+      "low": 0.9719505656258638,
+      "high": 0.9991079277669749,
       "unclear": 0,
       "not_graded": 0,
       "missed": 0,
       "completeness": 1.0
      },
      "model_result": {
-      "n": 28,
-      "graded": 28,
-      "ok": 28,
-      "accuracy": 1.0,
-      "low": 0.8793527963418923,
-      "high": 1.0,
-      "unclear": 0,
+      "n": 1744,
+      "graded": 1743,
+      "ok": 1712,
+      "accuracy": 0.9822145725760184,
+      "low": 0.974865848911453,
+      "high": 0.9874423535036945,
+      "unclear": 1,
       "not_graded": 0,
-      "missed": 0,
-      "completeness": 1.0
+      "missed": 179,
+      "completeness": 0.906916276651066
      },
      "opinion": {
-      "n": 1,
-      "graded": 1,
-      "ok": 1,
-      "accuracy": 1.0,
-      "low": 0.20654329147389294,
-      "high": 1.0,
+      "n": 161,
+      "graded": 161,
+      "ok": 146,
+      "accuracy": 0.906832298136646,
+      "low": 0.8519765391699785,
+      "high": 0.9427257689852445,
       "unclear": 0,
       "not_graded": 0,
       "missed": 0,
       "completeness": 1.0
      },
      "pack_price": {
-      "n": 1,
-      "graded": 1,
-      "ok": 1,
-      "accuracy": 1.0,
-      "low": 0.20654329147389294,
-      "high": 1.0,
-      "unclear": 0,
+      "n": 1079,
+      "graded": 1076,
+      "ok": 1070,
+      "accuracy": 0.9944237918215614,
+      "low": 0.9878877227841528,
+      "high": 0.9974419774237298,
+      "unclear": 3,
       "not_graded": 0,
-      "missed": 0,
-      "completeness": 1.0
+      "missed": 36,
+      "completeness": 0.967713004484305
      },
      "pricing_review": {
-      "n": 9,
-      "graded": 9,
-      "ok": 9,
+      "n": 3578,
+      "graded": 3568,
+      "ok": 3477,
+      "accuracy": 0.9744955156950673,
+      "low": 0.9687898493584253,
+      "high": 0.9791805197643265,
+      "unclear": 4,
+      "not_graded": 6,
+      "missed": 580,
+      "completeness": 0.8603082851637764
+     },
+     "probability": {
+      "n": 437,
+      "graded": 435,
+      "ok": 435,
       "accuracy": 1.0,
-      "low": 0.7008472464490406,
+      "low": 0.9912460441307295,
+      "high": 0.9999999999999998,
+      "unclear": 2,
+      "not_graded": 0,
+      "missed": 53,
+      "completeness": 0.8918367346938776
+     },
+     "scenario": {
+      "n": 6809,
+      "graded": 6802,
+      "ok": 6759,
+      "accuracy": 0.9936783299029697,
+      "low": 0.9914961470214204,
+      "high": 0.9953031931219058,
+      "unclear": 7,
+      "not_graded": 0,
+      "missed": 2151,
+      "completeness": 0.7599330357142857
+     },
+     "treatment_input": {
+      "n": 1192,
+      "graded": 1191,
+      "ok": 1177,
+      "accuracy": 0.9882451721242653,
+      "low": 0.9803655908614224,
+      "high": 0.9929851863462008,
+      "unclear": 1,
+      "not_graded": 0,
+      "missed": 136,
+      "completeness": 0.8975903614457831
+     }
+    },
+    "why": {
+     "attribution": 136,
+     "not_on_page": 41,
+     "other": 26,
+     "duplicate": 19,
+     "value": 18,
+     "type": 10,
+     "calculated": 2
+    },
+    "fields": {
+     "source_type": 51,
+     "finding": 50,
+     "scenario": 27,
+     "implication": 14,
+     "item": 12,
+     "use": 11,
+     "price_change": 11,
+     "type": 10,
+     "comparator_b": 9,
+     "amount_eur": 8,
+     "table": 7,
+     "perspective": 7,
+     "analysis": 6,
+     "icer_ly": 6,
+     "unit_or_period": 6
+    },
+    "by_check": {
+     "Figures verified, wording not found": {
+      "n": 35,
+      "graded": 35,
+      "ok": 35,
+      "accuracy": 1.0,
+      "low": 0.9010957324106112,
       "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Not found on page": {
+      "n": 143,
+      "graded": 143,
+      "ok": 118,
+      "accuracy": 0.8251748251748252,
+      "low": 0.754647868281688,
+      "high": 0.8786876442706133,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Scanned page — checked visually": {
+      "n": 56,
+      "graded": 56,
+      "ok": 56,
+      "accuracy": 1.0,
+      "low": 0.9358038555118847,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified": {
+      "n": 24959,
+      "graded": 24929,
+      "ok": 24713,
+      "accuracy": 0.9913353925147419,
+      "low": 0.9901067843453264,
+      "high": 0.9924125928282725,
+      "unclear": 24,
+      "not_graded": 6
+     },
+     "Verified (OCR)": {
+      "n": 524,
+      "graded": 524,
+      "ok": 522,
+      "accuracy": 0.9961832061068703,
+      "low": 0.9861913334690844,
+      "high": 0.9989526945878177,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified (across pages)": {
+      "n": 53,
+      "graded": 53,
+      "ok": 53,
+      "accuracy": 1.0,
+      "low": 0.9324156955469233,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified (page corrected)": {
+      "n": 135,
+      "graded": 134,
+      "ok": 126,
+      "accuracy": 0.9402985074626866,
+      "low": 0.8866137337984573,
+      "high": 0.9694413323064053,
+      "unclear": 1,
+      "not_graded": 0
+     },
+     "Wording found, check figures": {
+      "n": 26,
+      "graded": 26,
+      "ok": 25,
+      "accuracy": 0.9615384615384616,
+      "low": 0.8110682300804161,
+      "high": 0.9931781910230102,
+      "unclear": 0,
+      "not_graded": 0
+     }
+    }
+   },
+   "held back": {
+    "n": 12872,
+    "graded": 12859,
+    "ok": 12210,
+    "accuracy": 0.9495295124037639,
+    "low": 0.9456096637794433,
+    "high": 0.9531808491970983,
+    "unclear": 11,
+    "not_graded": 2,
+    "ci_documents": [
+     0.9301340860973889,
+     0.9638518297682045
+    ],
+    "missed": 2936,
+    "completeness": 0.8142477540174617,
+    "completeness_ci": [
+     0.7971923129344418,
+     0.8303696771174544
+    ],
+    "documents": 68,
+    "documents_all_ok": 16,
+    "by_type": {
+     "annual_cost": {
+      "n": 110,
+      "graded": 110,
+      "ok": 108,
+      "accuracy": 0.9818181818181818,
+      "low": 0.9361185758998575,
+      "high": 0.9949997499142563,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 9,
+      "completeness": 0.9243697478991597
+     },
+     "budget_impact": {
+      "n": 1298,
+      "graded": 1298,
+      "ok": 1271,
+      "accuracy": 0.9791987673343605,
+      "low": 0.9699040260132192,
+      "high": 0.985665376593058,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 316,
+      "completeness": 0.8042131350681536
+     },
+     "care_cost": {
+      "n": 2905,
+      "graded": 2905,
+      "ok": 2775,
+      "accuracy": 0.955249569707401,
+      "low": 0.9471106355744604,
+      "high": 0.962186041150735,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 798,
+      "completeness": 0.7844990548204159
+     },
+     "cost_by_arm": {
+      "n": 656,
+      "graded": 656,
+      "ok": 632,
+      "accuracy": 0.9634146341463414,
+      "low": 0.9461397108651297,
+      "high": 0.9752935543306385,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 99,
+      "completeness": 0.8688741721854305
+     },
+     "cost_range": {
+      "n": 680,
+      "graded": 680,
+      "ok": 645,
+      "accuracy": 0.9485294117647058,
+      "low": 0.9292582586113252,
+      "high": 0.9627611798083322,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 65,
+      "completeness": 0.912751677852349
+     },
+     "dispensing_fee": {
+      "n": 37,
+      "graded": 37,
+      "ok": 36,
+      "accuracy": 0.972972972972973,
+      "low": 0.8617562156243666,
+      "high": 0.9952131489450925,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 1,
+      "completeness": 0.9736842105263158
+     },
+     "icer": {
+      "n": 78,
+      "graded": 78,
+      "ok": 78,
+      "accuracy": 1.0,
+      "low": 0.9530605462258802,
+      "high": 1.0000000000000002,
       "unclear": 0,
       "not_graded": 0,
       "missed": 2,
-      "completeness": 0.8181818181818182
+      "completeness": 0.975
+     },
+     "model_result": {
+      "n": 846,
+      "graded": 845,
+      "ok": 796,
+      "accuracy": 0.9420118343195266,
+      "low": 0.9241614923608737,
+      "high": 0.9558613528908197,
+      "unclear": 1,
+      "not_graded": 0,
+      "missed": 67,
+      "completeness": 0.9266155531215772
+     },
+     "opinion": {
+      "n": 68,
+      "graded": 65,
+      "ok": 61,
+      "accuracy": 0.9384615384615385,
+      "low": 0.852176391786862,
+      "high": 0.9758113365634378,
+      "unclear": 1,
+      "not_graded": 2,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "pack_price": {
+      "n": 494,
+      "graded": 493,
+      "ok": 484,
+      "accuracy": 0.9817444219066938,
+      "low": 0.9656724608967091,
+      "high": 0.9903666469396718,
+      "unclear": 1,
+      "not_graded": 0,
+      "missed": 22,
+      "completeness": 0.9573643410852714
+     },
+     "pricing_review": {
+      "n": 1550,
+      "graded": 1547,
+      "ok": 1426,
+      "accuracy": 0.9217840982546864,
+      "low": 0.9073345754500532,
+      "high": 0.9341440126920239,
+      "unclear": 3,
+      "not_graded": 0,
+      "missed": 242,
+      "completeness": 0.8649553571428571
      },
      "probability": {
-      "n": 2,
-      "graded": 0,
-      "ok": 0,
-      "accuracy": null,
-      "low": null,
-      "high": null,
-      "unclear": 2,
+      "n": 255,
+      "graded": 255,
+      "ok": 248,
+      "accuracy": 0.9725490196078431,
+      "low": 0.9444307740081557,
+      "high": 0.9866405839188546,
+      "unclear": 0,
       "not_graded": 0,
-      "missed": 1,
-      "completeness": 0.6666666666666666
+      "missed": 54,
+      "completeness": 0.8252427184466019
      },
      "scenario": {
+      "n": 3340,
+      "graded": 3335,
+      "ok": 3108,
+      "accuracy": 0.9319340329835083,
+      "low": 0.9228795106874357,
+      "high": 0.9399946070904189,
+      "unclear": 5,
+      "not_graded": 0,
+      "missed": 1216,
+      "completeness": 0.733099209833187
+     },
+     "treatment_input": {
+      "n": 555,
+      "graded": 555,
+      "ok": 542,
+      "accuracy": 0.9765765765765766,
+      "low": 0.9603398149275157,
+      "high": 0.986261153933786,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 45,
+      "completeness": 0.925
+     }
+    },
+    "why": {
+     "not_on_page": 398,
+     "duplicate": 131,
+     "attribution": 91,
+     "type": 12,
+     "value": 8,
+     "other": 8,
+     "calculated": 1
+    },
+    "fields": {
+     "result": 148,
+     "finding": 112,
+     "amount_eur": 93,
+     "scenario": 62,
+     "table": 58,
+     "page": 40,
+     "service": 26,
+     "base_eur": 20,
+     "delta_cost": 17,
+     "type": 16,
+     "item": 16,
+     "source_type": 13,
+     "quote": 13,
+     "low_eur": 13,
+     "high_eur": 13
+    },
+    "by_check": {
+     "Figures verified, wording not found": {
+      "n": 600,
+      "graded": 600,
+      "ok": 599,
+      "accuracy": 0.9983333333333333,
+      "low": 0.9906202004134312,
+      "high": 0.9997057393694524,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Not found on page": {
+      "n": 556,
+      "graded": 553,
+      "ok": 181,
+      "accuracy": 0.32730560578661844,
+      "low": 0.2895047240323101,
+      "high": 0.36748929365602356,
+      "unclear": 3,
+      "not_graded": 0
+     },
+     "Scanned page — checked visually": {
+      "n": 1761,
+      "graded": 1759,
+      "ok": 1755,
+      "accuracy": 0.9977259806708357,
+      "low": 0.9941673154179803,
+      "high": 0.9991153482087461,
+      "unclear": 2,
+      "not_graded": 0
+     },
+     "Verified": {
+      "n": 5290,
+      "graded": 5282,
+      "ok": 5221,
+      "accuracy": 0.9884513441878077,
+      "low": 0.9851942273277752,
+      "high": 0.990998475836088,
+      "unclear": 6,
+      "not_graded": 2
+     },
+     "Verified (OCR)": {
+      "n": 4303,
+      "graded": 4303,
+      "ok": 4131,
+      "accuracy": 0.9600278875203346,
+      "low": 0.9537526262946365,
+      "high": 0.9654824809356827,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified (across pages)": {
       "n": 10,
       "graded": 10,
       "ok": 10,
@@ -163,113 +589,1738 @@
       "low": 0.7224598312333834,
       "high": 1.0,
       "unclear": 0,
-      "not_graded": 0,
-      "missed": 0,
-      "completeness": 1.0
+      "not_graded": 0
      },
-     "treatment_input": {
-      "n": 1,
-      "graded": 1,
-      "ok": 1,
+     "Verified (page corrected)": {
+      "n": 335,
+      "graded": 335,
+      "ok": 296,
+      "accuracy": 0.8835820895522388,
+      "low": 0.844807430052546,
+      "high": 0.9136590628456105,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Wording found, check figures": {
+      "n": 17,
+      "graded": 17,
+      "ok": 17,
       "accuracy": 1.0,
-      "low": 0.20654329147389294,
+      "low": 0.8156763396284354,
       "high": 1.0,
       "unclear": 0,
-      "not_graded": 0,
-      "missed": 0,
-      "completeness": 1.0
-     }
-    },
-    "why": {},
-    "fields": {},
-    "by_check": {
-     "Verified": {
-      "n": 61,
-      "graded": 59,
-      "ok": 59,
-      "accuracy": 1.0,
-      "low": 0.9388685202159079,
-      "high": 1.0000000000000002,
-      "unclear": 2,
       "not_graded": 0
      }
     }
    },
-   "calibration": {}
+   "calibration": {
+    "documents": 30,
+    "records": 5110,
+    "table": {
+     "agrees / ok": 1140,
+     "agrees / wrong": 6,
+     "figures differ / ok": 9,
+     "not in hand coding / ok": 3842,
+     "not in hand coding / unclear": 2,
+     "not in hand coding / wrong": 111
+    },
+    "ok_when_hand_agrees": 0.9947643979057592,
+    "ok_when_hand_agrees_ci": [
+     0.9886244316545818,
+     0.9975983663377679
+    ],
+    "n_agrees": 1146,
+    "wrong_when_figures_differ": 0.0,
+    "wrong_when_figures_differ_ci": [
+     0.0,
+     0.2991527535509594
+    ],
+    "n_differs": 9,
+    "not_in_hand_coding_ok": 0.9719200607133822,
+    "n_not_in_hand_coding": 3953,
+    "omissions_hand": 595,
+    "omissions_flagged": 256,
+    "omissions_share": 0.43025210084033616
+   }
+  },
+  "gba_costs": {
+   "documents": 1041,
+   "items": 26717,
+   "shipped": {
+    "n": 20877,
+    "graded": 20876,
+    "ok": 20625,
+    "accuracy": 0.9879766238743054,
+    "low": 0.9864057632934988,
+    "high": 0.9893679226524711,
+    "unclear": 1,
+    "not_graded": 0,
+    "ci_documents": [
+     0.985488798370672,
+     0.9900875156277906
+    ],
+    "missed": 272,
+    "completeness": 0.9871388718142702,
+    "completeness_ci": [
+     0.9829187761391152,
+     0.9902661525439669
+    ],
+    "documents": 890,
+    "documents_all_ok": 688,
+    "by_type": {
+     "annual": {
+      "n": 12111,
+      "graded": 12111,
+      "ok": 12079,
+      "accuracy": 0.9973577739245314,
+      "low": 0.9962724281007076,
+      "high": 0.9981276967841277,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 54,
+      "completeness": 0.9955610357583231
+     },
+     "consumption": {
+      "n": 982,
+      "graded": 982,
+      "ok": 981,
+      "accuracy": 0.9989816700610998,
+      "low": 0.9942542827012973,
+      "high": 0.9998202217627055,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 66,
+      "completeness": 0.9370229007633588
+     },
+     "pack": {
+      "n": 738,
+      "graded": 738,
+      "ok": 730,
+      "accuracy": 0.989159891598916,
+      "low": 0.9787563957540508,
+      "high": 0.9944971936914591,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 14,
+      "completeness": 0.9813829787234043
+     },
+     "population": {
+      "n": 1518,
+      "graded": 1518,
+      "ok": 1370,
+      "accuracy": 0.9025032938076416,
+      "low": 0.8865490729381735,
+      "high": 0.9164254284816852,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 4,
+      "completeness": 0.9973718791064389
+     },
+     "preparation": {
+      "n": 2361,
+      "graded": 2361,
+      "ok": 2358,
+      "accuracy": 0.9987293519695044,
+      "low": 0.9962705873762198,
+      "high": 0.9995677808256928,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 51,
+      "completeness": 0.9788557213930348
+     },
+     "qualification": {
+      "n": 2139,
+      "graded": 2139,
+      "ok": 2117,
+      "accuracy": 0.9897148200093502,
+      "low": 0.9844756877595595,
+      "high": 0.9931980703007657,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 79,
+      "completeness": 0.9643823264201984
+     },
+     "service": {
+      "n": 1028,
+      "graded": 1027,
+      "ok": 990,
+      "accuracy": 0.9639727361246349,
+      "low": 0.9507365328643493,
+      "high": 0.9737507986519573,
+      "unclear": 1,
+      "not_graded": 0,
+      "missed": 4,
+      "completeness": 0.9961240310077519
+     }
+    },
+    "why": {
+     "duplicate": 100,
+     "value": 56,
+     "type": 45,
+     "attribution": 39,
+     "other": 8,
+     "not_on_page": 3
+    },
+    "fields": {
+     "group": 74,
+     "certainty": 48,
+     "type": 35,
+     "line_type": 19,
+     "finding": 14,
+     "comparator": 13,
+     "service": 10,
+     "arm": 9,
+     "area": 8,
+     "benefit": 8,
+     "period": 7,
+     "basis": 7,
+     "patients_low": 4,
+     "patients_high": 4,
+     "population": 3
+    },
+    "by_check": {
+     "Figures verified, wording not found": {
+      "n": 6,
+      "graded": 6,
+      "ok": 6,
+      "accuracy": 1.0,
+      "low": 0.6096569663469354,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Not found on page": {
+      "n": 133,
+      "graded": 133,
+      "ok": 131,
+      "accuracy": 0.9849624060150376,
+      "low": 0.94682928627284,
+      "high": 0.9958665021423786,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified": {
+      "n": 20229,
+      "graded": 20228,
+      "ok": 20009,
+      "accuracy": 0.9891734229780502,
+      "low": 0.9876515153298834,
+      "high": 0.9905095631949703,
+      "unclear": 1,
+      "not_graded": 0
+     },
+     "Verified (across pages)": {
+      "n": 418,
+      "graded": 418,
+      "ok": 393,
+      "accuracy": 0.9401913875598086,
+      "low": 0.9132010462993357,
+      "high": 0.9591643154857513,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified (page corrected)": {
+      "n": 70,
+      "graded": 70,
+      "ok": 65,
+      "accuracy": 0.9285714285714286,
+      "low": 0.8434438687669077,
+      "high": 0.9691062384897063,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Wording found, check figures": {
+      "n": 21,
+      "graded": 21,
+      "ok": 21,
+      "accuracy": 1.0,
+      "low": 0.8453561767357979,
+      "high": 0.9999999999999998,
+      "unclear": 0,
+      "not_graded": 0
+     }
+    }
+   },
+   "held back": {
+    "n": 5840,
+    "graded": 5840,
+    "ok": 5794,
+    "accuracy": 0.9921232876712329,
+    "low": 0.989510272683369,
+    "high": 0.9940892827871284,
+    "unclear": 0,
+    "not_graded": 0,
+    "ci_documents": [
+     0.9857811687185711,
+     0.9963468869123253
+    ],
+    "missed": 66,
+    "completeness": 0.9888249238062987,
+    "completeness_ci": [
+     0.9827441782543139,
+     0.9941613588110403
+    ],
+    "documents": 151,
+    "documents_all_ok": 124,
+    "by_type": {
+     "annual": {
+      "n": 4019,
+      "graded": 4019,
+      "ok": 4006,
+      "accuracy": 0.9967653645185369,
+      "low": 0.9944733017341132,
+      "high": 0.9981086582416412,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 19,
+      "completeness": 0.9952947003467063
+     },
+     "consumption": {
+      "n": 139,
+      "graded": 139,
+      "ok": 139,
+      "accuracy": 1.0,
+      "low": 0.9731058739190823,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 5,
+      "completeness": 0.9652777777777778
+     },
+     "pack": {
+      "n": 102,
+      "graded": 102,
+      "ok": 97,
+      "accuracy": 0.9509803921568627,
+      "low": 0.8903407284663869,
+      "high": 0.9788827148678031,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 4,
+      "completeness": 0.9622641509433962
+     },
+     "population": {
+      "n": 181,
+      "graded": 181,
+      "ok": 174,
+      "accuracy": 0.9613259668508287,
+      "low": 0.9223338578051238,
+      "high": 0.9811424159341209,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 0,
+      "completeness": 1.0
+     },
+     "preparation": {
+      "n": 656,
+      "graded": 656,
+      "ok": 654,
+      "accuracy": 0.9969512195121951,
+      "low": 0.9889524023126234,
+      "high": 0.9991635333907333,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 8,
+      "completeness": 0.9879518072289156
+     },
+     "qualification": {
+      "n": 350,
+      "graded": 350,
+      "ok": 346,
+      "accuracy": 0.9885714285714285,
+      "low": 0.9709871826025728,
+      "high": 0.9955469954025006,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 29,
+      "completeness": 0.9234828496042217
+     },
+     "service": {
+      "n": 393,
+      "graded": 393,
+      "ok": 378,
+      "accuracy": 0.9618320610687023,
+      "low": 0.9379869238670094,
+      "high": 0.976735726177744,
+      "unclear": 0,
+      "not_graded": 0,
+      "missed": 1,
+      "completeness": 0.9974619289340102
+     }
+    },
+    "why": {
+     "type": 17,
+     "attribution": 13,
+     "value": 8,
+     "duplicate": 4,
+     "not_on_page": 2,
+     "other": 2
+    },
+    "fields": {
+     "type": 15,
+     "line_type": 9,
+     "option": 7,
+     "basis": 4,
+     "finding": 4,
+     "arm": 2,
+     "area": 2,
+     "comparator": 2,
+     "group": 2,
+     "certainty": 2,
+     "before": 1,
+     "high": 1,
+     "per_cycle": 1,
+     "population": 1,
+     "status": 1
+    },
+    "by_check": {
+     "Figures verified, wording not found": {
+      "n": 2,
+      "graded": 2,
+      "ok": 2,
+      "accuracy": 1.0,
+      "low": 0.3423719528896193,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Not found on page": {
+      "n": 42,
+      "graded": 42,
+      "ok": 40,
+      "accuracy": 0.9523809523809523,
+      "low": 0.8420986468452026,
+      "high": 0.9868427513607937,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified": {
+      "n": 5712,
+      "graded": 5712,
+      "ok": 5670,
+      "accuracy": 0.9926470588235294,
+      "low": 0.9900764915900051,
+      "high": 0.9945554128350581,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified (across pages)": {
+      "n": 28,
+      "graded": 28,
+      "ok": 27,
+      "accuracy": 0.9642857142857143,
+      "low": 0.8228742388150134,
+      "high": 0.9936676435024582,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Verified (page corrected)": {
+      "n": 2,
+      "graded": 2,
+      "ok": 2,
+      "accuracy": 1.0,
+      "low": 0.3423719528896193,
+      "high": 1.0,
+      "unclear": 0,
+      "not_graded": 0
+     },
+     "Wording found, check figures": {
+      "n": 54,
+      "graded": 54,
+      "ok": 53,
+      "accuracy": 0.9814814814814815,
+      "low": 0.902283346415128,
+      "high": 0.9967235966846479,
+      "unclear": 0,
+      "not_graded": 0
+     }
+    }
+   },
+   "calibration": {
+    "documents": 26,
+    "records": 951,
+    "table": {
+     "agrees / ok": 908,
+     "agrees / wrong": 3,
+     "figures differ / ok": 8,
+     "not in hand coding / ok": 28,
+     "not in hand coding / wrong": 4
+    },
+    "ok_when_hand_agrees": 0.9967069154774972,
+    "ok_when_hand_agrees_ci": [
+     0.9903628347001306,
+     0.9988794559871315
+    ],
+    "n_agrees": 911,
+    "wrong_when_figures_differ": 0.0,
+    "wrong_when_figures_differ_ci": [
+     0.0,
+     0.3244156195108769
+    ],
+    "n_differs": 8,
+    "not_in_hand_coding_ok": 0.875,
+    "n_not_in_hand_coding": 32,
+    "omissions_hand": 344,
+    "omissions_flagged": 22,
+    "omissions_share": 0.06395348837209303
+   }
+  },
+  "translations": {
+   "n": 600,
+   "ok": 445,
+   "minor": 75,
+   "major": 80,
+   "not graded": 0,
+   "no_major": 0.8666666666666667,
+   "low": 0.8371200225460242,
+   "high": 0.8915478930132882,
+   "exact": 0.7416666666666667,
+   "why": {
+    "untranslated": 67,
+    "terminology": 43,
+    "meaning": 17,
+    "addition": 15,
+    "omission": 10,
+    "other": 2,
+    "?": 1
+   },
+   "numbers_checked": 44610,
+   "numbers_kept": 42479,
+   "numbers_share": 0.9522304416050213
   }
  },
  "examples": {
   "has_econ": {
    "flagged": [
     {
-     "doc": "CT-13005",
-     "type": "probability",
-     "page": 6,
-     "verdict": "unclear",
-     "why": "attribution",
+     "doc": "CT-17223",
+     "type": "care_cost",
+     "page": 21,
+     "verdict": "wrong",
+     "why": "not_on_page",
      "fields": [
-      "probability",
-      "threshold_eur"
+      "page"
      ],
-     "note": "Text gives a 40-47% range over 120-156k; it does not pair 40% with 120k.",
-     "extracted": "type: probability · strategy: diméthyle fumarate · statement: Probability cost-effective · probability: 0.4 · threshold_eur: 120000.0 · per_outcome: €/QALY",
+     "note": "The 0,27€ unit cost is printed on page 22, not page 21.",
+     "extracted": "type: care_cost · category: Acute treatment · service: Other as-needed drug treatments · cost_basis: Unit cost · amount_eur: 0.27",
      "check": "Verified",
      "shipped": true
     },
     {
-     "doc": "CT-13005",
-     "type": "probability",
-     "page": 6,
-     "verdict": "unclear",
+     "doc": "CT-18782",
+     "type": "model_result",
+     "page": 88,
+     "verdict": "wrong",
+     "why": "other",
+     "fields": [
+      "use"
+     ],
+     "note": "Industry exploratory analysis only recalculated by SEESP; should be Supporting like the others",
+     "extracted": "type: model_result · table: T49 · use: HAS scenario · analysis: Exploratory analysis 2 (equal efficacy assumed) · treatment_a: encorafénib + cétuximab · comparator_b: Previous strategy on efficiency frontier · cost_a: 85525.0 · qaly_a: 1.04 · ly_a: 1.21 · icer_qaly: 150560.0",
+     "check": "Verified",
+     "shipped": false
+    },
+    {
+     "doc": "CT-19557",
+     "type": "pricing_review",
+     "page": 48,
+     "verdict": "wrong",
      "why": "attribution",
      "fields": [
-      "probability",
-      "threshold_eur"
+      "finding"
      ],
-     "note": "Text gives a 40-47% range over 120-156k; it does not pair 47% with 156k.",
-     "extracted": "type: probability · strategy: diméthyle fumarate · statement: Probability cost-effective · probability: 0.47 · threshold_eur: 156000.0 · per_outcome: €/QALY",
+     "note": "Combination price scenarios are -20/-15/-10%; only pembrolizumab goes to -50%.",
+     "extracted": "type: pricing_review · table: T25 · issue: Price scenarios · source_type: Scenario · finding: Price reductions of -10%, -15% and -20% for lenvatinib and up to -50% for pembrolizumab and the combination are listed as planned scenarios. · implication: The ICER results for these price scenarios are not",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "CT-19602",
+     "type": "care_cost",
+     "page": 31,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "table"
+     ],
+     "note": "No Tableau 12 on page 31; this repeats r7 from Tableau 15.",
+     "extracted": "type: care_cost · table: T12 · category: Transplant preparation · service: Deceased-donor graft preparation (total updated to 2021) · cost_basis: Per transplant · amount_eur: 17812.0",
+     "check": "Verified (OCR)",
+     "shipped": false
+    },
+    {
+     "doc": "CT-19927",
+     "type": "scenario",
+     "page": 28,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "table",
+      "quote"
+     ],
+     "note": "Duplicates r22's value; Table 49 is not in these pages.",
+     "extracted": "type: scenario · table: T49 · variable: Discount rate applied to health outcomes · scenario: Low bound · result: 64806.0 · result_unit: €/QALY",
+     "check": "Verified (page corrected)",
+     "shipped": false
+    },
+    {
+     "doc": "CT-21266",
+     "type": "care_cost",
+     "page": null,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "amount_eur"
+     ],
+     "note": "Not printed in these pages",
+     "extracted": "type: care_cost · category: Monitoring · service: Colposcopy (with supplement) · cost_basis: Per procedure · amount_eur: 71.82",
+     "check": "Not found on page",
+     "shipped": false
+    },
+    {
+     "doc": "CT-16220",
+     "type": "care_cost",
+     "page": 66,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "cost_basis"
+     ],
+     "note": "No yearly basis is printed; 6,200 € is likely monthly, given the 54,839 € annual ESRD cost.",
+     "extracted": "type: care_cost · table: T35 · category: Disease management · service: Dialysis, weighted mean of techniques · cost_basis: Per year · amount_eur: 6200.0",
+     "check": "Verified",
+     "shipped": false
+    },
+    {
+     "doc": "CT-21515",
+     "type": "cost_range",
+     "page": 128,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "item"
+     ],
+     "note": "Row is large exophthalmos with intermittent/inconstant diplopia, not constant diplopia.",
+     "extracted": "type: cost_range · table: T120 · item: Surgery and complication costs - large exophthalmos, intermittent/constant diplopia · input_basis: Cost per surgery · base_eur: 5283.0 · low_eur: 4226.4 · high_eur: 6339.61",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "CT-18257",
+     "type": "scenario",
+     "page": null,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "result",
+      "price_change"
+     ],
+     "note": "Budget impact price sensitivity results are not printed in pages 1-30.",
+     "extracted": "type: scenario · variable: Pembrolizumab price (budget impact, CPS ≥1) · scenario: Price reduction of 40% · price_change: -0.4 · result: -135.0 · result_unit: % budget change",
+     "check": "Not found on page",
+     "shipped": false
+    },
+    {
+     "doc": "CT-21598",
+     "type": "scenario",
+     "page": null,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "result"
+     ],
+     "note": "Not printed in these pages.",
+     "extracted": "type: scenario · variable: Vorasidenib acquisition price · scenario: Price reduced by 20% · price_change: -0.2 · result: 401082615.0 · result_unit: € budget",
+     "check": "Not found on page",
+     "shipped": false
+    },
+    {
+     "doc": "CT-19922",
+     "type": "scenario",
+     "page": null,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "result"
+     ],
+     "note": "Not printed in pages 1-30.",
+     "extracted": "type: scenario · variable: Maintenance compliance, paediatric (base 90 %) · scenario: Upper bound (100 %), paediatric · result: 1667280.03 · result_unit: €/QALY",
+     "check": "Not found on page",
+     "shipped": false
+    },
+    {
+     "doc": "CT-19922",
+     "type": "cost_by_arm",
+     "page": 55,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "page"
+     ],
+     "note": "Table 41 (children) is on page 56, not page 55.",
+     "extracted": "type: cost_by_arm · table: T41 · category: Drug acquisition (children) · treatment_a: Olipudase alfa · comparator_b: Soins standards",
+     "check": "Verified (OCR)",
+     "shipped": false
+    },
+    {
+     "doc": "CT-19887",
+     "type": "budget_impact",
+     "page": 31,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "item"
+     ],
+     "note": "Numbers follow the adverse-event cost row label; acquisition and administration rows appear masked.",
+     "extracted": "type: budget_impact · item: IB acquisition costs (row assignment inferred from layout) · period: Year 1 · impact_eur: 12364067.0",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "CT-19273",
+     "type": "treatment_input",
+     "page": 95,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "amount_eur"
+     ],
+     "note": "Same Table 68 nivolumab cost already recorded in r12.",
+     "extracted": "type: treatment_input · drug_or_regimen: Nivolumab (subsequent treatment) · unit_or_period: Per cycle, post-progression · amount_eur: 2375.72 · status: Reported",
+     "check": "Verified (OCR)",
+     "shipped": false
+    },
+    {
+     "doc": "CT-20314",
+     "type": "pricing_review",
+     "page": 91,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "source_type"
+     ],
+     "note": "This is a technical question sent to the company, not a CEESP observation.",
+     "extracted": "type: pricing_review · issue: Target population source · source_type: CEESP · finding: The company used UN projections to estimate the French population. The CEESP asks it to use INSEE projections instead. · implication: Target population size, and therefore the budget impact, may change when INSEE ",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "CT-19922",
+     "type": "care_cost",
+     "page": null,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "amount_eur"
+     ],
+     "note": "Adverse event unit costs not printed in pages 1-30.",
+     "extracted": "type: care_cost · category: Adverse event · service: Pyrexia (children) · cost_basis: Per event · amount_eur: 35.38",
+     "check": "Not found on page",
+     "shipped": false
+    },
+    {
+     "doc": "CT-19870",
+     "type": "treatment_input",
+     "page": 88,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "unit_or_period"
+     ],
+     "note": "Unit cost is masked; per-cycle cost is stated as not determinable, not masked.",
+     "extracted": "type: treatment_input · table: T30 · drug_or_regimen: JAKAVI (GvHa) · unit_or_period: Per 28-day cycle · status: Masked",
+     "check": "Not found on page",
+     "shipped": true
+    },
+    {
+     "doc": "CT-21085",
+     "type": "pricing_review",
+     "page": 103,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "finding"
+     ],
+     "note": "Daily dose 5.20 mg uses 50 ng/kg/min average; 60 is the RCP maximum, not costed dose",
+     "extracted": "type: pricing_review · table: T80 · issue: Epoprostenol dose assumption · source_type: Model assumption · finding: Epoprostenol is costed at 60 ng/kg/min while real-life doses range from 40 to 60 ng/kg/min, with an average of 50 ng/kg/min noted, and the daily dose is estimated from STELLAR patient w",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "CT-20058",
+     "type": "treatment_input",
+     "page": 60,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "table",
+      "unit_or_period",
+      "status"
+     ],
+     "note": "Page 60 shows only Tableau 30 (packaging, dosing); no per-administration cost table.",
+     "extracted": "type: treatment_input · table: T31 · drug_or_regimen: AMVUTTRA · unit_or_period: Per administration · status: Masked",
+     "check": "Verified (OCR)",
+     "shipped": false
+    },
+    {
+     "doc": "CT-20242",
+     "type": "pricing_review",
+     "page": 55,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "page"
+     ],
+     "note": "Table 54 is printed on page 57, not page 55.",
+     "extracted": "type: pricing_review · table: T54 · issue: Administration of prophylaxis · source_type: Model assumption · finding: 85% of patients are assumed to self-administer FIX at no cost and 15% use a home nurse at 7.23 EUR per session. · implication: Administration costs of the comparator are very small.",
+     "check": "Not found on page",
+     "shipped": true
+    },
+    {
+     "doc": "CT-20229",
+     "type": "pricing_review",
+     "page": null,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "finding"
+     ],
+     "note": "Technical query not in these pages",
+     "extracted": "type: pricing_review · issue: Early access data and dose number · source_type: Technical query · finding: HAS asked whether early-access patients resemble ALLELE patients, since the median dose number differs between GCSH and TOS and strongly affects model results. · implication: Real-world EBVALLO ",
+     "check": "Not found on page",
+     "shipped": false
+    },
+    {
+     "doc": "CT-19415",
+     "type": "cost_range",
+     "page": 41,
+     "verdict": "wrong",
+     "why": "type",
+     "fields": [
+      "type"
+     ],
+     "note": "Min/max unit costs by test type, not deterministic sensitivity bounds; belongs in care_cost.",
+     "extracted": "type: cost_range · table: T20 · item: Monitoring: biological tests · input_basis: Unit cost depends on type of test · low_eur: 5.48 · high_eur: 315.9",
+     "check": "Verified",
+     "shipped": false
+    },
+    {
+     "doc": "CT-20229",
+     "type": "care_cost",
+     "page": null,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "amount_eur"
+     ],
+     "note": "Test cost not printed in these pages",
+     "extracted": "type: care_cost · category: Monitoring · service: Creatininaemia and GFR estimate · cost_basis: Per test · amount_eur: 2.16",
+     "check": "Not found on page",
+     "shipped": false
+    },
+    {
+     "doc": "CT-20229",
+     "type": "cost_range",
+     "page": 54,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "input_basis"
+     ],
+     "note": "No gamma distribution, SE 101.73 or ±20% variation printed on these pages.",
+     "extracted": "type: cost_range · item: Standard of care unit administration cost (probabilistic input) · input_basis: Gamma distribution, SE 101.73 estimated from ±20% variation · base_eur: 508.69",
+     "check": "Verified (page corrected)",
+     "shipped": false
+    },
+    {
+     "doc": "CT-19922",
+     "type": "scenario",
+     "page": null,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "result"
+     ],
+     "note": "Not printed in pages 1-30.",
+     "extracted": "type: scenario · variable: Adult health-state utilities · scenario: Upper bound, adults · result: 1956247.64 · result_unit: €/QALY",
+     "check": "Not found on page",
+     "shipped": false
+    }
+   ],
+   "missed": [
+    {
+     "doc": "CT-20968",
+     "type": "scenario",
+     "page": 98,
+     "what": "DSA infection rate: budget impact change at low/high bound",
+     "value": 10,
+     "quote": "Taux d’infection 10% -10%"
+    },
+    {
+     "doc": "CT-19370",
+     "type": "budget_impact",
+     "page": 46,
+     "what": "Death costs, year 3",
+     "value": -2450769,
+     "quote": "-2 450 769 €"
+    },
+    {
+     "doc": "CT-13453",
+     "type": "pricing_review",
+     "page": 34,
+     "what": "OS extrapolation from 1st cut-off not satisfactorily justified",
+     "value": null,
+     "quote": "l’extrapolation des données de survie globale à partir des don"
+    },
+    {
+     "doc": "CT-16605",
+     "type": "care_cost",
+     "page": 43,
+     "what": "Dermocorticoids, AM share",
+     "value": 62.28,
+     "quote": "Dermocorticoïdes 62,28 € 33,54 €"
+    },
+    {
+     "doc": "CT-17546",
+     "type": "cost_range",
+     "page": 53,
+     "what": "Share of moderate attacks under placebo DSA",
+     "value": 1040000,
+     "quote": "sous placebo\n47,2% 76,6% 1,04 M€ 1,13 M€ ±4,2%"
+    },
+    {
+     "doc": "CT-19833",
+     "type": "scenario",
+     "page": 84,
+     "what": "AS5 COVID-19 treatment costs excluded, budget change",
+     "value": 0.12,
+     "quote": "Non pris en \ncompte \n0,12%"
+    },
+    {
+     "doc": "CT-17223",
+     "type": "pricing_review",
+     "page": 66,
+     "what": "Most model choices and hypotheses rest on opinion of only 2 experts",
+     "value": null,
+     "quote": "la majorité des choix et hypothèses reposent sur l’avis de 2 experts"
+    },
+    {
+     "doc": "CT-21085",
+     "type": "pricing_review",
+     "page": 122,
+     "what": "Mortality source Farber 2015 rather than COMPERA registry",
+     "value": null,
+     "quote": "16. Concernant la source mobilisée pour la mortalité (étude de Farber et al. (2015)), pou"
+    },
+    {
+     "doc": "CT-13899",
+     "type": "probability",
+     "page": 35,
+     "what": "#9: no simulation gives an ICER below 19,000 €/QALY",
+     "value": 0,
+     "quote": "F0-F1 (#9) 26 050 28 000 30 000 19 000 -*"
+    },
+    {
+     "doc": "CT-21440",
+     "type": "budget_impact",
+     "page": 157,
+     "what": "CAR-T administration costs, world WITHOUT, complementary analysis, cumulative",
+     "value": 43781615,
+     "quote": "Coûts d’administration 13 696 847 € 14 737 401 € 15 347 368 € 43 781 615 €"
+    }
+   ]
+  },
+  "gba_costs": {
+   "flagged": [
+    {
+     "doc": "D-521",
+     "type": "population",
+     "page": 7,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "patients_low",
+      "patients_high"
+     ],
+     "note": "Same group-All population record as r1, which already covers these patient numbers.",
+     "extracted": "type: population · group: All · population: Adult patients with newly diagnosed multiple myeloma who are ineligible for autologous stem cell transplant · patients_low: 3470.0 · patients_high: 3670.0 · count_basis: Group estimate",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-276",
+     "type": "qualification",
+     "page": 6,
+     "verdict": "wrong",
+     "why": "type",
+     "fields": [
+      "type",
+      "finding"
+     ],
+     "note": "A deletion instruction in an amendment is not a cost qualification.",
+     "extracted": "type: qualification · area: Deleted cost rows · finding: The cost of medicines rows for the population A comparator therapies are deleted from the table; the annual therapy costs table is replaced.",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-687",
+     "type": "population",
+     "page": 3,
+     "verdict": "wrong",
+     "why": "value",
+     "fields": [
+      "certainty"
+     ],
+     "note": "Assessed against a comparator with no added benefit proven; no orphan assessment or certainty stated.",
+     "extracted": "type: population · group: All · population: Subjects aged 12 years and older with cystic fibrosis, heterozygous for F508del with a residual function mutation on the second allele · patients_low: 173.0 · patients_high: 173.0 · count_basis: Group estimate · comparator: Tezacaftor/ ivacaftor in combina",
+     "check": "Verified (page corrected)",
+     "shipped": true
+    },
+    {
+     "doc": "D-352",
+     "type": "population",
+     "page": 5,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Same single population already recorded in r1.",
+     "extracted": "type: population · group: All · population: Children and adolescents from 3 years with chronic neurological conditions and severe sialorrhoea · patients_low: 2800.0 · patients_high: 3100.0 · count_basis: Group estimate · comparator: Best-Supportive-Care · benefit: Non-quantifiable · certainty: Hint",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-583",
+     "type": "population",
+     "page": 7,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Same single population already recorded in r1.",
+     "extracted": "type: population · group: All · population: Adult patients with unresectable or metastatic GIST harbouring the PDGFRA D842V mutation · patients_low: 1.0 · patients_high: 90.0 · count_basis: Group estimate · benefit: Non-quantifiable · certainty: Hint",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-595",
+     "type": "qualification",
+     "page": 2,
+     "verdict": "wrong",
+     "why": "type",
+     "fields": [
+      "area",
+      "finding"
+     ],
+     "note": "Orphan benefit statement does not qualify costs; not a qualification record.",
+     "extracted": "type: qualification · area: Orphan status · finding: Cannabidiol is an orphan drug, so its additional medical benefit is considered proven by the marketing authorisation under section 35a(1) sentence 11 SGB V.",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-643",
+     "type": "population",
+     "page": 2,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "comparator",
+      "certainty"
+     ],
+     "note": "Verdict is against olaparib only; certainty 'Not proven' is not a certainty category.",
+     "extracted": "type: population · group: All · population: Maintenance treatment of adult patients with platinum-sensitive relapsed high grade serous epithelial ovarian, fallopian tube, or primary peritoneal cancer in response to platinum-based chemotherapy · patients_low: 700.0 · patients_high: 1000.0 · count_bas",
+     "check": "Verified (across pages)",
+     "shipped": true
+    },
+    {
+     "doc": "D-872",
+     "type": "service",
+     "page": 15,
+     "verdict": "wrong",
+     "why": "type",
+     "fields": [
+      "type"
+     ],
+     "note": "Cytostatic preparation surcharge belongs in a preparation record",
+     "extracted": "type: service · group: All · arm: Assessed · therapy: EC + paclitaxel · service: Surcharge for production of a parenteral preparation containing cytostatic agents (b) · unit_price: 100.0 · frequency: 1 per cycle · qty_low: 12.0 · qty_high: 12.0 · low: 1200.0 · high: 1200.0",
+     "check": "Verified",
+     "shipped": false
+    },
+    {
+     "doc": "D-1124",
+     "type": "population",
+     "page": 3,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Second population record for the same single group already covered by r1.",
+     "extracted": "type: population · group: All · population: Children and adolescents aged 6 to < 18 years and weighing at least 20 kg with moderate to severe plaque psoriasis who are candidates for systemic therapy · patients_low: 360.0 · patients_high: 430.0 · count_basis: Group estimate · comparator: Adalimumab o",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-571",
+     "type": "population",
+     "page": 6,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Same population and patient count already recorded in r1.",
+     "extracted": "type: population · group: All · population: Adult patients with asthma not adequately controlled with a LABA plus high-dose ICS maintenance combination, with one or more exacerbations in the previous year · patients_low: 100000.0 · patients_high: 100000.0 · count_basis: Group estimate",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-1137",
+     "type": "qualification",
+     "page": 19,
+     "verdict": "wrong",
+     "why": "not_on_page",
+     "fields": [
+      "finding"
+     ],
+     "note": "Extractor's own commentary on a discrepancy; the document makes no such statement.",
+     "extracted": "type: qualification · area: Tamoxifen total · finding: The printed lower total for tamoxifen (€ 72.34) differs from the printed tamoxifen cost of € 91.10; it is recorded as printed.",
+     "check": "Verified",
+     "shipped": false
+    },
+    {
+     "doc": "D-974",
+     "type": "annual",
+     "page": 5,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "period"
+     ],
+     "note": "Footnote 2: figure is average cost for first 2 months of life, not annual",
+     "extracted": "type: annual · group: a · arm: Assessed · option: Risdiplam · period: Annual · line_type: Treatment · item: Risdiplam · low: 8573.79 · high: 8573.79 · status: Published",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-950",
+     "type": "population",
+     "page": 2,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Second population record for group a; r2 already covers it with patient numbers.",
+     "extracted": "type: population · group: a · population: Adults with moderately to severely active ulcerative colitis, inadequate response, lost response or intolerant to conventional therapy · comparator: A TNF-α antagonist (adalimumab or infliximab or golimumab) or vedolizumab or ustekinumab or ozanimod · benefi",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-477",
+     "type": "population",
+     "page": 7,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Same population record for group All already given as r1.",
+     "extracted": "type: population · group: All · population: Patients 12 years and older with cystic fibrosis, heterozygous for F508del with one of the listed CFTR mutations · patients_low: 200.0 · patients_high: 300.0 · count_basis: Group estimate · comparator: Best supportive care · benefit: Not proven",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-470",
+     "type": "population",
+     "page": 7,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "population"
+     ],
+     "note": "Second population record for group All; r1 already covers this patient count.",
+     "extracted": "type: population · group: All · population: Number of patients eligible for treatment · patients_low: 920.0 · patients_high: 1110.0 · count_basis: Group estimate",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-814",
+     "type": "service",
+     "page": 6,
+     "verdict": "wrong",
+     "why": "type",
+     "fields": [
+      "type"
+     ],
+     "note": "The €39 surcharge for preparing an antibiotic infusion is a Hilfstaxe preparation charge, not a service.",
+     "extracted": "type: service · group: c · arm: Assessed · therapy: Imipenem/ cilastatin/ relebactam · service: Surcharge for the preparation of an infusion solution containing antibiotics and virustatics · unit_price: 39.0 · frequency: 4 per treatment day; 20–56 per patient per year · qty_low: 20.0 · qty_high: 56.",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-1242",
+     "type": "service",
+     "page": 8,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "arm",
+      "therapy"
+     ],
+     "note": "The 'Other SHI services: not applicable' statement covers the whole cost table, not only the comparator.",
+     "extracted": "type: service · group: All · arm: Comparator · therapy: Monitoring wait-and-see approach · service: Other SHI services: not applicable",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-986",
+     "type": "annual",
+     "page": 13,
+     "verdict": "wrong",
+     "why": "attribution",
+     "fields": [
+      "option",
+      "line_type"
+     ],
+     "note": "Everolimus is a component of the everolimus plus exemestane regimen, not a standalone treatment.",
+     "extracted": "type: annual · group: a · arm: Comparator · option: Everolimus · period: Annual · line_type: Treatment · item: Everolimus · low: 5769.31 · high: 5769.31 · status: Published",
+     "check": "Verified",
+     "shipped": false
+    },
+    {
+     "doc": "D-520",
+     "type": "population",
+     "page": 2,
+     "verdict": "wrong",
+     "why": "value",
+     "fields": [
+      "certainty"
+     ],
+     "note": "Page 2 prints 'Hint for a non-quantifiable additional benefit'; certainty is Hint.",
+     "extracted": "type: population · group: All · population: Adolescents 12 to <18 years, ≥30 kg, with multi-drug-resistant pulmonary tuberculosis (MDR-TB) when no other effective regimen can be composed · patients_low: 9.0 · patients_high: 13.0 · count_basis: Group estimate · comparator: None (orphan drug; addition",
+     "check": "Verified (across pages)",
+     "shipped": true
+    },
+    {
+     "doc": "D-078",
+     "type": "population",
+     "page": 4,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Second population record for group All; r1 already covers it with the patient count.",
+     "extracted": "type: population · group: All · population: Patient number for adults with relapsing-remitting MS · patients_low: 85000.0 · patients_high: 105000.0 · count_basis: Group estimate",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-620",
+     "type": "service",
+     "page": 8,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "type"
+     ],
+     "note": "Hilfstaxe surcharge already recorded as preparation r8; same line duplicated as service.",
+     "extracted": "type: service · group: All · arm: Comparator · therapy: Nivolumab · service: Surcharge for the preparation of a parenteral solution containing monoclonal antibodies · unit_price: 71.0 · frequency: 1 per cycle · qty_low: 13.0 · qty_high: 26.1 · low: 923.0 · high: 1853.1",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-608",
+     "type": "population",
+     "page": 2,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Same group already recorded fully in r2; one population record per group.",
+     "extracted": "type: population · group: All · population: Children with cystic fibrosis aged 6 to <12 years, homozygous for the F508del mutation · comparator: Lumacaftor/Ivacaftor · benefit: Not proven",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-816",
+     "type": "service",
+     "page": 8,
+     "verdict": "wrong",
+     "why": "type",
+     "fields": [
+      "type"
+     ],
+     "note": "Hilfstaxe surcharge for preparing infusion solution belongs to preparation type, not service",
+     "extracted": "type: service · group: All · arm: Assessed · therapy: Ceftazidim/Avibactam · service: Surcharge for preparing an infusion solution containing antibiotics and virostatics · unit_price: 39.0 · frequency: 3 per treatment day · qty_low: 15.0 · qty_high: 42.0 · low: 585.0 · high: 1638.0",
+     "check": "Verified",
+     "shipped": true
+    },
+    {
+     "doc": "D-740",
+     "type": "population",
+     "page": 2,
+     "verdict": "wrong",
+     "why": "value",
+     "fields": [
+      "certainty"
+     ],
+     "note": "No certainty is stated for 'not proven'; 'Hint' is not printed.",
+     "extracted": "type: population · group: All · population: Adults with EDS due to OSA whose EDS has not been satisfactorily treated by, or who have not tolerated, OSA primary therapy such as CPAP · patients_low: 200000.0 · patients_high: 400000.0 · count_basis: Group estimate · comparator: An optimised standard th",
+     "check": "Verified (across pages)",
+     "shipped": true
+    },
+    {
+     "doc": "D-1145",
+     "type": "population",
+     "page": 6,
+     "verdict": "wrong",
+     "why": "duplicate",
+     "fields": [
+      "group"
+     ],
+     "note": "Same single population already recorded in r1 with identical values.",
+     "extracted": "type: population · group: All · population: Patients 12 years and older with transfusion-dependent β-thalassaemia for whom HSC transplantation is appropriate and no HLA-matched related stem cell donor is available · patients_low: 20.0 · patients_high: 150.0 · count_basis: Group estimate · benefit: N",
      "check": "Verified",
      "shipped": true
     }
    ],
    "missed": [
     {
-     "doc": "CT-13005",
-     "type": "pricing_review",
-     "page": 24,
-     "what": "Sensitivity analysis using reimbursed amounts, 80% reimbursement rate applied to tariffs",
-     "value": 0.8,
-     "quote": "les auteurs appliquent un taux de remboursement de 80%"
+     "doc": "D-169",
+     "type": "qualification",
+     "page": 7,
+     "what": "Simvastatin 80 mg split into 3 doses: 730 tablets 20 mg, 365 tablets 40 mg",
+     "value": 1095,
+     "quote": "Gesamtanzahl von 1095 Tabletten pro Jahr, davon 730 Tabletten der Wirkstärke 20"
     },
     {
-     "doc": "CT-13005",
-     "type": "probability",
+     "doc": "D-762",
+     "type": "preparation",
+     "page": 8,
+     "what": "Folinic acid preparation, FLO",
+     "value": 1017.9,
+     "quote": "39 € 1 26,1 1 017,90 €"
+    },
+    {
+     "doc": "D-690",
+     "type": "annual",
+     "page": 4,
+     "what": "Best supportive care line in assessed arm, patient-specific costs",
+     "value": null,
+     "quote": "Best supportive care Different from patient to patient"
+    },
+    {
+     "doc": "D-553",
+     "type": "annual",
+     "page": 8,
+     "what": "Best supportive care line within assessed regimen, patient-specific costs",
+     "value": null,
+     "quote": "Best supportive care different for each individual patient"
+    },
+    {
+     "doc": "D-1024",
+     "type": "preparation",
+     "page": 11,
+     "what": "Epirubicin preparation surcharge, epirubicin + cisplatin + 5-FU",
+     "value": 1740,
+     "quote": "€ 100 1 17.4 € 1,740"
+    },
+    {
+     "doc": "D-249",
+     "type": "preparation",
+     "page": 5,
+     "what": "Total preparation surcharges per year for FCR, group 1a",
+     "value": 3342.0,
+     "quote": "Gesamt 3 342 €"
+    },
+    {
+     "doc": "D-603",
+     "type": "annual",
+     "page": 12,
+     "what": "Group b assessed arm: best supportive care costs vary patient to patient",
+     "value": null,
+     "quote": "Best supportive care varies from patient to patient"
+    },
+    {
+     "doc": "D-830",
+     "type": "preparation",
+     "page": 5,
+     "what": "Group b other chemotherapy preparation surcharge not determinable",
+     "value": null,
+     "quote": "andere \nChemotherapie\nnicht bestimmbar"
+    },
+    {
+     "doc": "D-511",
+     "type": "qualification",
+     "page": 19,
+     "what": "Group c dulaglutide combinations with metformin and sulphonylurea are examples",
+     "value": null,
+     "quote": "An example of combination therapy with other hypoglycaemic agents is the combination with metformin"
+    },
+    {
+     "doc": "D-169",
+     "type": "qualification",
      "page": 6,
-     "what": "DMF probability of being cost-effective never exceeds 50% at any threshold",
-     "value": 0.5,
-     "quote": "La probabilité du diméthyle fumarate d’être coût-efficace ne dépasse jamais 50%"
-    },
-    {
-     "doc": "CT-13005",
-     "type": "pricing_review",
-     "page": 22,
-     "what": "85% of patients assumed in ALD, reimbursed 100% in public payer perspective",
-     "value": 0.85,
-     "quote": "les auteurs considèrent que 85% des patients sont en ALD"
+     "what": "Simvastatin doses above 40 mg must not be combined with lomitapide",
+     "value": 40,
+     "quote": "Simvastatin-Dosen von > 40 mg nicht zusammen mit Lomitapid"
     }
    ]
-  },
-  "gba_costs": {
-   "flagged": [],
-   "missed": []
   },
   "has_endpoints": {
    "flagged": [],
    "missed": []
   },
   "translations": {
-   "flagged": [],
-   "missed": []
+   "flagged": [
+    {
+     "doc": "d13f05ad99ff325e",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "terminology",
+     "fields": [],
+     "note": "\"Traitement continu\" means continuous/maintenance treatment, not \"continued\" treatment.",
+     "extracted": "Key points\nFavourable opinion for reimbursement in \"Continued treatment of severe chronic obstructive pulmonary disease (COPD) in adults not satisfactorily treated with a combination of a long-acting beta-2 agonist and a long-acting anticholinergic, or with a combination of an inhaled corticosteroid",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "72ae667bdb545ef4",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "untranslated",
+     "fields": [],
+     "note": "Pharmaceutical forms 'solution injectable, ampoule' and 'comprimé enrobé' left in French; SMR ratings correct.",
+     "extracted": "The actual clinical benefit (SMR) of the specialty PERSANTINE 10 mg/2 ml, solution injectable, ampoule is low in the indication of the marketing authorisation.\nThe actual clinical benefit (SMR) of the specialty PERSANTINE 75 mg, comprimé enrobé is insufficient in all indications of the marketing aut",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "ac62132e88a374fe",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "untranslated",
+     "fields": [],
+     "note": "\"niveau V\" left in French instead of \"level V\"; meaning still clear.",
+     "extracted": "The actual clinical benefit of UBIT is important.\nUBIT 100 mg, granules for oral solution does not provide an improvement in clinical benefit (niveau V) compared with the other 13C-labelled urea breath tests available.",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "f2cd9620df4904c3",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "untranslated",
+     "fields": [],
+     "note": "'service médical rendu' left in French; meaning (clinical benefit insufficient) still clear.",
+     "extracted": "The service médical rendu by these specialties is insufficient in non-cancer pain, given: the results observed in the studies submitted in low back pain and osteoarthritis in terms of efficacy and tolerability, and the absence of data in the other models of non-cancer pain.",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "c266acf936acd71e",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "meaning",
+     "fields": [],
+     "note": "\"souhaite\" (wishes) rendered as \"requests\", slightly overstating the Committee's position.",
+     "extracted": "New indication.\nKey points\nFavourable opinion on reimbursement in combination for the treatment of partial-onset seizures with or without secondary generalisation in children and adolescents aged 2 to 15 years inclusive with epilepsy.\nWhat progress?\nNo progress in patient management.\nWhat place in t",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "cc69bc32f19c6ec5",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "terminology",
+     "fields": [],
+     "note": "\"risque important potentiel\" is the regulatory category \"important potential risk\", not \"substantial potential risk\".",
+     "extracted": "Initial assessment.\nKey points\nFavourable opinion on reimbursement of AKEEGA (niraparib/abiraterone acetate) indicated \"in combination with prednisone or prednisolone for the treatment of adult patients with metastatic castration-resistant prostate cancer (CPRCm), with BRCA1/2 gene mutations (germli",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "cde4e1bb8588091b",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "untranslated",
+     "fields": [],
+     "note": "The output is the German source text, copied unchanged; nothing was translated into English.",
+     "extracted": "Erwachsene mit fortgeschrittenem nicht-kleinzelligen Lungenkarzinom (NSCLC) mit MET-Tyrosinkinaserezeptor-Exon-14-(METex14-)Skipping-Veränderungen nach Erstlinientherapie mit einem PD-1/PD-L1-Antikörper als Monotherapie",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "09b0ae10803e1371",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "untranslated",
+     "fields": [],
+     "note": "Quoted indication names, including the long maintenance-treatment indication, left in French; 'comprimé pelliculé' also untranslated.",
+     "extracted": "Generic of PEPDINE, the conclusions apply: The actual clinical benefit of PEPDINE 20 mg, comprimé pelliculé and PEPDINE 40 mg, comprimé pelliculé remains low in the indications: « Ulcère duodénal », « Ulcère gastrique bénin », « oesophagite par reflux gastro-oesophagien ».\nGeneric of PEPDINE, the co",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "6366a11d82a18479",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "addition",
+     "fields": [],
+     "note": "Page number \"28\" rendered as \"Table 28\", adding a table label absent from the original.",
+     "extracted": "Table 28\nDesignation of therapy\nType of service Costs/unit Number/cycle Number/patient/year Costs/patient/year\ncytostatic-containing parenteral preparation\nDoxorubicin (pegylated, liposomal) Surcharge for the preparation of a cytostatic-containing parenteral preparation 100 € 1 8,0 800 €\nBortezomib ",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "2e3e20a53514a931",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "omission",
+     "fields": [],
+     "note": "Critical-care row drops the '022,40' value fragment and its '€/QALY €/QALY' units.",
+     "extracted": "0,28% -0,28%\nring’ HC (dia- € €/QALY €/QALY\ngnostic, consultations, procedures, SSR)\nCost ‘monito- 1 817,92 € 1 226,88 € 83 487,11 83 347,13 +0,08% -0,08%\nring’ critical\ncare €\n(diagnostic, consultations, procedures, SSR)\nCost - HAD 2 2 258,48 € 3 387,86 € 83 439,64 83 394,60 0,03% -0,03%\n823,22 €/Q",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "10bc60c8ab8030b6",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "untranslated",
+     "fields": [],
+     "note": "French labels left as-is: 'perte des reliquats', 'Réduction', 'Distribution des traitements du TPC'.",
+     "extracted": "208 674,39 € 21,771%\nAR € 171 366,48 €/QALY\n100% de perte des reliquats 197 718,72 € 15,378%\nRéduction € 162 726,08 €/QALY -5,0%\nDistribution des traitements du TPC : 100% capécitabine 189 939,00 € 10,838%\nde\nRéduction € 154 085,67 €/QALY -10,1%\nde\nRéduction € 145 445,26 €/QALY -15,1%\nd",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "ce1d39ed83d81d8b",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "terminology",
+     "fields": [],
+     "note": "\"cancer du rein\" (kidney cancer) narrowed to \"renal cell carcinoma\"; verdict and setting are unchanged.",
+     "extracted": "The actual clinical benefit (SMR) of VOTRIENT remains insufficient in second-line treatment of advanced renal cell carcinoma.",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "2808d4f51640f8d1",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "terminology",
+     "fields": [],
+     "note": "SMR \"important\" should be \"important/substantial\"; \"major\" echoes the ASMR scale and could cause confusion.",
+     "extracted": "The clinical benefit (SMR) of ORBACTIV is major in the treatment of acute bacterial skin and skin structure infections (ABSSSI) only in adult patients with infections of a certain degree of severity, for which a staphylococcal aetiology is proven or suspected (suppurative infections) and methicillin",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "afc13e8eff68320c",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "untranslated",
+     "fields": [],
+     "note": "Substance name 'hydrocortisone succinate sodique' left in French; should read 'hydrocortisone sodium succinate'.",
+     "extracted": "The actual clinical benefit (SMR) of HYDROCORTISONE PHARMIS 100 mg (hydrocortisone succinate sodique), powder and solvent for solution for injection / for infusion, is important in the treatment of shock secondary to adrenal insufficiency or of shock not responding to conventional treatments in case",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "bfeec17558696237",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "untranslated",
+     "fields": [],
+     "note": "The output is the French source text, unchanged; nothing was translated into English.",
+     "extracted": "vie en année 20 : 10% et 3% dans\nles bras glofitamab en association et R-GemOx ; L'impact d'un horizon temporel à 15 ans montre une augmentation du RDCR de\n l'avis d'experts sollicités lors d'un comité scientifique. +19% (47 513 €/QALY).\nAnalyses de sensibilité : 15 ans (RDCR : +19%), 30 ans (RDCR :",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "2f8ea046db4555b3",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "untranslated",
+     "fields": [],
+     "note": "Heading 'En ce qui concerne l'impact budgétaire' left in French; the rest is faithfully translated.",
+     "extracted": "En ce qui concerne l'impact budgétaire\nAt the claimed price of € TTC per box of venetoclax, the budget impact on the French National Health Insurance (Assurance Maladie) expenditure of introducing venetoclax + azacitidine in patients with newly diagnosed acute myeloid leukaemia (AML) who are ineligi",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "c35fd872a5761686",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "untranslated",
+     "fields": [],
+     "note": "Output is the original French text verbatim; nothing was translated into English.",
+     "extracted": "Les nouvelles données disponibles ne sont pas susceptibles de modifier l'appréciation précédente de la Commission, qui considère que les spécialités PRADAXA 110 mg et 150 mg n'apportent pas d'amélioration du service médical rendu (ASMR V) dans la stratégie thérapeutique de prévention de l'accident v",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "6744cffc1dd35248",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "untranslated",
+     "fields": [],
+     "note": "Leading fragment 'tration du traitement.' left in French; the rest is accurate, figures intact.",
+     "extracted": "tration du traitement.\n• The willingness to pay corresponding to an 80% probability that vorasidenib combined with active surveillance is \"cost-effective\" compared with active surveillance alone is estimated at 423 000 €/QALY by the manufacturer's model.\n‒ Making vorasidenib available in the reimbur",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "2dee025bd1f7d5f8",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "addition",
+     "fields": [],
+     "note": "Output repeats the French source and adds a stray meta-comment before the otherwise correct English translation.",
+     "extracted": "Progrès thérapeutique mineur dans le traitement des tumeurs osseuses à cellules géantes non opérables ou pour lesquelles la résection chirurgicale est susceptible d’entraîner une morbidité sévère\n\nWait — I must output only the translation. The source is French; translate it.\n\nMinor therapeutic progr",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "b65164216fcfa210",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "omission",
+     "fields": [],
+     "note": "\"phase de\" dropped: \"durée de la phase de main-[tenance]\" rendered \"duration of the main-\"; numbers intact.",
+     "extracted": "Reduction of the duration of the main-\n* Extreme scenarios based on the bounds of the 95% confidence interval of the hazard tenance under midostaurine (18 cycles to 6 55 444 €/QALY (-27%)\ncycles)\noverall survival hazard ratio.\nImpact of a change in midostaurine price\nScenario (Reference analysis) IC",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "db9c6005a7250093",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "untranslated",
+     "fields": [],
+     "note": "The entire passage is left in French and only reformatted into table columns; no English translation is given.",
+     "extracted": "3. Complément B. Tableaux de synthèse\n3.1. Étude d'efficience : synthèse de l'analyse critique\nÉvaluation déposée par l'industriel | Analyse critique SEESP | Réserve\nObjectif | Évaluer l'efficience du tafamidis chez des patients présentant une ATTR-CM | L'efficience ne peut être évaluée chez les pat",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "717387151fda2c97",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "meaning",
+     "fields": [],
+     "note": "\"dominés par abiratérone\" rendered as \"dominated per abiraterone\"; should be \"dominated by\".",
+     "extracted": "ERLEADA + ADT and XTANDI ICER ZYTIGA (originator) + ERLEADA + ADT and\n+ ADT dominated by ZYTIGA ADT vs. docetaxel + ADT : XTANDI + ADT dominated\n(originator) + ADT 291 612 €/ QALY per abiraterone (gene-\nric) + ADT\nICER ICER ZYTIGA (originator) +\nADT vs. docetaxel + ADT :",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "9e82fe509f91e95c",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "omission",
+     "fields": [],
+     "note": "\"pertes de productivit\" rendered as \"productivity\"; the word \"losses\" is dropped.",
+     "extracted": "results are the efficacy of ocrelizumab, its price, the\nselected discount rate, the time horizon, the patient characteristics, the transition matrix\nand the treatment discontinuation threshold.\nIn the scenario analyses, the ICER may vary between -40% (186 199€/QALY) and + 5%\n(338 346€/QALY).\nOcreliz",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "7e29e20e867b7d32",
+     "type": null,
+     "page": null,
+     "verdict": "minor",
+     "why": "untranslated",
+     "fields": [],
+     "note": "Pharmaceutical form 'solution à diluer pour perfusion' left in French (concentrate for solution for infusion).",
+     "extracted": "The actual clinical benefit of SOLIRIS 300 mg, solution à diluer pour perfusion, is important in the treatment of patients with paroxysmal nocturnal haemoglobinuria (PNH).",
+     "check": null,
+     "shipped": null
+    },
+    {
+     "doc": "caea8597d83280f1",
+     "type": null,
+     "page": null,
+     "verdict": "major",
+     "why": "untranslated",
+     "fields": [],
+     "note": "Entire passage left in French; no English translation provided.",
+     "extracted": "par l'industriel. De plus, il est regrettable que la qualité de vie des patients n'ait pas été collectée de manière à permettre une estimation robuste des scores d'utilité.\n‒ Le traitement par YESCARTA a une probabilité de 80% d'être coût-efficace pour une disposition à payer de 228 000 €/QALY.\n‒ Au",
+     "check": null,
+     "shipped": null
+    }
+   ],
+   "missed": [
+    {
+     "doc": "2aa86cb0977ecdf0",
+     "type": "",
+     "page": null,
+     "what": "",
+     "value": null,
+     "quote": ""
+    },
+    {
+     "doc": "c4b19fe950cf4a99",
+     "type": "",
+     "page": null,
+     "what": "",
+     "value": null,
+     "quote": ""
+    },
+    {
+     "doc": "14f49530dde5a4e0",
+     "type": "",
+     "page": null,
+     "what": "",
+     "value": null,
+     "quote": ""
+    },
+    {
+     "doc": "14f49530dde5a4e0",
+     "type": "",
+     "page": null,
+     "what": "",
+     "value": null,
+     "quote": ""
+    },
+    {
+     "doc": "1cac1352dfb81ed0",
+     "type": "",
+     "page": null,
+     "what": "",
+     "value": null,
+     "quote": ""
+    }
+   ]
   }
  }
 }
