@@ -305,6 +305,62 @@ def main():
             if no in key and key[no][1] == "has_econ":
                 row[7].value = "Correct" if key[no][4] == "ok" else "Wrong"
         wb.save(R.HUMAN)
+        # text Excel cannot hold, a workbook left open, and openpyxl's exit hook
+        check("unsafe text cleaned", R._xml_safe("co\ufffeut\x02 x\x0b"), "co ut  x ")
+        check("long text cut", len(R._xml_safe("x" * 40000)) < 32767, True)
+        raw = R._load_json(R.raw_path(keys[0]))
+        raw["text"] = raw["text"].replace('"missed": [', '"missed": [{"type": "care_cost", "page": 1, '
+                                          '"what": "odd\\u0002", "value": null, "quote": "co\\ufffeut"}, ', 1)
+        R._write(R.raw_path(keys[0]), raw)
+        real_replace = R.os.replace
+
+        def locked(src, dst):
+            if dst == R.REPORT:
+                raise PermissionError(13, "in use")
+            return real_replace(src, dst)
+
+        R.os.replace = locked
+        try:
+            os.remove(R.SUMMARY)
+            R.report(R.PARTS)
+        finally:
+            R.os.replace = real_replace
+        check("summary written even when the workbook is open", os.path.exists(R.SUMMARY), True)
+        check("no half-written workbook left", os.path.exists("benchmark_review.tmp.xlsx"), False)
+        R.report(R.PARTS)
+        wb = openpyxl.load_workbook(R.REPORT)
+        quotes = [c.value for c in wb["Missed"]["H"] if c.value]
+        check("odd characters written safely", any(q == "co ut" for q in quotes), True)
+        from openpyxl.worksheet import _writer
+        stray = os.path.join(tmp, "stray.tmp")
+        open(stray, "w").close()
+        _writer.ALL_TEMP_FILES.append(stray)
+        R._quiet_openpyxl_exit()
+        check("openpyxl temp files cleared quietly", (os.path.exists(stray), list(_writer.ALL_TEMP_FILES)),
+              (False, []))
+
+        n_adj, kinds = R.write_adjudication_sheet(R.item_rows(R.load_reviews(R.PARTS)))
+        check("adjudication cases", dict(kinds), {"figures differ": 2, "not in hand coding": 2})
+        wb = openpyxl.load_workbook(R.ADJUDICATE)
+        adj_key = {row[0]: row for row in wb["key"].iter_rows(min_row=2, values_only=True)
+                   if row and isinstance(row[0], int)}
+        ws = wb["Adjudicate"]
+        for row in ws.iter_rows(min_row=2):
+            no = row[0].value
+            kind = adj_key[no][5]
+            what = str(row[5].value or "")
+            if kind == "figures differ" or "9999.5" in what:
+                row[8].value = "Hand coding right"          # the API is wrong
+            else:
+                row[8].value = "API right"
+        wb.save(R.ADJUDICATE)
+        summary = R.report(R.PARTS)
+        adj = summary["adjudication"]
+        check("HAS: API errors and those the reviewer caught", (adj["has_econ"]["api_errors"],
+                                                                adj["has_econ"]["errors_caught"]), (2, 1))
+        check("G-BA: API errors and those the reviewer caught", (adj["gba_costs"]["api_errors"],
+                                                                 adj["gba_costs"]["errors_caught"]), (1, 1))
+
         summary = R.report(R.PARTS)
         h = summary["human_check"]["has_econ"]
         near("human check: corrected accuracy", h["accuracy"], strata["has_econ"]["ok"] / (

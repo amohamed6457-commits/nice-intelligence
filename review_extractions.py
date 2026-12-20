@@ -32,6 +32,7 @@ twice: a part already reviewed is skipped. Everything is kept in review/.
 """
 
 import argparse
+import atexit
 import datetime as dt
 import glob
 import gzip
@@ -60,6 +61,8 @@ BATCH_STATE = os.path.join(OUT_DIR, "batch", "state.json")
 REPORT = "benchmark_review.xlsx"
 SUMMARY = "benchmark_review_summary.json"
 HUMAN = "benchmark_human_check.xlsx"
+ADJUDICATE = "benchmark_adjudication.xlsx"
+ADJ_CHOICES = ("API right", "Hand coding right", "Both right (different rows)", "Both wrong", "Can't tell")
 
 HAS_HAND = "has_econ_handcoded.json"
 GBA_HAND = "gba_costs_handcoded.json"
@@ -81,6 +84,71 @@ SKIP_FIELDS = {"appraisal_id", "check", "note", "notes", "resolution", "page", "
                "table"}
 
 say = E.say
+EXCEL_CELL = 32_000            # Excel holds at most 32,767 characters in a cell
+
+
+def _xml_safe(value):
+    """Text an Excel file can hold: no control characters, no PDFium hyphen
+    markers (U+FFFE), at most EXCEL_CELL characters."""
+    if isinstance(value, str):
+        value = E._UNSAFE.sub(" ", value)
+        return value if len(value) <= EXCEL_CELL else value[:EXCEL_CELL] + " …"
+    return value
+
+
+def _safe_frame(frame):
+    return frame.apply(lambda col: col.map(_xml_safe)) if len(frame) else frame
+
+
+def _quiet_openpyxl_exit():
+    """openpyxl removes its temporary files when Python exits; on Windows one
+    can still be held open (by an interrupted write, or by antivirus), and it
+    then prints a PermissionError that hides the real message. Remove them
+    here first, quietly."""
+    try:
+        from openpyxl.worksheet import _writer
+    except Exception:                       # noqa: BLE001
+        return
+    for path in list(getattr(_writer, "ALL_TEMP_FILES", [])):
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+    try:
+        _writer.ALL_TEMP_FILES.clear()
+    except Exception:                       # noqa: BLE001
+        pass
+
+
+def _guard_openpyxl_exit():
+    try:
+        from openpyxl.worksheet import _writer     # importing it registers openpyxl's exit hook
+    except Exception:                       # noqa: BLE001
+        return
+    if hasattr(_writer, "ALL_TEMP_FILES"):
+        atexit.register(_quiet_openpyxl_exit)      # registered later, so it runs first
+
+
+def _save_workbook(path, write):
+    """write(tmp_path) builds the workbook; it replaces path only when it is
+    complete. Returns True, or False with a plain reason printed."""
+    tmp = os.path.splitext(path)[0] + ".tmp.xlsx"
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+        return True
+    except PermissionError:
+        say(f"  {path} is open in Excel (or another program): close it and run the same "
+            "command again.")
+    except Exception as exc:                # noqa: BLE001
+        say(f"  {path} could not be written ({type(exc).__name__}: {str(exc)[:200]})")
+    try:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    except OSError:
+        pass
+    return False
 
 
 # ── the reviewer's instructions ─────────────────────────────────────────────
@@ -1076,6 +1144,9 @@ def _truth_has(rows):
     for e in unmatched:
         truth[id(e)] = "not in hand coding"
     gold_missed = Counter((g["appraisal_id"], g["type"]) for g, e, *_x in pairs if e is None)
+    gold_of = {id(e): g for g, e, *_x in pairs if e is not None}
+    for r in mine:
+        r["_gold"] = gold_of.get(id(r["_rec"]))
     return {id(r): truth.get(id(r["_rec"]), "not in hand coding") for r in mine}, mine, gold_missed
 
 
@@ -1102,6 +1173,9 @@ def _truth_gba(rows):
     for e in unmatched:
         truth[id(e)] = "not in hand coding"
     gold_missed = Counter((g["appraisal_id"], g["type"]) for g, e in pairs if e is None)
+    gold_of = {id(e): g for g, e in pairs if e is not None}
+    for r in mine:
+        r["_gold"] = gold_of.get(id(r["_rec"]))
     return {id(r): truth.get(id(r["_rec"]), "not in hand coding") for r in mine}, mine, gold_missed
 
 
@@ -1165,7 +1239,8 @@ def write_human_sheet(rows, per_ok=25, per_flag=15, seed=SEED, path=HUMAN):
     key_rows = []
     for n, (r, stratum) in enumerate(picked, 1):
         what, words, where, link = describe(r)
-        ws.append([n, LABEL[r["part"]], r["doc"], where, "open" if link else "", what, words, "", ""])
+        ws.append([_xml_safe(v) for v in (n, LABEL[r["part"]], r["doc"], where, "open" if link else "",
+                                          what, words, "", "")])
         if link:
             ws.cell(row=n + 1, column=5).hyperlink = link
             ws.cell(row=n + 1, column=5).font = Font(name="Arial", color="1F5FBF", underline="single")
@@ -1200,7 +1275,8 @@ def write_human_sheet(rows, per_ok=25, per_flag=15, seed=SEED, path=HUMAN):
     key.append([])
     key.append(["population", json.dumps(strata)])
     key.sheet_state = "hidden"
-    wb.save(path)
+    if not _save_workbook(path, wb.save):
+        raise SystemExit("The sheet was not written.")
     return len(picked), strata
 
 
@@ -1219,6 +1295,129 @@ def describe(r):
         return " · ".join(bits), rec.get("result", "") if isinstance(rec, dict) else "", \
             f"section {rec.get('section')}" if isinstance(rec, dict) else "", link
     return rec.get("english", ""), rec.get("source", ""), "", ""
+
+
+def _record_text(rec):
+    skip = {"appraisal_id", "check", "notes", "note", "quote", "table", "page", "type", "resolution",
+            "source", "_rec", "_gold"}
+    return " · ".join(f"{k}: {v}" for k, v in (rec or {}).items() if k not in skip and v not in (None, ""))
+
+
+def write_adjudication_sheet(rows, extra=10, seed=SEED, path=ADJUDICATE):
+    """The records the reviewer could be tested on against the hand coding:
+    every one whose figures differ from the hand-coded row it lines up with,
+    and a random few the hand coding has no row for. A person decides who is
+    right, which measures how often the reviewer catches a real error."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+    rnd = random.Random(seed)
+    cases = []
+    for part in ("has_econ", "gba_costs"):
+        if not any(r["part"] == part for r in rows):
+            continue
+        try:
+            truth, mine, _missed = (_truth_has if part == "has_econ" else _truth_gba)(rows)
+        except Exception as exc:              # noqa: BLE001
+            say(f"  {LABEL[part]}: hand coding not read ({type(exc).__name__}: {exc})")
+            continue
+        differ = [r for r in mine if truth[id(r)] == "figures differ"]
+        alone = [r for r in mine if truth[id(r)] == "not in hand coding"]
+        cases += [(r, "figures differ") for r in differ]
+        cases += [(r, "not in hand coding") for r in rnd.sample(alone, min(extra, len(alone)))]
+    if not cases:
+        raise SystemExit("No record to adjudicate: the hand-coded documents have not been reviewed.")
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Adjudicate"
+    ws.append(["No.", "Data", "Document", "Page", "Type", "What the API extracted", "The API's words",
+               "What your hand coding has", "Who is right?", "Your note"])
+    for cell in ws[1]:
+        cell.font = Font(name="Arial", bold=True)
+        cell.fill = PatternFill("solid", fgColor="E8EEF7")
+    key = []
+    for n, (r, kind) in enumerate(cases, 1):
+        rec, gold = r["rec"] or {}, r.get("_gold")
+        page = rec.get("page")
+        hand = _record_text(gold) + (f" (p. {gold.get('page')})" if gold and gold.get("page") else "") \
+            if gold else "(no hand-coded row lines up with it)"
+        ws.append([_xml_safe(v) for v in (n, LABEL[r["part"]], r["doc"], f"p. {page}" if page else "",
+                                          rec.get("type"), _record_text(rec), rec.get("quote") or "",
+                                          hand, "", "")])
+        if r["url"] and page:
+            ws.cell(row=n + 1, column=4).hyperlink = f"{r['url']}#page={page}"
+            ws.cell(row=n + 1, column=4).font = Font(name="Arial", color="1F5FBF", underline="single")
+        key.append([n, r["part"], r["key"], r["id"], r["verdict"], kind])
+    dv = DataValidation(type="list", formula1='"' + ",".join(ADJ_CHOICES).replace("'", "''") + '"',
+                        allow_blank=True)
+    ws.add_data_validation(dv)
+    dv.add(f"I2:I{len(cases) + 1}")
+    for col, width in zip("ABCDEFGHIJ", (6, 24, 12, 8, 14, 60, 50, 60, 22, 30)):
+        ws.column_dimensions[col].width = width
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    for cell in ws["I"][1:]:
+        cell.fill = PatternFill("solid", fgColor="FFF2CC")
+    ws.freeze_panes = "A2"
+    how = wb.create_sheet("How to decide")
+    for line in ("Each row is a record the API extracted from one of your hand-coded documents, beside the "
+                 "hand-coded row it was lined up with (or none). Open the page with the link.",
+                 "API right: the API's figures and labels are what the page says. Hand coding right: the API "
+                 "is wrong. Both right (different rows): they describe different rows or comparisons, both "
+                 "printed. Both wrong. Can't tell.",
+                 "Save under the same name, then run python review_extractions.py --report."):
+        how.append([line])
+    how.column_dimensions["A"].width = 120
+    ks = wb.create_sheet("key")
+    ks.append(["No.", "part", "key", "id", "reviewer", "kind"])
+    for row in key:
+        ks.append(row)
+    ks.sheet_state = "hidden"
+    if not _save_workbook(path, wb.save):
+        raise SystemExit("The sheet was not written.")
+    return len(cases), Counter(kind for _r, kind in cases)
+
+
+def read_adjudication(path=ADJUDICATE):
+    """{part: {"api_wrong": [reviewer flagged?...], "api_right": [reviewer passed?...],
+    "hand_wrong": n, "answered": n}} from the filled sheet, or None."""
+    if not os.path.exists(path):
+        return None
+    from openpyxl import load_workbook
+    wb = load_workbook(path, data_only=True)
+    if "key" not in wb.sheetnames:
+        return None
+    key = {row[0]: row for row in wb["key"].iter_rows(min_row=2, values_only=True)
+           if row and isinstance(row[0], int)}
+    out = {}
+    for row in wb["Adjudicate"].iter_rows(min_row=2, values_only=True):
+        if not row or not isinstance(row[0], int) or row[0] not in key:
+            continue
+        answer = str(row[8] or "").strip()
+        if answer not in ADJ_CHOICES or answer == "Can't tell":
+            continue
+        _n, part, _k, _id, reviewer, kind = key[row[0]]
+        slot = out.setdefault(part, {"api_wrong": [], "api_right": [], "hand_wrong": 0, "answered": 0,
+                                     "answers": Counter()})
+        slot["answered"] += 1
+        slot["answers"][answer] += 1
+        flagged = reviewer in ("wrong", "unclear")
+        if answer in ("Hand coding right", "Both wrong"):
+            slot["api_wrong"].append(flagged)
+        else:
+            slot["api_right"].append(not flagged)
+            if answer == "API right" and kind == "figures differ":
+                slot["hand_wrong"] += 1
+    for slot in out.values():
+        caught, wrong = sum(slot["api_wrong"]), len(slot["api_wrong"])
+        passed, right = sum(slot["api_right"]), len(slot["api_right"])
+        slot["reviewer_caught"] = wilson(caught, wrong) if wrong else (None, None, None)
+        slot["reviewer_passed"] = wilson(passed, right) if right else (None, None, None)
+        slot["api_errors"], slot["errors_caught"] = wrong, caught
+        slot["answers"] = dict(slot["answers"])
+        del slot["api_wrong"], slot["api_right"]
+    return out
 
 
 def read_human_sheet(path=HUMAN):
@@ -1307,11 +1506,15 @@ def report(parts):
     human = read_human_sheet()
     if human:
         summary["human_check"] = {p: human_estimate(v) for p, v in human.items()}
-    write_report(rows, missed, summary, bad_numbers)
-    with open(SUMMARY, "w", encoding="utf-8") as f:
+    adjudicated = read_adjudication()
+    if adjudicated:
+        summary["adjudication"] = adjudicated
+    with open(SUMMARY, "w", encoding="utf-8") as f:       # first: it is what the report needs
         json.dump(summary, f, ensure_ascii=False, indent=1, default=str)
     print_summary(summary)
-    say(f"\n-> {REPORT} (every item graded) and {SUMMARY} (the numbers for the report; commit it).")
+    say(f"\n-> {SUMMARY} (the numbers for the report; commit it)")
+    if _save_workbook(REPORT, lambda path: write_report(rows, missed, summary, bad_numbers, path)):
+        say(f"-> {REPORT} (every item graded)")
     return summary
 
 
@@ -1357,6 +1560,11 @@ def print_summary(summary):
                     f"flagged {_pct(c['wrong_when_figures_differ'])} of those whose figures differ "
                     f"(n={c['n_differs']}); it found {c['omissions_flagged']} of the "
                     f"{c['omissions_hand']} omissions the hand coder found")
+                if c.get("omissions_share") is not None and c["omissions_share"] < 0.5:
+                    say("  so completeness above is an upper bound: the reviewer lists fewer than half "
+                        "of the omissions a hand coder finds")
+                if c.get("n_differs"):
+                    say("  who is right where the figures differ: run --adjudication-sheet")
         elif part == "has_endpoints":
             say(f"  {s['ok']:,} of {s['graded']:,} graded endpoints correct = {_pct(s['accuracy'])}; "
                 f"completeness {_pct(s['completeness'])}; {s['empty_sections_with_misses']} of "
@@ -1365,6 +1573,10 @@ def print_summary(summary):
             say(f"  {s['ok'] + s['minor']:,} of {s['ok'] + s['minor'] + s['major']:,} translations "
                 f"without a major error = {_pct(s['no_major'])}; numbers kept in "
                 f"{_pct(s['numbers_share'])} of {s['numbers_checked']:,}")
+    for part, a in (summary.get("adjudication") or {}).items():
+        say(f"\nYour adjudication, {LABEL[part]}: {a['answered']} decided; the API was wrong in "
+            f"{a['api_errors']} and the reviewer caught {a['errors_caught']} of them; your hand coding "
+            f"was wrong in {a['hand_wrong']}")
     for part, h in (summary.get("human_check") or {}).items():
         if h:
             say(f"\nYour check, {LABEL[part]}: corrected accuracy {_pct(h['accuracy'])} "
@@ -1373,7 +1585,7 @@ def print_summary(summary):
                 f"{h['checked_flagged']} flagged items correct after all")
 
 
-def write_report(rows, missed, summary, bad_numbers):
+def write_report(rows, missed, summary, bad_numbers, path=REPORT):
     import pandas as pd
     from openpyxl.styles import Font, PatternFill
 
@@ -1453,15 +1665,13 @@ def write_report(rows, missed, summary, bad_numbers):
                          "Accuracy": s["no_major"], "95% CI (documents) low": s["low"],
                          "95% CI (documents) high": s["high"], "Unclear": None, "Missed": None,
                          "Completeness": None})
-    with pd.ExcelWriter(REPORT, engine="openpyxl") as xw:
-        pd.DataFrame(head).to_excel(xw, sheet_name="Summary", index=False)
-        pd.DataFrame(tables).to_excel(xw, sheet_name="By type", index=False)
-        pd.DataFrame(cal).to_excel(xw, sheet_name="Calibration", index=False)
-        pd.DataFrame(checks).to_excel(xw, sheet_name="Page check vs review", index=False)
-        errors.to_excel(xw, sheet_name="Flagged", index=False)
-        miss.to_excel(xw, sheet_name="Missed", index=False)
-        pd.DataFrame(bad_numbers).to_excel(xw, sheet_name="Translation numbers", index=False)
-        frame.to_excel(xw, sheet_name="Every item", index=False)
+    with pd.ExcelWriter(path, engine="openpyxl") as xw:
+        for name, table in (("Summary", pd.DataFrame(head)), ("By type", pd.DataFrame(tables)),
+                            ("Calibration", pd.DataFrame(cal)),
+                            ("Page check vs review", pd.DataFrame(checks)), ("Flagged", errors),
+                            ("Missed", miss), ("Translation numbers", pd.DataFrame(bad_numbers)),
+                            ("Every item", frame)):
+            _safe_frame(table).to_excel(xw, sheet_name=name, index=False)
         pd.DataFrame({"About": [
             f"Each item extracted with the Claude API was re-read against its source by {summary['model']}, "
             "which graded it ok, wrong or unclear and listed what the source held that nothing covered.",
@@ -1493,6 +1703,7 @@ def write_report(rows, missed, summary, bad_numbers):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _guard_openpyxl_exit()
     ap = argparse.ArgumentParser(description="Independent review of the extracted data.")
     ap.add_argument("--only", help="comma-separated parts: " + ", ".join(PARTS))
     ap.add_argument("--model", default=MODEL)
@@ -1501,6 +1712,8 @@ def main():
     ap.add_argument("--pilot", type=int, help="send only this many requests per part (a trial)")
     ap.add_argument("--report", action="store_true")
     ap.add_argument("--human-sheet", action="store_true")
+    ap.add_argument("--adjudication-sheet", action="store_true",
+                    help="the records where the review can be tested against your hand coding")
     ap.add_argument("--per-ok", type=int, default=25, help="human sheet: items the reviewer passed, per part")
     ap.add_argument("--per-flag", type=int, default=15, help="human sheet: items it flagged, per part")
     args = ap.parse_args()
@@ -1510,6 +1723,18 @@ def main():
         raise SystemExit(f"Unknown part(s): {', '.join(unknown)}. Choose from {', '.join(PARTS)}.")
     if args.dry_run:
         dry_run(parts, args.model, args.pilot)
+        return
+    if args.adjudication_sheet:
+        reviews = load_reviews(parts)
+        if not reviews:
+            raise SystemExit("No review has been saved yet.")
+        if os.path.exists(ADJUDICATE):
+            raise SystemExit(f"{ADJUDICATE} exists already: it may hold your answers. Rename it to make "
+                             "a new one.")
+        n, kinds = write_adjudication_sheet(item_rows(reviews))
+        say(f"{n} records to decide ({kinds.get('figures differ', 0)} whose figures differ from your hand "
+            f"coding, {kinds.get('not in hand coding', 0)} with no hand-coded row) -> {ADJUDICATE}. Fill in "
+            "'Who is right?', save, then run --report.")
         return
     if args.human_sheet:
         reviews = load_reviews(parts)

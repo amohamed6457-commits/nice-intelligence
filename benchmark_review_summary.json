@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-19T21:35:51",
+ "generated": "2026-12-20T19:40:06",
  "model": "claude-opus-5-5",
  "reviews": 2395,
  "unreadable": 0,
@@ -2321,6 +2321,28 @@
      "quote": ""
     }
    ]
+  }
+ },
+ "human_check": {
+  "has_econ": {
+   "accuracy": 0.9557905473827628,
+   "low": 0.8759975696426271,
+   "high": 0.9982748145011323,
+   "checked_ok": 25,
+   "confirmed_ok": 24,
+   "checked_flagged": 14,
+   "flagged_correct_after_all": 11,
+   "share_passed": 0.9758474030158526
+  },
+  "gba_costs": {
+   "accuracy": 0.9992032895053444,
+   "low": 0.9976098685160332,
+   "high": 1.0,
+   "checked_ok": 24,
+   "confirmed_ok": 24,
+   "checked_flagged": 14,
+   "flagged_correct_after_all": 13,
+   "share_passed": 0.9888460530748213
   }
  }
 }
