@@ -6,7 +6,7 @@ import streamlit as st
 
 # The app's features live in the app3_features folder, each file moved out of
 # this file unchanged:
-#   app3_features/shared/        used by every page
+#   app3_features/shared_helpers/ used by every page
 #     hta_companions.py    the optional companion modules app3 loads, each
 #                          with the stand-in it falls back to when missing
 #     hta_data.py          reading the workbook and its sheets, the cached
@@ -37,7 +37,7 @@ import streamlit as st
 import os
 import sys
 _FEATURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app3_features")
-for _folder in ("shared", "nice", "gba_has_pages", "pico", "screen_a_list"):
+for _folder in ("shared_helpers", "nice", "gba_has_pages", "pico", "screen_a_list"):
     _folder = os.path.join(_FEATURES, _folder)
     if _folder not in sys.path:
         sys.path.append(_folder)
