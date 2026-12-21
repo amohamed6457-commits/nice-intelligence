@@ -1,0 +1,86 @@
+{
+ "published": "2026-12-21T21:01:18+00:00",
+ "snapshot": "2026-11-07",
+ "agencies": [
+  "G-BA",
+  "HAS"
+ ],
+ "records": 13762,
+ "coverage": [
+  {
+   "agency": "G-BA",
+   "rows": 1392,
+   "guidance_ids": 1392,
+   "detailed_rows": 896
+  },
+  {
+   "agency": "HAS",
+   "rows": 12370,
+   "guidance_ids": 12370,
+   "detailed_rows": 169
+  }
+ ],
+ "has_econ_sync": {
+  "synced": "2026-12-21T20:43:52",
+  "files": {
+   "hand": "2026-12-16",
+   "api": "2026-12-18"
+  },
+  "opinions": 169,
+  "hand": 30,
+  "added": [
+   "CT-13429",
+   "CT-13594",
+   "CT-14598",
+   "CT-14655",
+   "CT-14777",
+   "CT-15085",
+   "CT-15634",
+   "CT-15738",
+   "CT-16172",
+   "CT-16771",
+   "CT-17990",
+   "CT-18608",
+   "CT-18779",
+   "CT-18984",
+   "CT-19121",
+   "CT-19358",
+   "CT-19605",
+   "CT-19617",
+   "CT-20349",
+   "CT-20363",
+   "CT-20800",
+   "CT-20916",
+   "CT-21008",
+   "CT-21090",
+   "CT-21250",
+   "CT-21284",
+   "CT-21293",
+   "CT-21667",
+   "HAS-p_3324073"
+  ],
+  "withdrawn": [
+   "CT-13899"
+  ],
+  "records": {
+   "opinion": 169,
+   "icer": 216,
+   "model_result": 1581,
+   "pack_price": 1114,
+   "annual_cost": 295,
+   "care_cost": 4998,
+   "treatment_input": 1327,
+   "pricing_review": 3029,
+   "scenario": 5994,
+   "dispensing_fee": 100,
+   "cost_by_arm": 1264,
+   "cost_range": 1233,
+   "probability": 390,
+   "budget_impact": 2183,
+   "review": 152
+  },
+  "skipped": []
+ },
+ "files": 188,
+ "bytes": 16919956
+}

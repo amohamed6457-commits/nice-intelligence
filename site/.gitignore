@@ -1,0 +1,6 @@
+# Left behind by an interrupted publish_site.py run
+public-*/
+public.old/
+# Local test runs with wrangler
+.wrangler/
+node_modules/
