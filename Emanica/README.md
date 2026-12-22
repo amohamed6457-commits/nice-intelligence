@@ -1,0 +1,141 @@
+# Emanica Access database
+
+## In the nice-intelligence repo
+
+Emanica replaces the Streamlit app in two parts:
+
+| Folder | What it is | Who sees it |
+| --- | --- | --- |
+| `emanica/` | The database manager (edit records, change history, SQL queries, backups) and the local Explorer, run with `run.py` | You, on your computer |
+| `site/` | The public Explorer: static files in `site/public`, plus the sign-in functions in `site/functions`, deployed by Cloudflare Pages | Anyone with the link, after signing in |
+
+**The database stays out of the repo and out of OneDrive.** `emanica.db` is 163 MB (over GitHub's 100 MB limit), holds the locked NICE rows, and a synced folder can corrupt an open SQLite file. Keep `emanica.db` and `clinical.sqlite` together in `C:\Users\<you>\Emanica-data`. The launchers use that folder when it exists; `.gitignore` keeps database files out of git either way.
+
+Everyday commands, run from the repo folder (on Windows `py -3`; elsewhere `python3`):
+
+```powershell
+emanica\Start-Windows.bat                     # open the manager and local Explorer
+py -3 emanica\tools\sync_has_econ.py --db "$HOME\Emanica-data\emanica.db" --out "$HOME\Emanica-data\emanica-synced.db"
+py -3 emanica\tools\publish_site.py           # rebuild site\public from the database
+py -3 emanica\tools\build_vocabulary.py       # after changing app3_features\shared_helpers\hta_search_terms.py
+```
+
+- **`sync_has_econ.py`** brings the HAS CEESP economics in the database up to date with `has_econ_handcoded.json` and `has_econ_platform.json.gz`, using the Streamlit panel's rules: hand-coded opinions first, confirmed records in the tables, unconfirmed ones under review, repeats shown once. It writes a new file and never touches the working database. Stop the server, rename the old file (keep it as a backup) and rename the new one to `emanica.db`. If you have edited HAS economic records in the manager, it lists them and stops unless you pass `--force`.
+- **`publish_site.py`** writes the public Explorer: the Explorer's page, scripts and styles, marked as the static public version, and the G-BA and HAS data snapshot. NICE and the database manager stay out. It refuses to publish if the catalogue holds anything but G-BA and HAS, or if the data links to IQWiG or NICE. Commit `site/public` and push; Cloudflare Pages deploys it. See `site/README.md`.
+- **`build_vocabulary.py`** copies the Streamlit app's condition vocabulary (English, German and French wording for 93 conditions) into `web/vocabulary.js`, so an English search finds the French and German records.
+- `tools/connect_streamlit.py` predates the split of `app3.py` and no longer applies to it.
+
+The public Explorer differs from the local one in four ways: it asks visitors who they are before opening (`web/gate.js`, the counterpart of `visitor_gate.py`); it reads record details from the published snapshot instead of the database; it names the signed-in visitor rather than your workspace; and it has no link to the database manager.
+
+### English
+
+Each G-BA and HAS record has an Original | English switch, one setting per agency, remembered in the browser, like the language switches in the Streamlit sidebar. The English comes from `translations.json` at the repo root (set `EMANICA_TRANSLATIONS` to use another file); `publish_site.py` writes it beside each record part as `data/en<n>.bin`, so a visitor downloads it only after switching to English. The original stays the record: exports, list-screening reports and page links use it, the record's folds keep the original wording, and quotes shown in English are labelled as machine translation.
+
+`explorer.reliable()` keeps a translation off screen when it is the original handed back, still German or French, contains the model's own remarks, is in another script, or is far shorter or longer than its source; that text then shows in the original. `explorer.STOCK` covers stock wording under 40 characters, which `translate_passages.py` never sends for translation.
+
+### PICO screening
+
+The PICO screening page takes a question in your own words ("EGFR-mutated NSCLC, first line, vs platinum-based chemotherapy", in English, German or French) and runs it through four steps in `web/pico.js`:
+
+1. **Read and expand.** The question is split into condition, broader condition, biomarker, line of therapy or prior treatment, stage, population, intervention and comparator. Conditions come from the Streamlit vocabulary (`conditionGroups` in `web/vocabulary.js`, written by `tools/build_vocabulary.py`) with their German and French wording; the other parts from the lists at the top of `pico.js`. Biomarkers ruled out in a record ('ohne EGFR-Mutation') do not count.
+2. **Rank on two tracks.** Keywords (BM25 over every word of the record, its English translation and its G-BA subgroups) and concepts (each part of the question counted once, weighted by rarity), merged by reciprocal rank fusion with k = 60. Comparators and subgroups come from `data/pico.bin` (`explorer.pico_index`, written by `publish_site.py`).
+3. **Match levels.** Exact PICO match (every part named), partial match (condition and biomarker; the comparator or line differs) and broader disease precedent. When nothing matches exactly, the banner says so and shows what is nearest; an unknown medicine or condition is relaxed in the same way. Nothing is hidden: the level filter only narrows the view.
+4. **Reasons.** Each record gets one line saying what matched and what differed ("Matches NSCLC + EGFR + first line; comparator was docetaxel rather than platinum-based chemotherapy"). The workbook export carries the level and reason.
+
+On the public site Claude can also read the question and check the top 30 (see `site/README.md`); the local Explorer uses the rules alone.
+
+## The package as delivered
+
+Open **START-HERE.txt** for the desktop launchers. The working file is `emanica.db`. The local database manager, local Explorer, SQL examples and backup command all use that file. The spreadsheet is no longer required at runtime.
+
+## What was migrated
+
+The supplied workbook is dated 7 November 2026. Its 15 sheets contributed 129,153 rows. This includes 15,204 appraisal rows, 41,890 document references, 15,731 German treatment cost rows, 17,214 HAS ratings and tables for prices, economic findings, passages, tags, coverage and other supporting information.
+
+| Agency | Appraisal rows | Distinct IDs | Detailed economics |
+| --- | ---: | ---: | ---: |
+| NICE | 1,442 | 1,154 | 0 |
+| G-BA | 1,392 | 1,392 | 896 |
+| HAS | 12,370 | 12,370 | 141 |
+| Total | 15,204 | 14,916 | 1,037 |
+
+The existing Emanica Explorer also supplied 42,327 structured economic rows, including their headers, sources and review lines. The detailed tables retain the Explorer's selection of hand-coded and extracted data. Some overlap with the more general cost and evidence extracts. Do not add observations from different tables together without checking their meaning. A record in a review table requires review.
+
+The database manager lets the owner maintain all three agencies. The local Explorer keeps the previous restriction on NICE. This package does not send appraisal data to an AI service. The public source links open external sites in your browser. The database contains links, page references and extracted text. It is not an archive of every original PDF.
+
+## Daily maintenance
+
+Use Appraisals to search by name, ID or indication. Narrow the results by agency, decision year and availability of detailed economics. Exact IDs take precedence over word matches. Ordinary words match prefixes across the indexed fields. Tables lets you search source titles, evidence passages, price records or individual cost tables. Some fields are in the originating language. Use the local Explorer for its English shortcuts, comparison tools, summaries, economic charts and screening.
+
+Click a record and select the linked table for its supporting evidence. Use Edit to change fields. Record the source document and page in the reason. Add records from the relevant table. Create the parent appraisal first. A new pack link also requires an existing public price ID. To add a detailed economic assessment, create its HAS economic opinion or G-BA cost record header first. A new G-BA cost source should carry the resolution date used by its cost lines.
+
+Stable keys are locked after insertion. A blank field means a missing value. Keep reported zeroes, price dates and published values intact. Store restrictions or redactions in the available status and note fields. The editor preserves reported figures and flags a reversed interval for review. A concurrent update to the same row is rejected until you reopen it. Change history records the before and after values for edits, a separate entry for additions and the reason given. To correct an edit, reopen the record and use its prior value with a fresh explanation.
+
+Each table stores its own observations. Updating a reported pack price does not rewrite a historical model price, a separate published ICER, a source quote, an imported overview field or an editorial summary. Review related rows where appropriate. The database tracks these as separate data. The original Coverage, Enrichment log, import counts and snapshot dates describe the import. Use the live dashboard or the coverage_by_agency view for current totals.
+
+## Querying and backup
+
+The SQL queries tab runs a single read-only SELECT or WITH statement. Results display up to 500 rows, 3,000 characters per cell and a total size bound. Large queries time out. The supplied examples are also in queries.sql. A local SQLite client with FTS5 can open the same file for larger analyses. Enable foreign keys on every external connection. Normal additions and edits should go through the local manager. External changes may need a page refresh.
+
+Use **Backups** to create a dated, checked copy. Store another copy on a separate protected drive. To restore, stop the server and all other database clients, preserve the current folder and then copy an intact backup into a fresh application folder as `emanica.db`. Run the launcher again. Never extract a fresh package over your working database.
+
+The server listens only on the computer's loopback interface. It is intended for one trusted local user. Keep the working copy on a private local disk and avoid synchronising an open file. The database and backups are ordinary unencrypted SQLite files. Do not expose this local manager as a public server. Use a managed multi-user service if several people need simultaneous remote editing.
+
+## Data structure
+
+- `appraisal_refs` holds one ID per agency decision. `appraisals.row_id` distinguishes the individual drug and indication rows. The original sheet row is retained separately in `source_row`. Documents link once to the decision ID. Count documents before joining to multiple NICE rows.
+- `search_catalog` unifies the identifying fields, decision, document count and economic coverage. `nice_appraisals`, `has_appraisals` and `gba_appraisals` keep the agency-specific columns.
+- `has_public_prices` joins through `has_price_links`. Use `pack_prices` for the join, keeping the price date and timing alongside the amount.
+- `ceesp_results` keeps model analyses and use labels with the opinion URL. `german_annual_costs` contains component rows as well as totals. Filter on the arm, resolution, population, period and line type before comparing.
+- `import_log`, `section_map`, `metadata`, `import_issues` and `changes` describe provenance and corrections. See DATA-MAP.md for the table inventory.
+
+The 154 cached Excel errors in the HAS Open_source column affect hyperlink labels. All 154 have underlying HTTPS URL values. Links use those fields. The migration checks their presence, not current website availability. Original formulas used for labels are represented by their cached values. Workbook formatting is not part of the database. The source record for D-256 carries two dates, which the database retains in one field. The manager's year filter matches either year. The Explorer keeps its existing first-date convention.
+
+## Optional Streamlit integration
+
+The included Explorer works without the old repository. To use the same database with your existing local Streamlit copy, place the extracted Emanica folder beside the nice-intelligence folder and run this from inside Emanica. On Windows, replace python3 with py -3.
+
+```sh
+python3 tools/connect_streamlit.py ../nice-intelligence/app3.py
+cd ../nice-intelligence
+python3 -m streamlit run app3_sqlite.py
+```
+
+The helper creates a separate entry point. It refuses to overwrite files and leaves the original app3.py alone. It expects the loading section in the inspected revision db94f00117674d67db1c10ae16c368e4461f3c69. The repository's existing dependencies, access controls and supplemental endpoint and panel files still apply. The adapter serves the 15 workbook datasets using SQLite. Independent JSON and Parquet specialist modules in the original Streamlit repository remain separate. Use the included local Explorer to see edits to the detailed economic tables directly. Set EMANICA_DB to an absolute path only if the database is moved. The original repository and hosted website have not been modified.
+
+## Validation and optional deployment data
+
+Run `python3 tools/check.py` on the delivered snapshot for local smoke tests. It creates a temporary database copy to test edits and needs roughly 170 MB of additional free space. It runs well-known fixture queries, so edited records can change expected results. All 15 sheets were checked against SQL readback by row, including the original row position, values and header mapping. The economic tables were compared against the existing Explorer. This checks migration fidelity, not the correctness of every agency extraction.
+
+For a future refresh of the existing private Explorer, `python3 tools/build_snapshot.py ../private-data` writes a new data directory compatible with its static frontend. It excludes NICE. Review the generated information and source text before replacing the private deployment's data directory. The command never uploads data or changes the live site.
+
+The one-time migration script is included for reproducibility. It needs openpyxl and the original private Explorer's economic index. It writes to a new database only. Do not rerun it for ongoing edits.
+
+```sh
+python3 tools/migrate.py SOURCE.xlsx ORIGINAL_INDEX_DIR NEW.db --asof 2026-11-07
+```
+## Full appraisal pages and Search explorer
+
+Open Appraisals and double-click a row, or select Full page. For a worked example open CT-21546. Select a model to update the comparison, or select a German resolution, patient group, period and regimen. The comparison shows incremental costs, QALYs and life years alongside the treatment arms. It labels calculated differences and keeps ICERs as pair-level results. The endpoint section includes original-language findings and links. Table extraction and language matching can miss or misalign results. Check original documents before reuse.
+
+Search explorer matches all filled fields. Leave them empty to start from the full three-year window ending on the snapshot date. Indication and population searches recognise selected English, German and French synonyms. Select a metric to see the contributing appraisals. Return to the list to inspect other cases or select records for Compare.
+
+- HAS includes explicitly favourable reimbursement decisions only. A favourable reimbursement opinion does not imply that CEESP accepted the economic model. The retention filter is on by default. Turn it off to include unconfirmed extracted conclusions. Explicitly negative or invalidated cost-utility conclusions identified in the indexed notes stay outside the figures. Select Economic exclusions to investigate.
+- G-BA counts established added benefit, including non-quantifiable and unspecified extent. Mixed decisions are in Other. The cost and endpoint counts describe evidence coverage. No German ICER or QALY is inferred from costs.
+- ITC flags count appraisals that mention an indirect comparison. A mention may describe a limitation, rejection or method considered. Method counts overlap. A missing excerpt does not establish absence.
+- Each metric uses a single unambiguous value per appraisal. The displayed ranges are historical observations. They do not define a committee rule or predict a future decision. The matching rules and coverage limitations are available under How matching and counts work.
+
+### Files and upgrades
+
+This release keeps the primary database schema unchanged. Preserve your working emanica.db if you have already made edits. Stop the old server, back it up, extract this release into a new folder, and replace only the fresh copy of emanica.db in the new folder with your prior working file. Keep clinical.sqlite from this release alongside it. Restart the new server. Refresh Explorer after changing the data.
+
+The read-only clinical.sqlite supplement stores historical extracts from the project's G-BA and HAS endpoint files and method passage cache. The local server recalculates the other method mentions, comparator links, agency decisions, CEESP context and economics using emanica.db. The supplementary extraction snapshot is independent of manual corrections to the main database. Archive clinical.sqlite separately when moving to another device. SQL review can query clinical.endpoints and clinical.method_mentions. The latter contains only method extracts from the supplementary cache. German tables are preserved as JSON in payload. The full wording and field availability differ by document. The clinical index contains no NICE data.
+
+Try the following local SQL query.
+
+```sql
+SELECT appraisal_id, document_page, endpoint, study, comparator, result
+FROM clinical.endpoints
+WHERE appraisal_id = 'CT-19944'
+ORDER BY row_id
+```

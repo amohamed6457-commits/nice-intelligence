@@ -205,8 +205,15 @@ async function drawDetail(){
   const [d,data]=await Promise.all([detail(r),summaryTab?facts.lookup(r).catch(()=>{failed=true;return null}):null]);
   if(token!==detailVersion||!el.isConnected||selected!==r.id)return;
   const warn=d.warning?`<div class="warning">${esc(d.warning)}</div>`:'';
-  $('.detailbody',el).innerHTML=warn+(summaryTab?facts.body(r,d,data,failed):({Clinical:clinical,Economics:economics,Sources:sources}[section])(r,d));
+  $('.detailbody',el).innerHTML=warn+langBar(r,d)+(summaryTab?facts.body(r,d,data,failed):({Clinical:clinical,Economics:economics,Sources:sources}[section])(r,d));
  }catch(e){if(token===detailVersion&&el.isConnected){console.error(e);$('.detailbody',el).innerHTML=failure('retrydetail')}}
+}
+function langBar(r,d){
+ // Original or English for this agency's records, with what the English is.
+ if(!r.en)return '';
+ const on=inEnglish(r),lang=sourceLanguage(r);
+ const note=!on?'Show '+esc(r.agency)+' records in English, a machine translation for reading.':d&&d._english?'Machine translation for reading. The '+lang+' original is the record: quotes, exports and page links use it.':'No reliable English for this record yet, so it stays in the original.';
+ return `<div class="langbar"><span class="langicon">${ico('Languages',17)}</span><div class="langseg" role="group" aria-label="${esc(r.agency)} records: original or English"><button type="button" data-act="lang" data-val="${esc(r.agency)}|Original" aria-pressed="${!on}">${lang}</button><button type="button" data-act="lang" data-val="${esc(r.agency)}|English" aria-pressed="${on}">English</button></div><small>${note}</small></div>`;
 }
 function failure(action){return `<div class="empty"><h3>This record could not be loaded.</h3>${btn(action,'RotateCcw','Try again')}</div>`}
 function excerpt(text,limit=260){
@@ -229,7 +236,7 @@ function overview(r,d){
  ${field('Comparator',comparator(r,d),'',185)}
  ${field(r.de?'Decision summary':'Committee findings',verdict(r,d),ref,220)}
  ${r.groups?`<button class="subjump" data-act="section" data-val="Clinical">${ico('Users',18)}View ${r.groups} patient subgroup${r.groups>1?'s':''}${ico('ChevronRight',16)}</button>`:''}
- ${folded('Record details',field('Procedure',d.assessment_type)+field('Manufacturer',d.manufacturer)+field('Published',r.publication&&fmtDate(r.publication))+field('Original indication',d.indication)+field('Original substance field',d.generic_name)+field('Decision as recorded',d.decision_simple)+field('Source note',d.data_quality_note))}
+ ${folded('Record details',field('Procedure',d.assessment_type)+field('Manufacturer',d.manufacturer)+field('Published',r.publication&&fmtDate(r.publication))+field('Original indication',(d._original||d).indication)+field('Original substance field',d.generic_name)+field('Decision as recorded',d.decision_simple)+field('Source note',d.data_quality_note))}
  `;
 }
 
@@ -242,11 +249,11 @@ function clinical(r,d){
   ${pg?pageLink(pg[3],pg[1],'Resolution · p. '+pg[1]):''}
   ${groups.length?groups.map((s,i)=>{
    const titles={mortality:'Mortality',morbidity:'Morbidity',quality_of_life:'Quality of life',adverse_events:'Adverse events'};
-   const title=deGroup[s.subgroup_id]||'Subgroup '+(i+1)+' · '+(s.benefit_extent||s.subgroup_id);
+   const title=deGroup[s.subgroup_id]||'Subgroup '+(i+1)+' · '+(s.benefit_extent||s.subgroup_id),o=s._original||s;
    return folded(esc(title),field('Patient subgroup',s.patient_subgroup)+field('Added benefit',s.benefit_extent)+field('Certainty',s.certainty_raw)+field('Comparator',s.benefit_comparator||s.comparator_therapy)+
     (s.benefit_comparator&&s.comparator_therapy?field('Specified comparator therapy',s.comparator_therapy):'')+
     Object.entries(titles).map(([k,l])=>field(l,translateFinding[s[k]]||s[k])).join('')+
-    folded('Original wording',field('Conclusion',s.benefit_conclusion)+Object.entries(titles).map(([k,l])=>field(l,s[k])).join('')),i===0);
+    folded('Original wording',(s._original?field('Patient subgroup',o.patient_subgroup)+field('Comparator',o.benefit_comparator||o.comparator_therapy)+(o.benefit_comparator&&o.comparator_therapy?field('Specified comparator therapy',o.comparator_therapy):''):'')+field('Conclusion',o.benefit_conclusion)+Object.entries(titles).map(([k,l])=>field(l,o[k])).join('')),i===0);
   }).join(''):info('No structured subgroup findings are available for this record. Check the source documents.')}
   ${field('Committee reasoning',d.decision_reasoning,'',320)}`;
  }
@@ -438,6 +445,12 @@ const commands={
  unfilter:(v,el)=>{const k=el.dataset.key;if(k==='years'){filter.from='';filter.to=''}else filter[k]=filter[k].filter(x=>x!==v);main(true)},
  page:v=>{page=+v;selected='';section='Overview';calc();renderTable();window.scrollTo({top:Math.max(0,$('#results').getBoundingClientRect().top+window.scrollY-83),behavior:'auto'})},
  select:selectRecord,expand:openTray,closedetail:exitPanel,closetray:exitPanel,retrydetail:drawDetail,
+ lang:v=>{
+  const [agency,value]=String(v).split('|');setLanguage(agency,value);
+  if(value==='English')loadEnglishSummaries().then(()=>{if(view==='precedents')main()});
+  if(view==='explore'){if(selected)drawDetail()}else main();
+  toast(agency+' records in '+(value==='English'?'English (machine translation)':'the original '+(agency==='G-BA'?'German':'French')));
+ },
  section:v=>{section=v;drawDetail()},more:(v,el)=>{
    const block=el.previousElementSibling;block.hidden=!block.hidden;block.previousElementSibling.hidden=!block.hidden;el.textContent=block.hidden?'Read more':'Show less';
  },
@@ -454,8 +467,8 @@ const commands={
  deletequery:v=>{queries.splice(+v,1);save('searches',queries);main()},
  dismiss:()=>$('#modal').close(),export:()=>exportDialog(),
  lineexport:id=>lineExport(byId.get(id)),
- picoexample:()=>{pico={...pico,p:'Breast cancer',i:'Ribociclib',c:'',o:'',list:[],hits:null,decisions:{},lookup:'All',page:1};picoView()},
- picoreset:()=>{pico={p:'',i:'',c:'',o:'',list:[],hits:null,decisions:{},lookup:'All',page:1};picoView()},
+ picoexample:()=>{pico={...pico,p:'EGFR-mutated NSCLC, first line, vs platinum-based chemotherapy',i:'',c:'',o:'',list:[],hits:null,match:null,read:null,decisions:{},level:'All',lookup:'All',page:1};picoView()},
+ picoreset:()=>{pico={p:'',i:'',c:'',o:'',list:[],hits:null,match:null,read:null,decisions:{},level:'All',lookup:'All',page:1};picoView()},
  picopage:v=>{pico.page=+v;drawReviews();$('#reviews').scrollIntoView({block:'start'})},
  picoexport:()=>picoExport(),
  clearmolecules:()=>{pico.list=[];pico.rows=[];$('#batchtext').value='';$('#batchfile').value='';$('#filemsg').textContent=''},
@@ -487,6 +500,7 @@ document.addEventListener('change',async ev=>{
  if(el.id==='compact'){compact=el.checked;save('compact',compact);sidebar()}
  if(el.id==='collapse'){collapse=el.checked;save('collapse',collapse);sidebar()}
  if(el.id==='reviewfilter'){pico.lookup=el.value;pico.page=1;drawReviews()}
+ if(el.id==='levelfilter'){pico.level=el.value;pico.page=1;drawReviews()}
  if(el.id==='batchfile'&&el.files?.length)await importList(el.files[0]);
 });
 document.addEventListener('submit',ev=>{
@@ -520,6 +534,7 @@ async function start(){
  try{
   // The data loads while a first-time visitor signs in (public site only).
   const [catalog]=await Promise.all([unpack('catalog'),loadEconomics().catch(e=>console.warn('Economics unavailable',e)),window.emanicaGate?.ready]);meta=catalog.stats;asof=catalog.asof;
+  if(Object.values(languages).includes('English'))loadEnglishSummaries();
   all=catalog.rows.map(prepare);byId=new Map(all.map(r=>[r.id,r]));
   check=check.filter(k=>byId.has(k)).slice(0,4);saved=saved.filter(k=>byId.has(k));$('#side').inert=phone();
   routeFromLink();
@@ -545,5 +560,7 @@ function routeFromLink(){
  main();
 }
 window.addEventListener('hashchange',routeFromLink);
+// Enter sends the PICO question; Shift+Enter starts a new line.
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.target.matches?.('#picoform textarea[name=p]')){e.preventDefault();e.target.form.requestSubmit()}});
 start();
 

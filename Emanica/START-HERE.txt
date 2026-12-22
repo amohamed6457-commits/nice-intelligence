@@ -1,0 +1,53 @@
+EMANICA ACCESS
+Using the local database
+
+Already using the earlier database? Back up your working emanica.db first.
+Extract this version separately. Keep your existing emanica.db together
+with the new clinical.sqlite and application files. See README.md for steps.
+
+1. Extract the entire ZIP into a private, writable folder on your computer.
+   Keep emanica.db, clinical.sqlite, web and the Python files together.
+2. Use Python 3.10 or later with SQLite FTS5. Python 3.12 is a good choice.
+   The local app uses the Python standard library. You do not need Excel,
+   an API key or a separate database server.
+3. On Windows, open Start-Windows.bat. On macOS, open Start-Mac.command.
+   You can also open a terminal in the extracted Emanica folder and run
+
+   Windows       py -3 run.py
+   macOS/Linux   python3 run.py
+
+   Keep that terminal open. The local address opens in your browser.
+   If the port is occupied, use python3 run.py --port 8766 instead, or
+   py -3 run.py --port 8766 on Windows.
+
+Try these searches
+
+• In Explorer, double-click an appraisal or choose Full page.
+• Use Search explorer to check recent HAS and G-BA decisions separately.
+  Click a figure to read the underlying appraisals and cited wording.
+
+• Enter CT-19944 and click the row. Open HAS model results to inspect
+  both arms, or choose Open appraisal for the familiar summary.
+• Enter D-155. Choose G-BA pack prices and rebates for the published
+  prices and both statutory deductions.
+• Enter TA081. The 16 records share one guidance number. Keep each
+  drug and indication distinct when you update them.
+• SQL queries includes nine examples. Select an example to run it.
+  Change its terms and click Run query to explore the data.
+
+How to make a change
+
+• Choose Backups and make a copy before your first large update.
+• Select a row, choose Edit, correct the relevant field and enter a
+  reason with a source or page reference. Choose Save changes.
+• Use Add appraisal for a new decision. Add the related documents,
+  evidence and prices from Tables using the same ID.
+• Use Change history to check the update. Refresh any open Explorer
+  tabs. Edits stay in the database when you close the browser.
+• Stop the server with Ctrl+C in the terminal.
+
+This is your local, single-user copy. Changes stay on this computer.
+The hosted demo and GitHub do not update automatically. Do not put
+the database or backups in a public repository. Use one working copy.
+See README.md for the data model, backup instructions and the optional
+connection to app3.py. Keep the original workbook as an archive.

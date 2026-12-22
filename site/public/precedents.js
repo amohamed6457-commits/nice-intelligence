@@ -205,15 +205,18 @@ const precedents=(()=>{
    return quoted(excerpts[0])+(!short&&excerpts.length>1?`<details class="pc-more"><summary>${num(excerpts.length-1)} more evidence extracts</summary>${excerpts.slice(1).map(quoted).join('')}</details>`:'');
   }
   const finding=d.ratings?.find(t=>t.reasoning&&t.rating_type==='ASMR')||d.ratings?.find(t=>t.reasoning);
-  if(finding)return quoted({text:finding.reasoning,type:'HAS · '+finding.rating_type,url:r.url});
-  if(!r.de&&d.decision_reasoning&&/\b(avis|favorable au|commission|service m.dical|traitement)\b/i.test(d.decision_reasoning))
-   return quoted({text:d.decision_reasoning,type:'HAS · published decision',url:r.url});
+  const machine=' · English machine translation';
+  if(finding)return quoted({text:finding.reasoning,type:'HAS · '+finding.rating_type+(finding._original?machine:''),url:r.url});
+  const original=(d._original||d).decision_reasoning;
+  if(!r.de&&original&&/\b(avis|favorable au|commission|service m.dical|traitement)\b/i.test(original))
+   return quoted({text:d.decision_reasoning,type:'HAS · published decision'+(d.decision_reasoning!==original?machine:''),url:r.url});
   if(r.de){
    const p=d.passages?.find(p=>p[0].startsWith('Decision')&&p[2]);
    if(p){
     const raw=p[2].replace(/\s+/g,' ').trim(),m=raw.search(/(?:Anhaltspunkt|Hinweis|Beleg|Ein Zusatznutzen|Kein Zusatznutzen|(?:a |an )?(?:hint|indication|proof) of|an additional benefit|additional benefit (?:is|has)|no additional benefit)/i);
     const start=Math.max(0,m-90);
-    if(m>=0)return quoted({text:(start?'…':'')+raw.slice(start,start+460)+(raw.length>start+460?'…':''),type:'Resolution · passage starts on p. '+p[1],url:p[3],page:p[1]});
+    const shown=p[2]!==(d._original?.passages||[])[d.passages.indexOf(p)]?.[2];
+    if(m>=0)return quoted({text:(start?'…':'')+raw.slice(start,start+460)+(raw.length>start+460?'…':''),type:'Resolution · passage starts on p. '+p[1]+(d._original&&shown?' · English machine translation':''),url:p[3],page:p[1]});
    }
   }
   return `<p class="pc-note">No attributable committee wording indexed. ${link(o.doc,'Check source')}</p>`;
@@ -228,7 +231,7 @@ const precedents=(()=>{
    <header><div class="pc-rowtitle">${box(r)}<button data-act="pcopen" data-val="${esc(r.id)}">${esc(r.brand)} ${ico('ChevronRight',16)}</button>
    <small>${esc(r.ref)} · ${fmtDate(r.day)}</small>${tag(r)}${r.asmr?pill('ASMR '+r.asmr,'blue'):''}</div>
    <div>${mark(r)}${btn('pcopen','Maximize2','Full page','outline small',r.id)}</div></header>
-   <p>${excerpt(r.brief[0]||r.summary||r.topic,190)}</p>${why.length?'<p class="pc-why">'+why.map(esc).join(' &nbsp; · &nbsp; ')+'</p>':''}
+   <p>${excerpt(r.brief[0]||englishSummary(r)||r.summary||r.topic,190)}</p>${why.length?'<p class="pc-why">'+why.map(esc).join(' &nbsp; · &nbsp; ')+'</p>':''}
    ${entry?`<div class="pc-figures">${Object.keys(measures).map(f=>metricLine(t,f)).join('')}</div>
     <small>${esc([entry.m.treatment_a,entry.m.comparator_b].filter(Boolean).join(' vs '))} · CEESP ${fmtDate(entry.date)} · ${entry.verified?'Retention recorded':'Extracted · confirm retention'} ${btn('pcmodel','FileSearch','Review analysis','ghost small',r.id)}</small>`:''}
    ${t.rejected?'<p class="pc-exclusion"><b>Excluded from economic patterns.</b> '+esc(t.rejected)+'</p>':t.pending&&!entry?'<p class="pc-note">Economic conclusion awaiting confirmation. Its figures are excluded by this filter.</p>':''}

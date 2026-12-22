@@ -49,7 +49,7 @@ async function downloadResults(fmt,scope){
  let count=0;
  for(const r of available){
   const include=available.length<=50;
-  let d=include?await detail(r).catch(()=>null):null;
+  let d=include?await originalDetail(r).catch(()=>null):null;
   if(view==='compare'||scope==='checked')compareItems.push(assess(r,d||{}));
   data.push([r.agency,r.ref,r.brand,r.inn,r.day,r.outcome,r.smr,r.asmr,d?summary(r,d):r.brief[0]||r.summary||r.topic||'',r.procedure,r.evidence.join(', '),r.url,asof,d?.warning||(r.flagged?'Verify substance. The iohexol field conflicts with the title.':!d?'Index extract. Verify indication in source.':'Check source.')]);
   if(++count%4000===0)await new Promise(r=>setTimeout(r,0));
@@ -58,7 +58,7 @@ async function downloadResults(fmt,scope){
  (fmt==='xlsx'?xlsx:csv)(data,'Emanica_'+asof);toast(num(data.length-1)+' records exported');
 }
 async function lineExport(r){
- const d=await detail(r);
+ const d=await originalDetail(r);
  const table=r.de?[['ID','Therapy','Role','Annual minimum EUR','Annual maximum EUR','Page','Resolution','Source wording','Table','Verification','Source'],...(d.costs||[]).map(v=>[r.ref,...v])]:[['ID','Type','Figure','Unit','Page','Section','Context','Verification','Source'],...(d.econ||[]).map(v=>[r.ref,...v])];
  csv(table,'Emanica_'+r.ref.replace(/\W/g,'_')+'_economics');
 }
@@ -237,26 +237,29 @@ function listReport(){
 }
 function picoView(){
  $('#main').innerHTML=pageHead('Find candidate precedents, review each record and export your decisions.',btn('picoexample','FileText','Load example'))+
- `<form class="card picoform" id="picoform"><div class="formrow">
-  <label>Population or indication<input name="p" placeholder="e.g. Breast cancer" value="${esc(pico.p)}"></label>
-  <label>Intervention<input name="i" placeholder="e.g. Ribociclib" value="${esc(pico.i)}"></label>
-  <label>Comparator keyword<input name="c" placeholder="e.g. Tamoxifen" value="${esc(pico.c)}"></label>
-  <label>Outcome keyword<input name="o" placeholder="e.g. Mortality" value="${esc(pico.o)}"></label></div>
+ `<form class="card picoform" id="picoform">
+  <label class="picoq">PICO question, population or medicine<textarea name="p" rows="2" placeholder="e.g. EGFR-mutated NSCLC, first line, vs platinum-based chemotherapy">${esc(pico.p)}</textarea></label>
+  <p class="picohint">Write it as you would to a colleague, in English, German or French: the condition, biomarker, line of therapy, prior treatment and comparator are read separately, and each is also searched in the agencies' own language.</p>
+  <div class="formrow picofields">
+  <label>Intervention <span class="opt">optional</span><input name="i" placeholder="e.g. Osimertinib" value="${esc(pico.i)}"></label>
+  <label>Comparator <span class="opt">optional</span><input name="c" placeholder="e.g. Docetaxel" value="${esc(pico.c)}"></label>
+  <label>Outcome keyword <span class="opt">optional</span><input name="o" placeholder="e.g. Overall survival" value="${esc(pico.o)}"></label></div>
   ${folded('Screen a list of medicines',`<p>Choose a CSV or XLSX up to 5 MB, or paste up to 500 rows. The first sheet needs a medicine or appraisal ID column; an indication column is optional. A medicine finds the decisions on that active substance or brand, including combinations and German or French spellings. An indication narrows them. The file stays in this browser.</p>
   <label>Import list<input type="file" id="batchfile" accept=".xlsx,.csv,.txt,.tsv"></label>
   <p id="filemsg" role="status"></p><label>One row per line: a medicine, Medicine | indication, or an appraisal ID<textarea id="batchtext" name="batch" placeholder="Ribociclib&#10;Pembrolizumab | lung cancer&#10;CT-19944">${esc(pico.list.join('\n'))}</textarea></label>
   <label class="checkline"><input type="checkbox" name="strict" ${pico.strict?'checked':''}> Only decisions that match the indication as well</label>
   ${btn('clearmolecules','X','Clear list','ghost')}`,pico.list.length>0)}
   <p id="picoerr" role="alert"></p><div class="actions">${btn('picoreset','RotateCcw','Reset','ghost')}<button type="submit" class="btn primary">${ico('ScanSearch',17)}Find candidates</button></div>
- </form><div id="reviews" class="review"></div>${info('Screening uses keyword matches in this snapshot. Comparator and outcome terms highlight evidence to review. A missing term never excludes a record. Confirm eligibility yourself in the source.') }`;
+ </form><div id="reviews" class="review"></div>${info('Screening reads the question into its PICO parts, adds the German and French wording for each, and ranks records on keyword and concept matches combined. The match level shows how much of the question a record meets; a part it does not meet lowers its level and never hides it. Confirm eligibility yourself in the source.') }`;
  drawReviews();
 }
 async function screen(data){
  let p=data.get('p').trim(),i=data.get('i').trim(),c=data.get('c').trim(),o=data.get('o').trim(),strict=data.get('strict')==='on',rows=parseList(data.get('batch'));
- if(!p&&!i&&!rows.length){$('#picoerr').textContent='Enter a population, medicine, appraisal ID or list.';return}
+ if(!p&&!i&&!c&&!rows.length){$('#picoerr').textContent='Enter a question, population, medicine, appraisal ID or list.';return}
+ $('#picoerr').textContent='';
  if(rows.length>500){$('#picoerr').textContent='Use a maximum of 500 rows.';return}
  const keep=r=>!i||r.names.includes(norm(i))||r.code===key(i);
- let hits,report=[];
+ let hits,report=[],match=null,read=null;
  if(rows.length){
   // The list decides which decisions, in its own order; population and intervention still narrow them.
   const ordered=new Map();
@@ -267,8 +270,19 @@ async function screen(data){
   });
   const inPopulation=p?new Set(search([...ordered.values()],p,emptyFilters(),'Relevance').map(r=>r.id)):null;
   hits=[...ordered.values()].filter(r=>(!inPopulation||inPopulation.has(r.id))&&keep(r));
- }else hits=search(all,p,emptyFilters(),'Relevance').filter(keep);
- pico={p,i,c,o,strict,list:rows.map(rowLine),rows,report,hits,lookup:'All',page:1,decisions:{},
+ }else{
+  // The PICO pipeline (pico.js): read the question, rank, sort into match levels, explain.
+  const job=screen.job={},say=msg=>{if(screen.job===job&&$('#reviews'))$('#reviews').innerHTML='<div class="card loading" role="status">'+esc(msg)+'</div>'};
+  say('Preparing the search…');
+  try{
+   const res=await picoSearch.run(p,{i,c,o},say);
+   if(screen.job!==job)return;
+   hits=res.rows.map(x=>x.r);
+   match=new Map(res.rows.map(x=>[x.r.id,{level:x.level,label:x.label,why:x.why,claude:x.claude||''}]));
+   read={banner:res.banner,chips:picoSearch.chips(res.q),notes:res.q.notes,claude:!!res.q.claude,reranked:res.q.reranked||0};
+  }catch(e){console.error(e);if(screen.job===job)$('#reviews').innerHTML='';$('#picoerr').textContent='The search could not run. Reload the page and try again.';return}
+ }
+ pico={p,i,c,o,strict,list:rows.map(rowLine),rows,report,hits,match,read,level:'All',lookup:'All',page:1,decisions:{},
   miss:report.filter(r=>!r.found).map(r=>r.id||r.drug),notes:{}};
  drawReviews();$('#reviews').scrollIntoView({block:'start'});
 }
@@ -277,7 +291,7 @@ function updateReviewCounts(){
 }
 async function reviewNote(r){
  const cache=pico;if(cache.notes[r.id])return cache.notes[r.id];
- const d=await detail(r);
+ const d=await originalDetail(r);
  const cc=norm([comparator(r,d),...(d.groups||[]).map(g=>g.comparator_therapy)].join(' '));
  const oo=norm([verdict(r,d),...(d.ratings||[]).map(g=>g.reasoning),...(d.groups||[]).map(g=>[g.mortality,g.morbidity,g.quality_of_life,g.adverse_events].join(' '))].join(' '));
  const extra=[];
@@ -286,7 +300,7 @@ async function reviewNote(r){
   const lookup={mortality:['mortality','mortalite','mortalitat','overall survival','gesamtuberleben','survie globale'],'quality of life':['qualite de vie','lebensqualitat','quality of life'],safety:['safety','tolerance','nebenwirkungen']};
   extra.push('Outcome '+((lookup[norm(cache.o)]||[norm(cache.o)]).some(t=>oo.includes(t))?'term found':'term not found'));
  }
- return cache.notes[r.id]={brief:summary(r,d),basis:extra.join(' · ')||'Population or medicine match',comp:comparator(r,d)};
+ return cache.notes[r.id]={brief:summary(r,d),basis:extra.join(' · ')||'Population or medicine match',outcome:extra.find(x=>x.startsWith('Outcome'))||'',comp:comparator(r,d)};
 }
 function listReportBlock(){
  // One line per row of the list: what it found and how, as in the Streamlit list report.
@@ -299,28 +313,38 @@ function listReportBlock(){
 }
 function drawReviews(){
  if(!pico.hits||!$('#reviews'))return;
- const rows=pico.hits.filter(r=>pico.lookup==='All'||(pico.decisions[r.id]||'Review')===pico.lookup);
+ const rows=pico.hits.filter(r=>(pico.lookup==='All'||(pico.decisions[r.id]||'Review')===pico.lookup)&&(!pico.match||pico.level==='All'||pico.match.get(r.id)?.label===pico.level));
+ const m=r=>pico.match?.get(r.id),tone=['green','amber','grey'];
+ const read=pico.read?`<div class="card picoread"><p class="picobanner">${esc(pico.read.banner)}</p>
+  ${pico.read.chips.length?`<div class="chips">${pico.read.chips.map(([k,v,w])=>`<span class="chip"${w?` title="Also searched as: ${esc(w)}"`:''}><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>`:''}
+  <small>${pico.read.claude?'Read by Claude, with the built-in rules'+(pico.read.reranked?'; Claude also checked the top '+pico.read.reranked+' results':''):'Read by the built-in rules'}.${pico.read.notes.map(n=>' '+esc(n)).join('')}</small></div>`:'';
+ const levels=pico.match?`<select aria-label="Match level" id="levelfilter">${['All',...new Set([...pico.match.values()].map(x=>x.label))].map(s=>`<option value="${esc(s)}" ${pico.level===s?'selected':''}>${s==='All'?'All match levels':esc(s)}</option>`).join('')}</select>`:'';
  pico.page=Math.max(1,Math.min(pico.page,Math.ceil(rows.length/10)));
  const portion=rows.slice((pico.page-1)*10,pico.page*10);
- $('#reviews').innerHTML=`<div class="costbar"><b id="reviewcount"></b><div class="actions"><select aria-label="Review status" id="reviewfilter">${['All','Include','Review','Exclude'].map(s=>`<option ${pico.lookup===s?'selected':''}>${s}</option>`).join('')}</select>${btn('picoexport','Download','Export','outline')}</div></div>
+ $('#reviews').innerHTML=read+`<div class="costbar"><b id="reviewcount"></b><div class="actions">${levels}<select aria-label="Review status" id="reviewfilter">${['All','Include','Review','Exclude'].map(s=>`<option ${pico.lookup===s?'selected':''}>${s}</option>`).join('')}</select>${btn('picoexport','Download','Export','outline')}</div></div>
  ${listReportBlock()||(pico.miss?.length?folded(pico.miss.length+(pico.miss.length===1?' term':' terms')+' without a match','<p>'+pico.miss.map(esc).join(', ')+'</p>',true):'')}
- <div class="card">${portion.length?portion.map(r=>`<div class="reviewitem"><div><button class="textlink" data-act="openrecord" data-val="${esc(r.id)}">${esc(r.brand)}</button><small>${r.agency} · ${esc(r.ref)} · ${fmtDate(r.day)}</small></div><p>Opening evidence…</p><select data-review="${esc(r.id)}" aria-label="Decision for ${esc(r.ref)}">${['Review','Include','Exclude'].map(s=>`<option ${s===(pico.decisions[r.id]||'Review')?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')+pager(rows.length,pico.page,10,'picopage'):'<div class="loading">No candidates in this view.</div>'}</div>`;
+ <div class="card">${portion.length?portion.map(r=>`<div class="reviewitem"><div>${m(r)?`<span class="tag ${tone[m(r).level]||'grey'} level">${esc(m(r).label)}</span>`:''}<button class="textlink" data-act="openrecord" data-val="${esc(r.id)}">${esc(r.brand)}</button><small>${r.agency} · ${esc(r.ref)} · ${fmtDate(r.day)}</small></div><p>Opening evidence…</p><select data-review="${esc(r.id)}" aria-label="Decision for ${esc(r.ref)}">${['Review','Include','Exclude'].map(s=>`<option ${s===(pico.decisions[r.id]||'Review')?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')+pager(rows.length,pico.page,10,'picopage'):'<div class="loading">No candidates in this view.</div>'}</div>`;
  updateReviewCounts();
  const items=$$('.reviewitem p');
- portion.forEach(async(r,i)=>{try{let n=await reviewNote(r);items[i].innerHTML=excerpt(n.brief,135)+'<small>'+esc(n.basis)+'</small>'}catch{items[i].textContent='Review the official source.'}});
+ const why=r=>m(r)?'<small class="why">'+esc(m(r).why)+'</small>'+(m(r).claude?'<small class="why claude">Claude: '+esc(m(r).claude)+'</small>':''):'';
+ portion.forEach(async(r,i)=>{items[i].innerHTML='Opening evidence…'+why(r);try{let n=await reviewNote(r);items[i].innerHTML=excerpt(n.brief,135)+(m(r)?why(r)+(n.outcome?'<small>'+esc(n.outcome)+'</small>':''):'<small>'+esc(n.basis)+'</small>')}catch{items[i].innerHTML='Review the official source.'+why(r)}});
 }
 async function picoExport(){
  const current=pico;
  if(!current.hits?.length&&!current.miss?.length){toast('Nothing to export');return}
- const rows=[['Review','Appraisal ID','Agency','Medicine','Active substance','Indication','Comparator','Outcome','Screening basis','Source','Population query','Intervention query','Comparator query','Outcome query']];
+ const rows=[['Review','Match level','Match reason','Claude reason','Appraisal ID','Agency','Medicine','Active substance','Indication','Comparator','Outcome','Screening basis','Source','PICO question','Intervention query','Comparator query','Outcome query']];
  toast('Preparing the screening workbook…');
- const ordered=[...current.hits].sort((a,b)=>a.part-b.part);
- for(const r of ordered){
+ // read in part order (each part file loads once), written in screening order
+ const notes=new Map();
+ for(const r of [...current.hits].sort((a,b)=>a.part-b.part)){
   if(pico!==current)return;
-  const n=await reviewNote(r).catch(()=>({brief:'Check original',comp:'',basis:'Source review required'}));
-  rows.push([current.decisions[r.id]||'Review',r.ref,r.agency,r.brand,r.inn,n.brief,n.comp,r.outcome,n.basis,r.url,current.p,current.i,current.c,current.o]);
+  notes.set(r.id,await reviewNote(r).catch(()=>({brief:'Check original',comp:'',basis:'Source review required'})));
  }
- for(const name of current.miss)rows.push(['Unmatched','','',name,'','','','','No matching record under current criteria','',current.p,current.i,current.c,current.o]);
+ for(const r of current.hits){
+  const n=notes.get(r.id),m=current.match?.get(r.id);
+  rows.push([current.decisions[r.id]||'Review',m?.label||'',m?.why||'',m?.claude||'',r.ref,r.agency,r.brand,r.inn,n.brief,n.comp,r.outcome,m?[m.why,n.outcome].filter(Boolean).join(' · '):n.basis,r.url,current.p,current.i,current.c,current.o]);
+ }
+ for(const name of current.miss)rows.push(['Unmatched','','','','','',name,'','','','','No matching record under current criteria','',current.p,current.i,current.c,current.o]);
  xlsx(rows,'Emanica_screening_'+asof);toast('Screening workbook exported');
 }
 

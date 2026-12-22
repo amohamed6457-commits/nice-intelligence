@@ -1,0 +1,350 @@
+// No file contents leave the browser. The xlsx writer uses inline text cells.
+function download(bytes,name,mime){
+ const a=document.createElement('a'),u=URL.createObjectURL(new Blob([bytes],{type:mime}));
+ a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);
+}
+function csv(rows,name){
+ const cell=s=>{s=String(s??'');if(/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+ download('\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n'),name+'.csv','text/csv;charset=utf-8;');
+}
+const utf8=new TextEncoder();
+const crcTable=Uint32Array.from({length:256},(_,i)=>{for(let j=0;j<8;j++)i=(i>>>1)^((i&1)?0xedb88320:0);return i>>>0});
+function makeZip(files){
+ const chunks=[],center=[];let offset=0,cdSize=0;
+ const le=(n,len)=>Array.from({length:len},(_,i)=>(n>>>(i*8))&255);
+ for(const [name,value] of Object.entries(files)){
+  const path=utf8.encode(name),d=utf8.encode(value);
+  let crc=-1;for(const b of d)crc=crcTable[(crc^b)&255]^(crc>>>8);
+  const core=[20,0,0,8,0,0,0,0,33,0,...le(crc^-1,4),...le(d.length,4),...le(d.length,4),...le(path.length,2),0,0];
+  const header=new Uint8Array([80,75,3,4,...core,...path]);
+  const central=new Uint8Array([80,75,1,2,20,0,...core,0,0,0,0,0,0,0,0,0,0,...le(offset,4),...path]);
+  chunks.push(header,d);center.push(central);offset+=header.length+d.length;cdSize+=central.length;
+ }
+ return new Blob([...chunks,...center,new Uint8Array([80,75,5,6,0,0,0,0,...le(center.length,2),...le(center.length,2),...le(cdSize,4),...le(offset,4),0,0])]);
+}
+function xlsx(rows,name){
+ const x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships',pr='http://schemas.openxmlformats.org/package/2006/relationships';
+ const files={
+  '[Content_Types].xml':x+`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+  '_rels/.rels':x+`<Relationships xmlns="${pr}"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+  'xl/workbook.xml':x+`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="Emanica" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+  'xl/_rels/workbook.xml.rels':x+`<Relationships xmlns="${pr}"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+  'xl/styles.xml':x+`<styleSheet xmlns="${ns}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B625F"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf xfId="0" fontId="0" numFmtId="0" fillId="0" borderId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf xfId="0" fontId="1" numFmtId="0" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`
+ };
+ const range='A1:'+String.fromCharCode(64+rows[0].length)+rows.length;
+ files['xl/worksheets/sheet1.xml']=x+`<worksheet xmlns="${ns}"><dimension ref="${range}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${rows[0].map((v,i)=>`<col min="${i+1}" max="${i+1}" width="${['Source','Evidence','Indication','Notes','Screening basis','Comparator','Outcome'].includes(v)?45:Math.max(18,v.length+5)}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((row,i)=>`<row r="${i+1}" ht="${i?56:25}" customHeight="1">${row.map((v,j)=>typeof v==="number"&&Number.isFinite(v)?`<c r="${String.fromCharCode(65+j)}${i+1}" s="0" t="n"><v>${v}</v></c>`:`<c r="${String.fromCharCode(65+j)}${i+1}" s="${i?0:1}" t="inlineStr"><is><t xml:space="preserve">${esc(String(v??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').slice(0,32000))}</t></is></c>`).join('')}</row>`).join('')}</sheetData><autoFilter ref="${range}"/></worksheet>`;
+ download(makeZip(files),name+'.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+function exportDialog(){
+ const available=view==='compare'?check.map(k=>byId.get(k)):visible;
+ if(!available.length){toast('No records to export');return}
+ modal('Export appraisals',`<form id="exportform"><label>Records<select name="scope"><option value="all">${view==='compare'?'Comparison':view==='saved'?'Saved records':'Filtered results'} (${num(available.length)})</option>${view!=='compare'&&check.length?`<option value="checked">Comparison (${check.length})</option>`:''}</select></label>
+ <fieldset><legend>File type</legend><div class="optionlist"><label><input type="radio" name="format" value="xlsx" checked><span>Excel (.xlsx)</span></label><label><input type="radio" name="format" value="csv"><span>CSV (.csv)</span></label></div></fieldset>
+ <p>Includes appraisal IDs, decisions, indications, evidence types and agency links. Comparisons include differences, original excerpts and sources.</p>${footer('Download')}</form>`);
+}
+async function downloadResults(fmt,scope){
+ const available=view==='compare'||scope==='checked'?check.map(k=>byId.get(k)):visible;
+ const compareItems=[];
+ const data=[['Agency','Appraisal ID','Medicine','Active substance','Decision date','Outcome','SMR','ASMR','Indication','Procedure','Evidence','Source','Snapshot date','Notes']];
+ let count=0;
+ for(const r of available){
+  const include=available.length<=50;
+  let d=include?await originalDetail(r).catch(()=>null):null;
+  if(view==='compare'||scope==='checked')compareItems.push(assess(r,d||{}));
+  data.push([r.agency,r.ref,r.brand,r.inn,r.day,r.outcome,r.smr,r.asmr,d?summary(r,d):r.brief[0]||r.summary||r.topic||'',r.procedure,r.evidence.join(', '),r.url,asof,d?.warning||(r.flagged?'Verify substance. The iohexol field conflicts with the title.':!d?'Index extract. Verify indication in source.':'Check source.')]);
+  if(++count%4000===0)await new Promise(r=>setTimeout(r,0));
+ }
+ if(compareItems.length===available.length)explainForExport(data,compareItems);
+ (fmt==='xlsx'?xlsx:csv)(data,'Emanica_'+asof);toast(num(data.length-1)+' records exported');
+}
+async function lineExport(r){
+ const d=await originalDetail(r);
+ const table=r.de?[['ID','Therapy','Role','Annual minimum EUR','Annual maximum EUR','Page','Resolution','Source wording','Table','Verification','Source'],...(d.costs||[]).map(v=>[r.ref,...v])]:[['ID','Type','Figure','Unit','Page','Section','Context','Verification','Source'],...(d.econ||[]).map(v=>[r.ref,...v])];
+ csv(table,'Emanica_'+r.ref.replace(/\W/g,'_')+'_economics');
+}
+async function readXlsx(file){
+ const b=new Uint8Array(await file.arrayBuffer()),dv=new DataView(b.buffer);
+ const int=p=>dv.getUint32(p,true),sh=p=>dv.getUint16(p,true),decode=d=>new TextDecoder().decode(d);
+ let i=b.length-22;
+ while(i>=0&&int(i)!==0x06054b50)i--;
+ if(i<0||sh(i+10)>500)throw Error('Unsupported workbook');
+ const files={};let pos=int(i+16);
+ for(let n=0;n<sh(i+10);n++){
+  if(int(pos)!==0x02014b50)throw Error('Invalid zip directory');
+  let f=decode(b.slice(pos+46,pos+46+sh(pos+28)));
+  if(/^xl\/(worksheets\/sheet\d+|sharedStrings)\.xml$/.test(f))files[f]=[int(pos+42),int(pos+20),sh(pos+10),int(pos+24)];
+  pos+=46+sh(pos+28)+sh(pos+30)+sh(pos+32);
+ }
+ async function xml(ent){
+  if(!ent)throw Error('No sheet');
+  const [p,size,method,raw]=ent;if(raw>8000000)throw Error('Sheet too large');
+  const start=p+30+sh(p+26)+sh(p+28),content=b.slice(start,start+size);
+  let result=content;
+  if(method===8){
+   const reader=new Blob([content]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+   let offset=0;result=new Uint8Array(raw);
+   while(true){let {done,value}=await reader.read();if(done)break;if(offset+value.length>raw){await reader.cancel();throw Error('Invalid length')}result.set(value,offset);offset+=value.length}
+  }else if(method!==0)throw Error('Unsupported compression');
+  const text=decode(result);if(/<!DOCTYPE/i.test(text))throw Error('Unsupported worksheet');
+  return new DOMParser().parseFromString(text,'application/xml');
+ }
+ const shared=files['xl/sharedStrings.xml']?Array.from((await xml(files['xl/sharedStrings.xml'])).getElementsByTagName('si'),n=>n.textContent):[];
+ const sheet=await xml(files['xl/worksheets/sheet1.xml']||files[Object.keys(files).find(s=>s.includes('worksheets/'))]);
+ // Cells are placed by their reference (B2, C2…): a blank cell is not written,
+ // so counting cells would shift the columns after it.
+ const column=ref=>{const m=/^([A-Z]+)\d/.exec(ref||'');return m?[...m[1]].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0)-1:-1};
+ return Array.from(sheet.getElementsByTagName('row'),row=>{
+   const out=[];
+   for(const c of row.getElementsByTagName('c')){
+     const text=c.getElementsByTagName('v')[0]?.textContent??c.textContent;
+     const at=column(c.getAttribute('r'));
+     if(at>16383)continue;
+     out[at<0?out.length:at]=c.getAttribute('t')==='s'?shared[Number(text)]||'':text;
+   }
+   return Array.from(out,v=>v??'');
+ });
+}
+// ── Screen a list ────────────────────────────────────────────────────────────
+// Each row is a medicine, a medicine and an indication, or an appraisal ID: the
+// list the Streamlit 'Screen a list' tool took. A medicine matches the decisions
+// whose own active substance or brand it is, never a text that only mentions it;
+// an indication narrows those with the search box's English, French and German
+// terms. Everything happens in this browser.
+const LIST_HEADS={
+ id:['appraisal id','id','appraisal','reference','procedure','procedure id','dossier'],
+ indication:['indication','condition','disease','population','therapeutic indication','therapy area','therapeutic area','anwendungsgebiet','pathologie'],
+ drug:['molecule','drug','active substance','generic name','medicine','inn','intervention','drug name','molecule name','substance','product','brand','brand name','wirkstoff','medicament']
+};
+const SALTS=new Set('hydrochloride dihydrochloride mesylate mesilate maleate sodium potassium citrate tartrate besylate besilate fumarate hemifumarate succinate acetate phosphate sulfate sulphate bromide tosylate malate'.split(' '));
+const DESCRIPTORS=new Set('monotherapy maintenance adjuvant neoadjuvant subcutaneous intravenous oral formulation tablet tablets capsule capsules injection infusion suspension solution prolonged immediate modified extended release high low dose doses first second third line therapy treatment regimen combination alone only originator biosimilar biosimilars an a the nd st rd th mg ml mcg ug g iu ui unit units vial vials'.split(' '));
+const NOT_MOLECULES=new Set(['chemotherapy','chemoradiotherapy','radiotherapy','placebo','best supportive care','standard care','standard of care','endocrine','hormone','surgery','platinum','platinum based chemotherapy','platinum containing chemotherapy','taxane','aromatase inhibitor','sulphonylurea','sulfonylurea']);
+const REGIMEN=/\s*(?:\bin combination with\b|\bcombined with\b|\bfollowed by\b|\bwith or without\b|\bwithout\b|\bwith\b|\bplus\b|\band\b|\bor\b|\bthen\b|\bund\b|\bet\b|\+|,|;|\/|&|\s-\s)\s*/;
+const fold=v=>String(v??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ß/g,'ss').replace(/œ/g,'oe');
+// German and French INNs differ from English by a final 'e': Enzalutamid, céfazoline.
+const stem=k=>k.length>5&&k.endsWith('e')?k.slice(0,-1):k;
+function substances(text){
+ const keys=new Set();
+ const s=fold(String(text??'').replace(/[–—]/g,';')).replace(/\([^)]*\)|\([^)]*$/g,' ').replace(/[\r\n]+/g,';');
+ for(let part of s.split(REGIMEN)){
+  part=part.split(/\b(?:for|as|in|to|after|before|versus|vs)\b/)[0];
+  const words=(part.match(/[a-z]+/g)||[]).filter(w=>!SALTS.has(w)&&!DESCRIPTORS.has(w));
+  const k=words.join('');
+  if(k.length>=4&&!NOT_MOLECULES.has(words.join(' ')))keys.add(stem(k));
+ }
+ return keys;
+}
+const ID_SHAPE=/^(?:ct(?:[\s_-]*ap)?|d|ap|has|gba[\s_-]*proc|ta|hst|gid[\s_-]*ta)[\s_-]*\d+[a-z]*$/i;
+const isId=v=>ID_SHAPE.test(String(v||'').trim());
+const idKey=v=>key(v).replace(/^([a-z]+?)0+(?=\d)/,'$1');
+let listIndex=null;
+function listLookup(){
+ if(listIndex&&listIndex.size===all.length)return listIndex;
+ const bySub=new Map(),byBrand=new Map(),byId=new Map(),add=(m,k,r)=>{if(!k)return;if(!m.has(k))m.set(k,[]);m.get(k).push(r)};
+ for(const r of all){
+  for(const k of substances(r.inn))add(bySub,k,r);
+  add(byBrand,key(r.brand),r);
+  for(const ref of String(r.ref).split(/[&,/]/))add(byId,idKey(ref),r);
+ }
+ return listIndex={bySub,byBrand,byId,size:all.length};
+}
+const newestFirst=(a,b)=>(b.day||'').localeCompare(a.day||'')||a.brand.localeCompare(b.brand,'en');
+function matchRow(row,strict){
+ const ix=listLookup();
+ const ident=row.id||(isId(row.drug)?row.drug:'');
+ if(ident){
+  const hits=ix.byId.get(idKey(ident))||[];
+  if(hits.length)return {hits,how:'Appraisal ID'};
+  return {hits:[],how:/^(?:ta|hst|gidta)\d/.test(idKey(ident))?'NICE ID: NICE is locked':'ID not in this snapshot'};
+ }
+ const own=new Set();
+ for(const k of substances(row.drug))for(const r of ix.bySub.get(k)||[])own.add(r);
+ for(const r of ix.byBrand.get(key(row.drug))||[])own.add(r);
+ let how='Medicine';
+ if(!own.size){
+  // Nothing by substance or brand: fall back to the name as written, as a whole word.
+  const name=norm(row.drug);
+  if(name.length>=4){const re=new RegExp('(^| )'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'( |$)');for(const r of all)if(re.test(r.names))own.add(r)}
+  how='Medicine (name match)';
+ }
+ if(!own.size)return {hits:[],how:'Not found'};
+ const mine=[...own].sort(newestFirst);
+ if(!row.indication)return {hits:mine,how};
+ const narrowed=search(mine,row.indication,emptyFilters(),'Relevance');
+ if(narrowed.length)return {hits:narrowed,how:how+' + indication'};
+ return strict?{hits:[],how:'Medicine found, indication not matched'}:{hits:mine,how:how+' only: indication not matched'};
+}
+function splitDelimited(text,sep){
+ // Quoted fields may hold the separator or a line break, as Excel writes them.
+ const rows=[];let row=[],cell='',quoted=false;
+ for(let i=0;i<text.length;i++){
+  const ch=text[i];
+  if(quoted){if(ch==='"'){if(text[i+1]==='"'){cell+='"';i++}else quoted=false}else cell+=ch;continue}
+  if(ch==='"'&&!cell)quoted=true;
+  else if(ch===sep){row.push(cell);cell=''}
+  else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&text[i+1]==='\n')i++;row.push(cell);rows.push(row);row=[];cell=''}
+  else cell+=ch;
+ }
+ if(cell||row.length){row.push(cell);rows.push(row)}
+ return rows.filter(r=>r.some(c=>String(c).trim()));
+}
+function headIndex(head,names){return head.findIndex(h=>names.some(n=>h===n||h.startsWith(n+' ')))}
+function rowsFromGrid(grid){
+ const head=(grid[0]||[]).map(norm);
+ let d=headIndex(head,LIST_HEADS.drug),ind=headIndex(head,LIST_HEADS.indication),id=headIndex(head,LIST_HEADS.id);
+ const header=d>=0||id>=0;
+ if(!header){d=0;ind=grid.some(r=>String(r[1]??'').trim())?1:-1;id=-1}
+ const cell=(r,i)=>i>=0?String(r[i]??'').trim():'';
+ const rows=[],seen=new Set();
+ for(const r of grid.slice(header?1:0)){
+  let drug=cell(r,d),indication=cell(r,ind),ident=cell(r,id);
+  if(!ident&&isId(drug)){ident=drug;drug=''}
+  const k=[norm(drug),norm(indication),idKey(ident)].join('|');
+  if((drug||ident)&&!seen.has(k)){seen.add(k);rows.push({drug,indication,id:ident})}
+ }
+ return rows;
+}
+// In the text box: one row per line, 'Medicine | indication' or an ID. Pasted
+// spreadsheet cells (tab-separated) and CSV with a header row work too.
+function parseList(text){
+ text=String(text||'').replace(/^\ufeff/,'');
+ const lines=text.split(/\r?\n/).filter(s=>s.trim());
+ if(!lines.length)return [];
+ const first=lines[0];
+ if(first.includes('\t'))return rowsFromGrid(splitDelimited(text,'\t'));
+ const sep=first.includes(';')?';':',';
+ const head=splitDelimited(first,sep)[0]?.map(norm)||[];
+ if(first.includes(sep)&&[LIST_HEADS.drug,LIST_HEADS.id].some(names=>headIndex(head,names)>=0))return rowsFromGrid(splitDelimited(text,sep));
+ return rowsFromGrid(lines.map(l=>{const [a,...b]=l.split('|');return [a.trim(),b.join('|').trim()]}));
+}
+const rowLine=r=>r.id||(r.drug+(r.indication?' | '+r.indication:''));
+async function importList(file){
+ const msg=$('#filemsg');
+ try{
+  if(file.size>5000000)throw Error('Too large');
+  const rows=/\.xlsx$/i.test(file.name)?rowsFromGrid(await readXlsx(file)):parseList(await file.text());
+  if(!rows.length)throw Error('No values');
+  if(rows.length>500){msg.textContent='Choose a shorter list of up to 500 rows.';return}
+  $('#batchtext').value=rows.map(rowLine).join('\n');
+  const parts=[rows.filter(r=>r.indication).length&&'indications',rows.filter(r=>r.id).length&&'IDs'].filter(Boolean);
+  msg.textContent=rows.length+(rows.length===1?' row':' rows')+' read'+(parts.length?' with '+parts.join(' and '):'')+'. Review the list below before screening.';
+ }catch{msg.textContent='Could not read the first sheet. Use a small XLSX or CSV, or paste one medicine per line.'}
+}
+function listReport(){
+ const report=pico.report||[];
+ if(!report.length){toast('Nothing to export');return}
+ xlsx([['Row','Your medicine','Your indication','Your ID','Found','Matched on','Decisions'],...report.map(r=>[r.row,r.drug,r.indication,r.id,r.found,r.how,r.ids.join(', ')])],'Emanica_list_report_'+asof);
+ toast('List report exported');
+}
+function picoView(){
+ $('#main').innerHTML=pageHead('Find candidate precedents, review each record and export your decisions.',btn('picoexample','FileText','Load example'))+
+ `<form class="card picoform" id="picoform">
+  <label class="picoq">PICO question, population or medicine<textarea name="p" rows="2" placeholder="e.g. EGFR-mutated NSCLC, first line, vs platinum-based chemotherapy">${esc(pico.p)}</textarea></label>
+  <p class="picohint">Write it as you would to a colleague, in English, German or French: the condition, biomarker, line of therapy, prior treatment and comparator are read separately, and each is also searched in the agencies' own language.</p>
+  <div class="formrow picofields">
+  <label>Intervention <span class="opt">optional</span><input name="i" placeholder="e.g. Osimertinib" value="${esc(pico.i)}"></label>
+  <label>Comparator <span class="opt">optional</span><input name="c" placeholder="e.g. Docetaxel" value="${esc(pico.c)}"></label>
+  <label>Outcome keyword <span class="opt">optional</span><input name="o" placeholder="e.g. Overall survival" value="${esc(pico.o)}"></label></div>
+  ${folded('Screen a list of medicines',`<p>Choose a CSV or XLSX up to 5 MB, or paste up to 500 rows. The first sheet needs a medicine or appraisal ID column; an indication column is optional. A medicine finds the decisions on that active substance or brand, including combinations and German or French spellings. An indication narrows them. The file stays in this browser.</p>
+  <label>Import list<input type="file" id="batchfile" accept=".xlsx,.csv,.txt,.tsv"></label>
+  <p id="filemsg" role="status"></p><label>One row per line: a medicine, Medicine | indication, or an appraisal ID<textarea id="batchtext" name="batch" placeholder="Ribociclib&#10;Pembrolizumab | lung cancer&#10;CT-19944">${esc(pico.list.join('\n'))}</textarea></label>
+  <label class="checkline"><input type="checkbox" name="strict" ${pico.strict?'checked':''}> Only decisions that match the indication as well</label>
+  ${btn('clearmolecules','X','Clear list','ghost')}`,pico.list.length>0)}
+  <p id="picoerr" role="alert"></p><div class="actions">${btn('picoreset','RotateCcw','Reset','ghost')}<button type="submit" class="btn primary">${ico('ScanSearch',17)}Find candidates</button></div>
+ </form><div id="reviews" class="review"></div>${info('Screening reads the question into its PICO parts, adds the German and French wording for each, and ranks records on keyword and concept matches combined. The match level shows how much of the question a record meets; a part it does not meet lowers its level and never hides it. Confirm eligibility yourself in the source.') }`;
+ drawReviews();
+}
+async function screen(data){
+ let p=data.get('p').trim(),i=data.get('i').trim(),c=data.get('c').trim(),o=data.get('o').trim(),strict=data.get('strict')==='on',rows=parseList(data.get('batch'));
+ if(!p&&!i&&!c&&!rows.length){$('#picoerr').textContent='Enter a question, population, medicine, appraisal ID or list.';return}
+ $('#picoerr').textContent='';
+ if(rows.length>500){$('#picoerr').textContent='Use a maximum of 500 rows.';return}
+ const keep=r=>!i||r.names.includes(norm(i))||r.code===key(i);
+ let hits,report=[],match=null,read=null;
+ if(rows.length){
+  // The list decides which decisions, in its own order; population and intervention still narrow them.
+  const ordered=new Map();
+  rows.forEach((row,n)=>{
+   const m=matchRow(row,strict);
+   for(const r of m.hits)if(!ordered.has(r.id))ordered.set(r.id,r);
+   report.push({row:n+1,drug:row.drug,indication:row.indication,id:row.id,found:m.hits.length,how:m.how,ids:m.hits.map(r=>r.ref)});
+  });
+  const inPopulation=p?new Set(search([...ordered.values()],p,emptyFilters(),'Relevance').map(r=>r.id)):null;
+  hits=[...ordered.values()].filter(r=>(!inPopulation||inPopulation.has(r.id))&&keep(r));
+ }else{
+  // The PICO pipeline (pico.js): read the question, rank, sort into match levels, explain.
+  const job=screen.job={},say=msg=>{if(screen.job===job&&$('#reviews'))$('#reviews').innerHTML='<div class="card loading" role="status">'+esc(msg)+'</div>'};
+  say('Preparing the search…');
+  try{
+   const res=await picoSearch.run(p,{i,c,o},say);
+   if(screen.job!==job)return;
+   hits=res.rows.map(x=>x.r);
+   match=new Map(res.rows.map(x=>[x.r.id,{level:x.level,label:x.label,why:x.why,claude:x.claude||''}]));
+   read={banner:res.banner,chips:picoSearch.chips(res.q),notes:res.q.notes,claude:!!res.q.claude,reranked:res.q.reranked||0};
+  }catch(e){console.error(e);if(screen.job===job)$('#reviews').innerHTML='';$('#picoerr').textContent='The search could not run. Reload the page and try again.';return}
+ }
+ pico={p,i,c,o,strict,list:rows.map(rowLine),rows,report,hits,match,read,level:'All',lookup:'All',page:1,decisions:{},
+  miss:report.filter(r=>!r.found).map(r=>r.id||r.drug),notes:{}};
+ drawReviews();$('#reviews').scrollIntoView({block:'start'});
+}
+function updateReviewCounts(){
+ if($('#reviewcount'))$('#reviewcount').textContent=pico.hits.length+(pico.hits.length===1?' candidate · ':' candidates · ')+pico.hits.filter(r=>pico.decisions[r.id]==='Include').length+' included · '+pico.hits.filter(r=>pico.decisions[r.id]==='Exclude').length+' excluded';
+}
+async function reviewNote(r){
+ const cache=pico;if(cache.notes[r.id])return cache.notes[r.id];
+ const d=await originalDetail(r);
+ const cc=norm([comparator(r,d),...(d.groups||[]).map(g=>g.comparator_therapy)].join(' '));
+ const oo=norm([verdict(r,d),...(d.ratings||[]).map(g=>g.reasoning),...(d.groups||[]).map(g=>[g.mortality,g.morbidity,g.quality_of_life,g.adverse_events].join(' '))].join(' '));
+ const extra=[];
+ if(cache.c)extra.push('Comparator '+(cc.includes(norm(cache.c))?'term found':'term not found'));
+ if(cache.o){
+  const lookup={mortality:['mortality','mortalite','mortalitat','overall survival','gesamtuberleben','survie globale'],'quality of life':['qualite de vie','lebensqualitat','quality of life'],safety:['safety','tolerance','nebenwirkungen']};
+  extra.push('Outcome '+((lookup[norm(cache.o)]||[norm(cache.o)]).some(t=>oo.includes(t))?'term found':'term not found'));
+ }
+ return cache.notes[r.id]={brief:summary(r,d),basis:extra.join(' · ')||'Population or medicine match',outcome:extra.find(x=>x.startsWith('Outcome'))||'',comp:comparator(r,d)};
+}
+function listReportBlock(){
+ // One line per row of the list: what it found and how, as in the Streamlit list report.
+ const rep=pico.report||[];
+ if(!rep.length)return '';
+ const found=rep.filter(r=>r.found).length;
+ return folded('List report · '+found+' of '+rep.length+(rep.length===1?' row':' rows')+' found',
+  `<div class="listscroll"><table class="listreport"><thead><tr><th>Row</th><th>Your medicine</th><th>Your indication</th><th>Your ID</th><th>Found</th><th>Matched on</th><th>Decisions</th></tr></thead><tbody>${rep.map(r=>`<tr${r.found?'':' class="nomatch"'}><td>${r.row}</td><td>${esc(r.drug)}</td><td>${esc(r.indication)}</td><td>${esc(r.id)}</td><td>${r.found}</td><td>${esc(r.how)}</td><td>${esc(r.ids.slice(0,15).join(', '))}${r.ids.length>15?' …':''}</td></tr>`).join('')}</tbody></table></div>
+  <div class="actions">${btn('listreport','Download','Download list report','outline small')}</div>`,found<rep.length);
+}
+function drawReviews(){
+ if(!pico.hits||!$('#reviews'))return;
+ const rows=pico.hits.filter(r=>(pico.lookup==='All'||(pico.decisions[r.id]||'Review')===pico.lookup)&&(!pico.match||pico.level==='All'||pico.match.get(r.id)?.label===pico.level));
+ const m=r=>pico.match?.get(r.id),tone=['green','amber','grey'];
+ const read=pico.read?`<div class="card picoread"><p class="picobanner">${esc(pico.read.banner)}</p>
+  ${pico.read.chips.length?`<div class="chips">${pico.read.chips.map(([k,v,w])=>`<span class="chip"${w?` title="Also searched as: ${esc(w)}"`:''}><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>`:''}
+  <small>${pico.read.claude?'Read by Claude, with the built-in rules'+(pico.read.reranked?'; Claude also checked the top '+pico.read.reranked+' results':''):'Read by the built-in rules'}.${pico.read.notes.map(n=>' '+esc(n)).join('')}</small></div>`:'';
+ const levels=pico.match?`<select aria-label="Match level" id="levelfilter">${['All',...new Set([...pico.match.values()].map(x=>x.label))].map(s=>`<option value="${esc(s)}" ${pico.level===s?'selected':''}>${s==='All'?'All match levels':esc(s)}</option>`).join('')}</select>`:'';
+ pico.page=Math.max(1,Math.min(pico.page,Math.ceil(rows.length/10)));
+ const portion=rows.slice((pico.page-1)*10,pico.page*10);
+ $('#reviews').innerHTML=read+`<div class="costbar"><b id="reviewcount"></b><div class="actions">${levels}<select aria-label="Review status" id="reviewfilter">${['All','Include','Review','Exclude'].map(s=>`<option ${pico.lookup===s?'selected':''}>${s}</option>`).join('')}</select>${btn('picoexport','Download','Export','outline')}</div></div>
+ ${listReportBlock()||(pico.miss?.length?folded(pico.miss.length+(pico.miss.length===1?' term':' terms')+' without a match','<p>'+pico.miss.map(esc).join(', ')+'</p>',true):'')}
+ <div class="card">${portion.length?portion.map(r=>`<div class="reviewitem"><div>${m(r)?`<span class="tag ${tone[m(r).level]||'grey'} level">${esc(m(r).label)}</span>`:''}<button class="textlink" data-act="openrecord" data-val="${esc(r.id)}">${esc(r.brand)}</button><small>${r.agency} · ${esc(r.ref)} · ${fmtDate(r.day)}</small></div><p>Opening evidence…</p><select data-review="${esc(r.id)}" aria-label="Decision for ${esc(r.ref)}">${['Review','Include','Exclude'].map(s=>`<option ${s===(pico.decisions[r.id]||'Review')?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')+pager(rows.length,pico.page,10,'picopage'):'<div class="loading">No candidates in this view.</div>'}</div>`;
+ updateReviewCounts();
+ const items=$$('.reviewitem p');
+ const why=r=>m(r)?'<small class="why">'+esc(m(r).why)+'</small>'+(m(r).claude?'<small class="why claude">Claude: '+esc(m(r).claude)+'</small>':''):'';
+ portion.forEach(async(r,i)=>{items[i].innerHTML='Opening evidence…'+why(r);try{let n=await reviewNote(r);items[i].innerHTML=excerpt(n.brief,135)+(m(r)?why(r)+(n.outcome?'<small>'+esc(n.outcome)+'</small>':''):'<small>'+esc(n.basis)+'</small>')}catch{items[i].innerHTML='Review the official source.'+why(r)}});
+}
+async function picoExport(){
+ const current=pico;
+ if(!current.hits?.length&&!current.miss?.length){toast('Nothing to export');return}
+ const rows=[['Review','Match level','Match reason','Claude reason','Appraisal ID','Agency','Medicine','Active substance','Indication','Comparator','Outcome','Screening basis','Source','PICO question','Intervention query','Comparator query','Outcome query']];
+ toast('Preparing the screening workbook…');
+ // read in part order (each part file loads once), written in screening order
+ const notes=new Map();
+ for(const r of [...current.hits].sort((a,b)=>a.part-b.part)){
+  if(pico!==current)return;
+  notes.set(r.id,await reviewNote(r).catch(()=>({brief:'Check original',comp:'',basis:'Source review required'})));
+ }
+ for(const r of current.hits){
+  const n=notes.get(r.id),m=current.match?.get(r.id);
+  rows.push([current.decisions[r.id]||'Review',m?.label||'',m?.why||'',m?.claude||'',r.ref,r.agency,r.brand,r.inn,n.brief,n.comp,r.outcome,m?[m.why,n.outcome].filter(Boolean).join(' · '):n.basis,r.url,current.p,current.i,current.c,current.o]);
+ }
+ for(const name of current.miss)rows.push(['Unmatched','','','','','',name,'','','','','No matching record under current criteria','',current.p,current.i,current.c,current.o]);
+ xlsx(rows,'Emanica_screening_'+asof);toast('Screening workbook exported');
+}
+

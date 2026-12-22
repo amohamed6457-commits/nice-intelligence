@@ -220,3 +220,27 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 .listreport{font-size:.86rem}.listreport th,.listreport td{padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
 .listreport th{font-weight:600;color:var(--muted);white-space:nowrap}.listreport tr.nomatch td{background:#fff8ec}
 .checkline{display:flex!important;align-items:center;gap:9px;margin:10px 0;font-weight:500}
+
+/* Original or English (machine translation), per agency */
+.langbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px 11px;margin:0 0 16px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:#f8fbfc}
+.langicon{display:inline-flex;color:var(--teal)}
+.langseg{display:inline-flex;padding:2px;border:1px solid var(--edge);border-radius:8px;background:#fff}
+.langseg button{padding:4px 11px;border-radius:6px;font-size:.85rem;font-weight:560;color:var(--muted);cursor:pointer}
+.langseg button[aria-pressed=true]{background:var(--pale);color:var(--dark);font-weight:640}
+.langseg button:hover{color:var(--teal)}
+.langseg button:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
+.langbar small{flex:1 1 220px;font-size:.8rem;line-height:1.4;color:var(--muted)}
+.ap-title .langbar{margin:14px 0 0;max-width:760px}
+
+/* PICO screening: the question box, what was read, match levels and reasons */
+.picoq{display:block;margin-bottom:6px}.picoq textarea{min-height:64px!important;font-size:1rem}
+.picohint{color:var(--muted);font-size:.86rem!important;margin:4px 0 16px!important}
+.picofields{grid-template-columns:repeat(3,1fr)}.opt{color:var(--muted);font-weight:450;font-size:.8rem}
+.picoread{padding:16px 19px;margin-bottom:14px}.picobanner{margin:0;font-weight:600;color:var(--dark)}
+.picoread .chips{margin-top:10px;gap:6px}.picoread .chip{display:inline-flex;gap:6px;align-items:baseline;border:1px solid var(--line);border-radius:7px;padding:4px 8px;font-size:.84rem;background:#f8fbfc}
+.picoread .chip b{font-weight:620;color:var(--teal)}.picoread small{display:block;margin-top:10px;color:var(--muted)}
+.reviewitem .level{display:inline-block;margin-bottom:6px;padding:3px 7px;font-size:.74rem}
+.reviewitem small.why{color:#35506a}.reviewitem small.claude{color:#6a4fa3}
+@media (max-width:760px){.picofields{grid-template-columns:1fr}}
+.review .costbar .actions{flex-wrap:wrap}
+@media (max-width:760px){.review .costbar .actions{width:100%}.review .costbar .actions select{flex:1 1 140px;min-width:0}}

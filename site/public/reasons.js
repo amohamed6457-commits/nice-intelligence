@@ -123,18 +123,22 @@ const themes=[
  ['Subgroups',/subgruppe|teilpopulation|patientengruppe|sous groupe|sous population|subgroup|menopausal/]
 ];
 const reasonCues=/gesamtbetrachtung|gesamtschau|abwagungsentscheidung|abw[a]gung|zusammenfassend|massgeblich|berucksichtigt|vor dem hintergrund|aufgrund|mangels|vorteil|nachteil|keine .*daten|wird abgeleitet|compte tenu|prenant en compte|en raison|au regard|demonstration|superiorite|considerant|tenant compte|absence|incertitude|modeste|faible ampleur|ne permet|justifi|surcroit|pas etabli|insuffisance|aucune difference/;
+// In English (a machine translation, d._english) the same evidence is found with English cues.
+const englishCues=/overall assessment|in summary|on balance|weigh|taking into account|in view of|in the light of|on the basis of|due to|owing to|because of|in the absence of|absence of|lack of|advantage|disadvantage|no (?:suitable |usable |assessable |relevant )?data|is derived|considering|demonstrat|superiority|uncertain|modest|small (?:effect|magnitude)|does not allow|not established|insufficien|no (?:statistically significant )?differences?|justif|excess (?:toxicity|adverse)/;
+const englishProse=/\b(?:the|of|and|was|were|is|are|with|for|in|to|no|not|than|this)\b/;
 const reasonsState={data:[]};
 function resetReasons(){Object.assign(reasonsState,{text:'',topic:'All evidence',i:0,j:1})}
 resetReasons();
 const topicNames=s=>themes.filter(t=>t[1].test(norm(s))).map(t=>t[0]);
 const clinicalSource=(r,d)=>reviewedReasons[r.id]?.url||d.docs?.find(x=>r.de?/tragende grunde/i.test(norm(x[0]))&&!/_en\.pdf/i.test(x[2]):/committee opinion/i.test(x[0])&&/avis/i.test(x[1]))?.[2]||r.url;
 function sourceSnippets(r,d){
- const curated=reviewedReasons[r.id],items=[],seen=new Set();
+ const curated=reviewedReasons[r.id],items=[],seen=new Set(),o=d._original||d;
+ const mt=(shown,original)=>d._english&&shown&&shown!==original?' · English machine translation':'';
  function push(text,type,url,page,rank,explain='',checked=false){
   const clean=(text||'').replace(/\s+/g,' ').trim(),s=norm(clean);
   const dedupe=type.startsWith('Group ')?type+' '+s:s;
   if(clean.length<18||seen.has(dedupe)||!/[a-z]/.test(s))return;
-  const tags=topicNames(clean+' '+explain+' '+type),signals=reasonCues.test(s);
+  const tags=topicNames(clean+' '+explain+' '+type),signals=reasonCues.test(s)||!!(d._english&&englishCues.test(s));
   if(!checked&&!tags.length&&!signals)return;
   if(!checked&&!signals&&tags.length===1&&tags.includes('Comparison method')&&/apporte pas d amelioration|ne presente pas d amelioration/.test(s))return;
   if(!checked&&/^(?:bei der vorliegenden bewertung|das hier bewertete anwendungsgebiet|die vorliegende nutzenbewertung|avis (?:de)?favorable au remboursement|l essentiel avis |als zweckmassige vergleichstherapie|g ba concluded|the resolution|the committee|this assessment|no structured|zusatznutzen des arzneimittels)/.test(s))return;
@@ -148,19 +152,20 @@ function sourceSnippets(r,d){
   for(const sentence of chunks){
    const t=sentence.trim(),s=norm(t);
    if(t.length<32||/^(\d+ ){3,}|^seite \d|^copyright|^courtesy|^table /.test(s))continue;
-   if(r.de&&!/\b(der|von|fur|die|dem|zu|auf|mit|ein|im|ist|des|keine|den|wurden|zeigt|vor|sind)\b/.test(s))continue;
-   if(!r.de&&!/\b(le|la|de|du|des|pour|en|au|les|par|aux|dans|un|une|sur|au|absence|a)\b/.test(s))continue;
+   const english=d._english&&englishProse.test(s);
+   if(r.de&&!english&&!/\b(der|von|fur|die|dem|zu|auf|mit|ein|im|ist|des|keine|den|wurden|zeigt|vor|sind)\b/.test(s))continue;
+   if(!r.de&&!english&&!/\b(le|la|de|du|des|pour|en|au|les|par|aux|dans|un|une|sur|au|absence|a)\b/.test(s))continue;
    if(t.length<=720)push(t,type,url,null,rank);
    else for(const sub of t.split(/\s+(?=[•➔‒–] )|(?<=;)\s+|(?<=,)\s+(?=(?:die |dass |insbesondere |eine |da |la |le |les |une |un |et |avec ))/g))if(sub.length>=42)push(sub,type,url,null,rank-1);
   }
  }
  if(r.de){
-  passage(d.decision_reasoning,'G-BA reasoning',clinicalSource(r,d),20);
+  passage(d.decision_reasoning,'G-BA reasoning'+mt(d.decision_reasoning,o.decision_reasoning),clinicalSource(r,d),20);
   for(const [i,g] of (d.groups||[]).entries()){
    for(const [k,label] of Object.entries({mortality:'Mortality',morbidity:'Morbidity',quality_of_life:'Quality of life',adverse_events:'Safety'})){
     const t=g[k];if(!t||/^(?:-|k\. A\.|n\. ?a\.)$/i.test(t))continue;
     const pg=d.passages?.find(p=>p[0].startsWith('Decision')&&norm(p[2]).includes(norm(t))&&t.length>50);
-    push(t,'Group '+(i+1)+' · '+label,pg?.[3]||r.url,pg?.[1],4,translateFinding[t]||'');
+    push(t,'Group '+(i+1)+' · '+label+mt(t,(g._original||g)[k]),pg?.[3]||r.url,pg?.[1],4,translateFinding[t]||'');
    }
   }
   // A decision passage can include multiple pages and endpoint tables. Only use short finding sentences.
@@ -168,8 +173,8 @@ function sourceSnippets(r,d){
    if(t.length<270&&/^(?:There (?:are|were) no |No (?:assessable|usable|suitable) data|Es liegen keine |Kein für die Nutzenbewertung)/i.test(t.trim()))push(t,'Decision finding',p[3],p[1],3);
   }
  }else{
-  for(const z of d.ratings||[])passage(z.reasoning,z.rating_type+' · '+z.rating,r.url,z.rating_type==='ASMR'?20:14);
-  passage(d.decision_reasoning,'HAS committee findings',r.url,17);
+  for(const z of d.ratings||[])passage(z.reasoning,z.rating_type+' · '+z.rating+mt(z.reasoning,(z._original||z).reasoning),r.url,z.rating_type==='ASMR'?20:14);
+  passage(d.decision_reasoning,'HAS committee findings'+mt(d.decision_reasoning,o.decision_reasoning),r.url,17);
  }
  return items.sort((a,b)=>b.score-a.score);
 }
@@ -197,7 +202,15 @@ function highlights(o){
  [/aussagekraft.{0,95}limitiert|incertitudes? sur|incertitudes? concernant|immaturite des donnees/,'Uncertainty about the evidence'],
  [/quantite d effet (?:jugee )?modeste|faible quantite d effet/,'Effect size judged modest']
  ];
- const findings=signals.filter(([rx])=>o.excerpts.some(x=>rx.test(norm(x.text)))).map(x=>x[1]);
+ if(o.d?._english)signals.push(
+  [/no data (?:were |was )?(?:submitted|available|presented)|no (?:suitable|usable|assessable|relevant) data/,'Missing or unusable evidence for at least one outcome or population'],
+  [/(?:absence of|no|lack of) (?:statistically significant )?(?:difference|demonstration|data|evidence).{0,55}overall survival|overall survival.{0,46}no statistically significant/,'Limitations in the overall survival evidence'],
+  [/excess (?:toxicity|adverse)|disadvantages? (?:in|for|regarding) (?:side effects|adverse events)/,'Adverse effects highlighted'],
+  [/(?:absence of|no|lack of) (?:a )?direct(?:ly)? compar/,'Missing direct comparison'],
+  [/indirect comparison/,'Indirect comparison discussed'],
+  [/(?:validity|informative value|meaningfulness).{0,95}limited|uncertaint(?:y|ies) (?:about|regarding|concerning|on|surrounding)|immatur(?:e|ity of the) data/,'Uncertainty about the evidence'],
+  [/modest (?:effect|quantity of effect|treatment effect)|effect (?:size )?(?:judged|considered|deemed) modest/,'Effect size judged modest']);
+ const findings=[...new Set(signals.filter(([rx])=>o.excerpts.some(x=>rx.test(norm(x.text)))).map(x=>x[1]))];
  if(findings.length)return findings.slice(0,3).join(' · ');
  if(o.excerpts.length)return o.tags.length?'Topics in the extracted record include '+o.tags.slice(0,4).join(', ').toLowerCase()+'.':'See the extracted wording below for the committee’s assessment.';
  return 'No explanatory passage was identified in the indexed evidence. Check the official document for the rationale.';

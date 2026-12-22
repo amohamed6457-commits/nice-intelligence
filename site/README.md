@@ -20,6 +20,14 @@
 
 Open `https://<your-project>.pages.dev/api/visitors?key=<ADMIN_KEY>` for a table, or add `&format=csv` for a file you can open in Excel. A wrong key answers "Not found". Sign-ins are kept in KV, so unlike the Streamlit log they survive every deploy.
 
+## Claude in PICO screening (optional)
+
+PICO screening works without this: the Explorer reads the question, expands it into German and French, ranks and explains the results on its own. With a key, Claude also reads each question and checks the top 30 results, adding a one-line reason to each (`functions/api/pico.js`). Claude can lower a record's match level but never raise it, and if Claude is unavailable or over its limit, the Explorer's own result stands.
+
+To switch it on: in the Pages project, **Settings > Variables and secrets > Add**, type **Secret**, name `ANTHROPIC_API_KEY`, value a new key from the Anthropic Console (not one that has been shared before). Redeploy. To switch it off, delete the secret and redeploy.
+
+Optional variables: `PICO_MODEL` (default `claude-haiku-5-5`), `PICO_AI_PER_DAY` (Claude calls a day for the whole site, default 400) and `PICO_AI_PER_IP` (a day from one address, default 40). A search makes two calls, of about 1,000 and 6,000 input tokens. Answers are cached for 30 days in the `VISITORS` namespace (keys `pico:`), with the daily counts (keys `ai:`), so a repeated question costs nothing. Only G-BA and HAS text from the public site is sent.
+
 ## Updating the site
 
 ```powershell

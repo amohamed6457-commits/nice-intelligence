@@ -79,7 +79,7 @@ async function unpack(file){
  const stream=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
  return await new Response(stream).json();
 }
-function detail(r){
+function originalDetail(r){
  if(!datasets.has(r.id)){
    if(datasets.size>=128)datasets.delete(datasets.keys().next().value);
    let req;
@@ -95,6 +95,58 @@ function detail(r){
  }
  return datasets.get(r.id);
 }
+// ── English: a machine translation for reading ───────────────────────────────
+// One switch per agency (German G-BA, French HAS), remembered in this browser, as
+// in the Streamlit sidebar. The original stays the record: exports, quotes and
+// page links use it, and only translations that passed explorer.reliable() exist.
+const LANGUAGE_KEY='emanica.language';
+let languages=(()=>{try{return JSON.parse(localStorage.getItem(LANGUAGE_KEY)||'{}')||{}}catch{return {}}})();
+const inEnglish=r=>!!(r&&r.en&&languages[r.agency]==='English');
+const sourceLanguage=r=>r&&r.agency==='G-BA'?'German':'French';
+function setLanguage(agency,value){
+ languages={...languages,[agency]:value==='English'?'English':'Original'};
+ try{localStorage.setItem(LANGUAGE_KEY,JSON.stringify(languages))}catch{}
+}
+const englishParts=new Map(),englishDetails=new Map();
+function englishFor(r){
+ if(!STATIC)return fetch('/api/english?id='+encodeURIComponent(r.id)).then(res=>{if(!res.ok)throw Error('Data request failed');return res.json()});
+ const part='en'+r.part;
+ if(!englishParts.has(part)){
+  if(englishParts.size>=12)englishParts.delete(englishParts.keys().next().value);
+  englishParts.set(part,unpack(part).catch(e=>{englishParts.delete(part);throw e}));
+ }
+ return englishParts.get(part).then(chunk=>chunk[r.id]||{});
+}
+function translated(d,en){
+ if(!en||!Object.keys(en).length)return d;
+ const out={...d,_original:d,_english:true};
+ for(const [k,v] of Object.entries(en.f||{}))out[k]=v;
+ if(en.g)out.groups=(d.groups||[]).map((g,i)=>en.g[i]?{...g,...en.g[i],_original:g}:g);
+ if(en.r)out.ratings=(d.ratings||[]).map((o,i)=>en.r[i]?{...o,reasoning:en.r[i],_original:o}:o);
+ const swap=(rows,i,at,text)=>{const y=[...rows[i]];y[at]=text;return y};
+ if(en.e)out.econ=(d.econ||[]).map((x,i,all)=>en.e[i]?swap(all,i,5,en.e[i]):x);
+ if(en.p)out.passages=(d.passages||[]).map((x,i,all)=>en.p[i]?swap(all,i,2,en.p[i]):x);
+ return out;
+}
+// What every view shows: the record in the reader's chosen language. If the English
+// cannot be loaded, the original is shown rather than nothing.
+function detail(r){
+ const original=originalDetail(r);
+ if(!inEnglish(r))return original;
+ if(!englishDetails.has(r.id)){
+  if(englishDetails.size>=128)englishDetails.delete(englishDetails.keys().next().value);
+  englishDetails.set(r.id,original.then(d=>englishFor(r).then(en=>translated(d,en),e=>{console.warn('English unavailable',e);englishDetails.delete(r.id);return d})));
+ }
+ return englishDetails.get(r.id);
+}
+// The Search explorer's cards show each record's indication; its English loads once.
+let englishSummaries=null;
+function loadEnglishSummaries(){
+ if(!englishSummaries)englishSummaries=unpack('english').then(m=>summariesReady=m||{}).catch(e=>{console.warn('English summaries unavailable',e);englishSummaries=null;return {}});
+ return englishSummaries;
+}
+let summariesReady={};
+const englishSummary=r=>inEnglish(r)?summariesReady[r.id]:null;
 function prepare(r){
  r.brief=briefs[r.id]||[];
  r.de=r.agency==='G-BA';

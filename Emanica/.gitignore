@@ -1,0 +1,8 @@
+*.db
+*.db-*
+*.building
+*.sqlite*
+backups/
+__pycache__/
+*.pyc
+.env

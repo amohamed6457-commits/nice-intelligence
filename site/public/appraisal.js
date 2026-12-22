@@ -155,6 +155,7 @@ const appraisal=(()=>{
     <h1>${esc(r.brand)} ${r.inn&&norm(r.brand)!==norm(r.inn)?'<span>'+esc(r.inn)+'</span>':''}</h1>
     <p>${excerpt(summary(r,d),440)}</p>
     ${d.warning?'<div class="warning">'+esc(d.warning)+'</div>':''}
+    ${langBar(r,d)}
    </header>
    <nav class="ap-nav" aria-label="Appraisal sections">${[['verdict','Verdict'],['comparison','Treatment comparison'],['endpoints','Endpoints & ITC'],['pricing','Prices & costs'],['sources','Sources']].map(([id,n])=>`<button data-act="apjump" data-val="${id}">${n}</button>`).join('')}</nav>
    <section class="card ap-verdict" id="ap-verdict"><div class="ap-head"><h2>${ico('Landmark',21)}Verdict and reasoning</h2>${link(o.doc,'Official source')}</div>

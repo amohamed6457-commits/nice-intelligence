@@ -1,0 +1,335 @@
+"""Local Emanica interface backed by SQL. The public views keep the existing NICE lock."""
+import hashlib, json, os, re, unicodedata
+from collections import defaultdict, Counter
+from pathlib import Path
+from urllib.parse import urlparse
+from store import records, sheet_select, qi
+def tidy(val):
+    return re.sub(r'\s+',' ',str(val if val is not None else '')).strip()
+
+def norm(val):
+    return ''.join(s for s in unicodedata.normalize('NFD',tidy(val).lower()) if not unicodedata.combining(s))
+def url(u):
+    u=tidy(u)
+    try: loc=urlparse(u)
+    except ValueError: return ''
+    return u if loc.scheme=='https' and loc.hostname in ('www.has-sante.fr','www.g-ba.de','has-sante.fr','g-ba.de') else ''
+def date(v):
+    return tidy(v)[:10] if re.match(r'^\d{4}-\d\d-\d\d',tidy(v)) else ''
+def get(src,fields):
+    return {k:src[k] for k in fields.split() if src.get(k) is not None}
+def proc(r,de):
+    typ=norm(r.get('assessment_type'))
+    if de: return 'Benefit assessment'
+    if 'precoce' in typ or 'early access' in typ or r['appraisal_id'].startswith('CT_AP'):return 'Early access'
+    if 'renouvel' in typ:return 'Renewal'
+    if 'reeval' in typ or 're-eval' in typ: return 'Reassessment'
+    if 'extension' in typ or 'nouvelle indication' in typ:return 'Indication extension'
+    if typ.startswith('inscription') or 'primo-insc' in typ:return 'Initial listing'
+    return 'Other procedure'
+def outcome(r,de,typ):
+    d=tidy(r.get('decision_simple'))
+    if de:
+        if d.startswith('Mixed') or '; Non-quantifiable' in d:return 'Mixed by subgroup'
+        if d.startswith('Completed'):return 'See resolution'
+        if d.startswith('See procedure'):
+            return {'Verfahren eingestellt':'Discontinued','wurde freigestellt':'Exempt','Verfahren ausgesetzt':'Suspended','Verfahrensstart verschoben':'Postponed'}.get(r.get('procedure_status'),'In progress')
+        if 'deemed established' in d: return 'Extent unspecified'
+        if 'non-quantifiable' in d.lower():return 'Non-quantifiable'
+        return d or 'Not recorded'
+    if typ=='Early access':
+        txt=norm(r.get('indication') or d)[:240]
+        if re.search(r'refus|defavorabl|non.renouvel|n.est pas',txt):return 'Access refused'
+        if re.search('renew|renouvel',txt):return 'Access renewed'
+        if re.search('octroye|granted',txt):return 'Access granted'
+        return 'Early access'
+    if 'reimbursement opinion' in d:return d.split(' ')[0]
+    if ';' in tidy(r.get('SMR_rating')):return 'Mixed ratings'
+    if norm(r.get('SMR_rating'))=='insuffisant':return 'SMR insufficient'
+    asmr=tidy(r.get('ASMR_rating'))
+    if re.fullmatch('I|II|III|IV|V',asmr):return 'ASMR '+asmr
+    if ';' in asmr:return 'Mixed ratings'
+    return {'important':'SMR substantial','modere':'SMR moderate','faible':'SMR low'}.get(norm(r.get('SMR_rating')),'See opinion')
+def names(r,de):
+    original=tidy(r.get('generic_name'))
+    title=tidy(r.get('title_generic_name'))
+    inn=original
+    issue=''
+    if not de and norm(original)=='iohexol' and 'iohexol' not in norm(r.get('source_title')) and 'omnipaque' not in norm(r.get('brand_name')):
+        inn=title
+        issue='The ingredient field lists iohexol, which is missing from the opinion title. Check the title and original source before use.'
+    if inn.lower() in ('n/r','n/a','nr','not specified',''):inn=title
+    if not de and title and norm(inn).startswith(norm(title)+' (') and len(title)>=4:inn=title
+    inn=re.sub(r'\s*\(\(.*?\)\)','',inn).strip(' /')
+    if inn.upper() in ('N/R','N/A','NR'):inn=''
+    if norm(inn) in ('trastuzumab deruxtecan','abemaciclib','ado-trastuzumab emtansine','ipilimumab','nivolumab'):inn=norm(inn)
+    if inn and inn[0].islower():inn=inn[0].upper()+inn[1:]
+    brand=tidy(r.get('brand_name') or r.get('drug_name')).replace('®','').strip()
+    if brand.isupper() and len(brand)>4:brand=brand[0]+brand[1:].lower()
+    return brand or inn or r['appraisal_id'],inn,issue
+
+
+def catalog(db):
+    counts=defaultdict(Counter)
+    for name,tab in [('groups','gba_subgroups'),('docs','documents'),('ratings','has_ratings'),('costs','gba_treatment_costs'),('econ','economic_findings')]:
+        clause=" WHERE institution IN ('HAS','G-BA')" if tab=='documents' else " WHERE institution='HAS'" if name=='econ' else ''
+        if name=='docs':
+            for ref,link in db.execute('SELECT appraisal_id,source_url FROM documents'+clause):
+                if url(link): counts[ref]['docs']+=1
+        else:
+            for ref,count in db.execute('SELECT appraisal_id,count(*) FROM '+qi(tab)+clause+' GROUP BY appraisal_id'): counts[ref][name]=count
+    with_icer={r[0] for r in db.execute("SELECT DISTINCT appraisal_id FROM economic_findings WHERE institution='HAS' AND finding_type='Reported incremental cost-effectiveness ratio' AND typeof(value) IN ('real','integer')")}
+    index=[];ids=Counter();stats=Counter();english_refs=translated_refs(db)
+    for sheet,de in [('G-BA_Recent',True),('HAS_Recent',False)]:
+      for r in records(db,sheet):
+        a=r['appraisal_id']
+        b,inn,warning=names(r,de)
+        typ=proc(r,de)
+        o=outcome(r,de,typ)
+        agency='G-BA' if de else 'HAS'
+        ids[a]+=1
+        uid=a if ids[a]==1 else a+'~'+str(ids[a])
+        links=counts[a]
+        source=url(r.get('official_source_url'))
+        area=tidy(r.get('therapeutic_area'))
+        indication=tidy(r.get('indication'))
+        raw=tidy(r.get('source_title'))
+        comp=tidy(r.get('comparator_therapy') or r.get('comparator'))
+        if comp.startswith('Not applicable'):comp=''
+        atc=tidy(r.get('ATC_codes'))
+        has_cost=bool(links.get('costs'))
+        has_icer=a in with_icer
+        has_groups=links['groups']
+        has_ratings=links['ratings']
+        has_price=r.get('public_pack_price_min_EUR')!=None and not warning
+        d=date(r.get('decision_date'))
+        entry=dict(id=uid,ref=a,agency=agency,brand=b,inn=inn,day=d,publication=date(r.get('publication_date')),outcome=o,procedure=typ,
+                   topic=area,flagged=bool(warning),summary=indication[:720] or raw,terms=' '.join([raw,indication[:1000],atc]).strip(),smr=tidy(r.get('SMR_rating')),asmr=tidy(r.get('ASMR_rating')),
+                   docCount=links['docs'],groups=has_groups,ratings=has_ratings,cost=has_cost,icer=has_icer,price=has_price,
+                   econ=links['econ'],orphan=tidy(r.get('orphan_status')) in ('1','Yes','ja','True'),url=source,part=len(index)//25)
+        if tidy(a) in english_refs or any(translate(r.get(k)) for k in EN_FIELDS):entry['en']=True
+        index.append(entry)
+        stats[agency]+=1;stats['docs']+=entry['docCount'];stats['costs']+=links['costs'];stats['icer']+=int(has_icer);stats['groups']+=has_groups;stats['ratings']+=has_ratings;stats['issues']+=int(bool(warning))
+
+    return dict(asof=db.execute("SELECT value FROM metadata WHERE key='asof'").fetchone()[0],stats=stats,rows=index)
+
+def detail(db,ref):
+    def related(sheet):
+        sql,p=sheet_select(db,sheet)
+        sql=sql.replace(' ORDER BY row_id',(' AND ' if p else ' WHERE ')+'appraisal_id=? ORDER BY row_id')
+        for x in db.execute(sql,[*p,ref]): yield {k:v for k,v in dict(x).items() if v is not None}
+    owner=db.execute("SELECT agency FROM appraisal_refs WHERE appraisal_id=? AND agency IN ('G-BA','HAS')",(ref,)).fetchone()
+    if not owner:raise ValueError('Unknown appraisal')
+    de=owner[0]=='G-BA'
+    r=next(related('G-BA_Recent' if de else 'HAS_Recent'),None)
+    if not r: raise ValueError('Unknown appraisal')
+    _,_,warning=names(r,de)
+    has_price=r.get('public_pack_price_min_EUR') is not None and not warning
+    main_record=r
+    addons=defaultdict(lambda:defaultdict(list))
+    def key(r):return tidy(r.get('appraisal_id'))
+    for r in related('Appraisal_Documents'):
+        if r.get('Institution') not in ('G-BA','HAS') or not url(r.get('Source_URL')): continue
+        a=tidy(r['Appraisal_ID'])
+        addons[a]['docs'].append([r.get('Document_Type','Document'),r.get('Document_Title',''),url(r.get('Source_URL')),r.get('language',''),date(r.get('Date'))])
+    for r in related('GBA_Subgroups'):
+        addons[key(r)]['groups'].append(get(r,'subgroup_id decision_date patient_subgroup comparator_therapy benefit_comparator benefit_extent certainty_raw benefit_conclusion mortality morbidity quality_of_life adverse_events'))
+    for r in related('HAS_Ratings'):
+        addons[key(r)]['ratings'].append(get(r,'rating_type rating reasoning'))
+    for r in related('GBA_Treatment_Costs'):
+        addons[key(r)]['costs'].append([r.get(k) for k in 'therapy_label therapy_role annual_cost_lower_EUR annual_cost_upper_EUR document_page resolution_date source_line table_block verification'.split()]+[url(r.get('source_url'))])
+    for r in related('GBA_Decision_Passages'):
+        addons[key(r)]['passages'].append([r.get('section'),r.get('document_page'),r.get('source_text'),url(r.get('source_url')),date(r.get('resolution_date'))])
+    for r in related('Economic_Findings'):
+        if r.get('institution','HAS')!='HAS':continue
+        addons[key(r)]['econ'].append([r.get(k) for k in 'finding_type value unit document_page section source_context verification'.split()]+[url(r.get('source_url'))])
+    
+
+    r=main_record
+    links=addons[ref]
+    detail=get(r,'indication comparator_therapy comparator decision_reasoning patient_population decision_raw decision_simple added_benefit_assessment assessment_type manufacturer procedure_status price_snapshot_date price_basis generic_name source_title data_quality_note')
+    if has_price:detail.update(get(r,'public_pack_price_min_EUR public_pack_price_max_EUR priced_presentation_count'))
+    detail.update(links)
+    detail.update(warning=warning,pdf=url(r.get('resolution_source_url')))
+
+    return detail
+def sections(db,agency,refs=None):
+    result={}
+    tables=db.execute('SELECT * FROM section_map WHERE agency=? ORDER BY rowid',(agency,))
+    for rec in tables:
+        name=rec['table_name']
+        keys=json.loads(rec['raw_keys'])
+        sql='SELECT appraisal_id,'+','.join(map(qi,keys))+' FROM '+qi(name)
+        if refs is not None:sql+=' WHERE appraisal_id IN ('+','.join('?' for _ in refs)+')'
+        section=rec['section']
+        for r in db.execute(sql+' ORDER BY row_id',refs or ()):
+            ref=r[0]
+            if section=='header':
+                h={k:r[k] for k in keys}
+                h['hand']=bool(h.get('hand'))
+                result[ref]=h if agency=='G-BA' else {}
+            else:
+                if ref not in result:continue
+                result[ref].setdefault(section,[]).append({k:r[k] for k in keys if r[k] is not None or (section=='sources' and (result[ref]['hand'] or k not in {'cost_pages','note','patient_page','price_basis'}))})
+    if agency=='G-BA':
+        for rec in result.values():
+            for name in ('sources','annual','packs','consumption','preparation','services','populations','review'):
+                rec.setdefault(name,[])
+    else:
+        for rec in result.values():rec.setdefault('icer',[])
+    return result
+def economics(db):
+    cfg=json.loads(db.execute("SELECT value FROM metadata WHERE key='econ_config'").fetchone()[0])
+    cfg['de']=[r[0] for r in db.execute('SELECT appraisal_id FROM gba_detail_header ORDER BY row_id')]
+    cfg['annual']=db.execute('SELECT count(*) FROM gba_detail_annual').fetchone()[0]
+    ops={}
+    for i,h in enumerate(db.execute('SELECT * FROM has_detail_header ORDER BY row_id')):
+        k=h['appraisal_id']
+        ratios=[{n:r[n] for n in r.keys() if n not in ('appraisal_id','row_id','source_row') and r[n] is not None}
+                for r in db.execute('SELECT * FROM has_detail_icer WHERE appraisal_id=? ORDER BY row_id',(k,))]
+        base=next((r for r in ratios if (r.get('outcome_unit') or 'QALY')=='QALY' and (r.get('icer') or 0)>0),None)
+        ops[k]=dict(id=k,name=h['name'],date=h['date'],url=h['url'],hand=bool(h['hand']),base=base,
+            part='ceesp'+str(i//8),hasIcer=any(r.get('icer') is not None for r in ratios))
+    cfg['opinions']=ops
+    return cfg
+# ── English: a machine translation for reading ─────────────────────────────────
+# translate_passages.py in the repo writes translations.json: the English for each
+# German or French text, keyed by sha1 of the stripped original (first 16 hex
+# characters), the same lookup the Streamlit app uses. Nothing is translated here;
+# a text without an entry simply stays in its original language.
+TRANSLATIONS=Path(os.environ.get('EMANICA_TRANSLATIONS') or Path(__file__).resolve().parents[1]/'translations.json')
+EN_FIELDS='indication comparator_therapy comparator decision_reasoning patient_population decision_raw added_benefit_assessment'.split()
+EN_GROUP='patient_subgroup comparator_therapy benefit_comparator benefit_conclusion mortality morbidity quality_of_life adverse_events'.split()
+_translations=None
+def translations():
+    global _translations
+    if _translations is None:
+        try:
+            raw=json.loads(TRANSLATIONS.read_text(encoding='utf-8'))
+            _translations={k:v for k,v in raw.items() if isinstance(v,str) and v.strip() and not v.startswith('__ERROR__')} if isinstance(raw,dict) else {}
+        except (OSError,ValueError):
+            _translations={}
+    return _translations
+# About one cached translation in eight is unusable: the original handed back, text
+# left in German or French, the model's own remarks ('Wait, the target language
+# is English...'), another script, or a length that points to a cut or garbled
+# answer. Those are not shown; the original stays on screen instead.
+_STOP={'en':set('the of and to in for with is are be this that which as on by from an not has have been was were or at it'.split()),
+       'de':set('der die das und ist für nicht den dem des ein eine einer mit von zu im auf bei wird werden sind sich als oder durch'.split()),
+       'fr':set('le la les des est pour dans une un du de et par sur au aux ce cette qui que sont été avec plus ou en'.split())}
+_WORDS=re.compile(r"[a-zà-öø-ÿ]+",re.I)
+_CHATTER=re.compile(r"\b(hmm+|wait[,.!—-]|let me\b|i'?ll\b|i will (?:now )?(?:translate|produce|provide)|here(?: is|'s) the|the (?:english )?translation(?: is)?:|target language|i (?:cannot|can't|apologi[sz]e)|as an ai|sorry)",re.I)
+_OTHER_SCRIPT=re.compile('[\u0400-\u04ff\u0590-\u05ff\u0600-\u06ff\u0900-\u097f\u0e00-\u0e7f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]')
+def _same(a,b):return re.sub(r'\s+',' ',unicodedata.normalize('NFKC',a)).strip().lower()==re.sub(r'\s+',' ',unicodedata.normalize('NFKC',b)).strip().lower()
+def reliable(src,en):
+    """A machine translation worth showing: changed, English, free of the model's
+    remarks, in the source's script and of a plausible length."""
+    if _same(src,en):return False
+    if _CHATTER.search(en) and not _CHATTER.search(src):return False
+    if _OTHER_SCRIPT.search(en) and not _OTHER_SCRIPT.search(src):return False
+    words=[w.lower() for w in _WORDS.findall(en)]
+    if len(words)>=12:
+        share={k:sum(w in stop for w in words)/len(words) for k,stop in _STOP.items()}
+        if max(share['fr'],share['de'])>=0.06 and max(share['fr'],share['de'])>share['en']:return False
+    return not (len(src)>=200 and not 0.45<=len(en)/len(src)<=2.2)
+# Stock wording too short to have been sent for translation (translate_passages.py
+# skips text under 40 characters) that G-BA and HAS repeat thousands of times.
+# Matched whole, with or without the closing full stop. The first five read as the
+# Explorer's translateFinding labels in web/records.js.
+STOCK={'Es liegen keine bewertbaren Daten vor':'No assessable data',
+       'Es liegen keine Daten vor':'No data available',
+       'Kein für die Nutzenbewertung relevanter Unterschied':'No difference relevant to the assessment',
+       'Keine für die Nutzenbewertung relevanten Unterschiede':'No differences relevant to the assessment',
+       'Vorteil im Gesamtüberleben':'Overall survival advantage',
+       'Die Daten sind nicht bewertbar':'The data cannot be assessed',
+       'Es liegen keine geeigneten Daten vor':'No suitable data available',
+       'Es traten keine Todesfälle auf':'No deaths occurred',
+       'Keine Daten vorgelegt':'No data submitted',
+       'Es wurden keine Daten vorgelegt':'No data were submitted',
+       'Keine relevanten Daten vorgelegt':'No relevant data submitted',
+       'nicht bewertbar':'not assessable',
+       'Beobachtendes Abwarten':'Watchful waiting',
+       'Therapie nach ärztlicher Maßgabe':"Therapy according to doctor's instructions",
+       'Vitamin-K-Antagonisten':'Vitamin K antagonists',
+       'Mise à disposition en ville':'Made available in community pharmacies',
+       'Le service médical rendu est important':'The actual clinical benefit is substantial',
+       'Le service médical rendu est modéré':'The actual clinical benefit is moderate',
+       'Le service médical rendu est faible':'The actual clinical benefit is low',
+       'Le service médical rendu est insuffisant':'The actual clinical benefit is insufficient',
+       'Sans objet':'Not applicable'}
+def stock(text):
+    stop=text.endswith('.')
+    en=STOCK.get(text[:-1].rstrip() if stop else text)
+    return en and en+('.' if stop else '')
+def translate(text):
+    if not isinstance(text,str) or not text.strip():return None
+    text=text.strip()
+    en=translations().get(hashlib.sha1(text.encode('utf-8')).hexdigest()[:16]) if translations() else None
+    return en if en and reliable(text,en) else stock(text)
+def english(db,ref,d=None):
+    """The English for one record, lined up with detail(): f (record fields), g (each
+    subgroup), r (each rating's reasoning), e (each economic finding's context) and
+    p (each decision passage). Empty when nothing on the record is translated."""
+    d=d if d is not None else detail(db,ref)
+    out={}
+    f={k:t for k in EN_FIELDS if (t:=translate(d.get(k)))}
+    if f:out['f']=f
+    g=[{k:t for k in EN_GROUP if (t:=translate(x.get(k)))} or None for x in d.get('groups',[])]
+    if any(g):out['g']=g
+    r=[translate(x.get('reasoning')) for x in d.get('ratings',[])]
+    if any(r):out['r']=r
+    e=[translate(x[5]) for x in d.get('econ',[])]
+    if any(e):out['e']=e
+    p=[translate(x[2]) for x in d.get('passages',[])]
+    if any(p):out['p']=p
+    return out
+def translated_refs(db):
+    """Appraisal ids with reliable English in a subgroup, rating, decision passage or
+    HAS finding: with the record's own fields, what english() can return."""
+    out=set()
+    for sheet,cols in [('GBA_Subgroups',EN_GROUP),('HAS_Ratings',['reasoning']),('GBA_Decision_Passages',['source_text']),('Economic_Findings',['source_context'])]:
+        for r in records(db,sheet):
+            if sheet=='Economic_Findings' and r.get('institution','HAS')!='HAS':continue
+            a=tidy(r.get('appraisal_id'))
+            if a not in out and any(translate(r.get(k)) for k in cols):out.add(a)
+    return out
+def english_summaries(db):
+    """{record: English indication}, for the Search explorer's result cards."""
+    out={};ids=Counter()
+    for sheet in ('G-BA_Recent','HAS_Recent'):
+        for r in records(db,sheet):
+            a=r['appraisal_id'];ids[a]+=1
+            t=translate(r.get('indication'))
+            if t:out[a if ids[a]==1 else a+'~'+str(ids[a])]=tidy(t)[:720]
+    return out
+def pico_index(db):
+    """{record: [comparator, English comparator, [[subgroup, population, English
+    population, comparator, English comparator], ...]]}: the wording PICO screening
+    matches besides the catalogue's indication. English only where a translation
+    passed reliable(); the original is always there."""
+    def pair(val,cap):
+        return tidy(val)[:cap],tidy(translate(val) or '')[:cap]
+    groups={}
+    for g in records(db,'GBA_Subgroups'):
+        pop=pair(g.get('patient_subgroup'),320);cmp=pair(g.get('comparator_therapy') or g.get('benefit_comparator'),220)
+        if pop[0] or cmp[0]:groups.setdefault(tidy(g.get('appraisal_id')),[]).append([tidy(g.get('subgroup_id'))[:16],*pop,*cmp])
+    out={};ids=Counter()
+    for sheet in ('G-BA_Recent','HAS_Recent'):
+        for r in records(db,sheet):
+            a=r['appraisal_id'];ids[a]+=1
+            entry=[*pair(r.get('comparator_therapy') or r.get('comparator'),320),groups.get(tidy(a),[])[:12]]
+            if entry[0] or entry[2]:out[a if ids[a]==1 else a+'~'+str(ids[a])]=entry
+    return out
+def dataset(db,name):
+    if name=='english':return english_summaries(db)
+    if name=='pico':return pico_index(db)
+    if re.fullmatch('signals|evidence[0-9]{1,2}',name):
+        import clinical
+        return clinical.dataset(db,name)
+    if name=='catalog':return catalog(db)
+    if name=='economics':return economics(db)
+    if name=='history':return sections(db,'G-BA')
+    if re.fullmatch('ceesp[0-9]{1,5}',name):
+        ids=[r[0] for r in db.execute('SELECT appraisal_id FROM has_detail_header ORDER BY row_id LIMIT 8 OFFSET ?',(int(name[5:])*8,))]
+        if ids:return sections(db,'HAS',ids)
+    raise ValueError('Unknown data section')
