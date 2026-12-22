@@ -47,7 +47,7 @@ window.emanicaGate=(()=>{
    <label>Your name<input name="name" autocomplete="name" placeholder="Jane Okafor" maxlength="120" required></label>
    <label>Organisation<input name="organisation" autocomplete="organization" placeholder="e.g. a consultancy, pharma, NHS, university" maxlength="160"></label>
    <label>Work email (optional)<input name="email" type="email" autocomplete="email" placeholder="jane@example.com" maxlength="200"></label>
-   <div class="gatetrap" aria-hidden="true"><label>Leave this field empty<input name="website" tabindex="-1" autocomplete="off"></label></div>
+   <div class="gatetrap" aria-hidden="true"><label>Leave this empty<input name="gate_extra" tabindex="-1" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other"></label></div>
    <p class="gateerr" role="alert"></p>
    <button class="btn primary" type="submit">Open the tool</button>
    <small>${esc(PRIVACY)}</small>
@@ -62,25 +62,28 @@ window.emanicaGate=(()=>{
  async function submit(ev){
   ev.preventDefault();ev.stopPropagation();
   const form=ev.currentTarget,data=new FormData(form),say=t=>{form.querySelector('.gateerr').textContent=t};
-  const name=String(data.get('name')||'').trim(),org=String(data.get('organisation')||'').trim(),email=String(data.get('email')||'').trim(),trap=String(data.get('website')||'').trim();
-  const elapsed=Date.now()-shownAt;
-  if(trap||elapsed<MIN_MS){say(GENERIC);return}
+  const name=String(data.get('name')||'').trim(),org=String(data.get('organisation')||'').trim(),email=String(data.get('email')||'').trim(),trap=String(data.get('gate_extra')||'').trim();
   const message=problem(name,org,email);
   if(message){say(message);return}
   const button=form.querySelector('button[type=submit]');
-  button.disabled=true;say('');
-  if(!token)await getToken();
-  const post=()=>fetch('/api/visitor',{method:'POST',headers:{'content-type':'application/json'},
-   body:JSON.stringify({name,organisation:org,email,website:trap,token,elapsed:Date.now()-shownAt})}).catch(()=>null);
+  button.disabled=true;say('');button.textContent='Opening…';
+  // A person who types fast or uses autofill is not turned away: the form waits out the 2 seconds.
+  if(Date.now()-shownAt<MIN_MS)await wait(MIN_MS-(Date.now()-shownAt)+150);
+  if(!token)await Promise.race([getToken(),wait(4000)]);
+  const post=()=>{const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),8000);
+   return fetch('/api/visitor',{method:'POST',headers:{'content-type':'application/json'},signal:ctl.signal,
+    body:JSON.stringify({name,organisation:org,email,trap,token,elapsed:Date.now()-shownAt})}).catch(()=>null).finally(()=>clearTimeout(t))};
   let res=await post(),reply=res&&res.status===400?await res.json().catch(()=>({})):null;
   if(reply&&reply.retry){
-   // The token was missing or had expired (a form left open for a day): get a new one.
-   say('Checking…');await getToken();await wait(MIN_MS+200);
+   // A site still on the earlier function asks for a fresh token: get one and send again.
+   await getToken();await wait(MIN_MS+200);
    res=await post();reply=res&&res.status===400?await res.json().catch(()=>({})):null;
   }
-  if(reply){say(reply.error||GENERIC);button.disabled=false;return}
+  // Only a problem the visitor can fix (their name, organisation or email) stops them here.
+  if(reply&&reply.error&&reply.error!==GENERIC){say(reply.error);button.disabled=false;button.textContent='Open the tool';return}
   // Recording is best effort, as in Streamlit: a storage fault never locks a visitor out.
   if(!res||!res.ok)console.warn('The sign-in was not recorded',res&&res.status);
+  else res.json().then(j=>{if(j&&j.stored===false)console.warn('Sign-in storage is not set up: bind the VISITORS KV namespace')}).catch(()=>{});
   visitor={name,organisation:org};
   try{localStorage.setItem(KEY,JSON.stringify(visitor))}catch{}
   close();finish(visitor);

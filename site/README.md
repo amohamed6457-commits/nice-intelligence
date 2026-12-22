@@ -47,6 +47,10 @@ Cloudflare Pages deploys each push to `main` within a minute or two.
 
 ## What the gate checks
 
-The same as `visitor_gate.py`, in the browser and again on the server: a full name, an organisation or an email (an organisation as well for a personal email), at least two seconds on the form, and a hidden field left empty. A visitor is asked once per browser. If the functions or KV fail, the visitor is let in and the sign-in is not recorded, as with the Streamlit log.
+A full name, and an organisation or an email (an organisation as well for a personal email), checked in the browser and again on the server. Only these stop a visitor, with a message saying what to add. A visitor is asked once per browser.
+
+Signs of a bot never turn anyone away, because a password manager can fill the hidden field and autofill can send the form at once. They go in the **Flags** column of the visitor list instead: "hidden field filled", "sent in under 2 seconds" or "timing not verified". If the functions or the KV namespace are missing, the visitor is let in and the sign-in is not recorded.
+
+To check the set-up, open `/api/visitor` on the site. It should show `"storage":true,"key":true`. If it shows `false` for storage, bind the KV namespace as `VISITORS`; for key, add the `ADMIN_KEY` secret; then redeploy. If the address shows the website instead, the project's root directory is not `site`.
 
 The data files are public: anyone who finds `public/data` here or on the site can download them. The gate filters visitors to the tool; it does not protect the data. To keep the data private, make the GitHub repository private (Cloudflare Pages deploys from private repositories too).

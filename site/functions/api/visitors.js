@@ -11,8 +11,8 @@ function same(a, b) {
   return diff === 0;
 }
 
-const COLUMNS = ['at', 'name', 'organisation', 'email', 'country', 'client', 'app'];
-const HEADINGS = ['Signed in (UTC)', 'Name', 'Organisation', 'Email', 'Country', 'Browser ID', 'App'];
+const COLUMNS = ['at', 'name', 'organisation', 'email', 'country', 'client', 'app', 'flags'];
+const HEADINGS = ['Signed in (UTC)', 'Name', 'Organisation', 'Email', 'Country', 'Browser ID', 'App', 'Flags'];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, k => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[k]));
 const PRIVATE = {'cache-control': 'no-store', 'x-robots-tag': 'noindex', 'referrer-policy': 'no-referrer'};
 
