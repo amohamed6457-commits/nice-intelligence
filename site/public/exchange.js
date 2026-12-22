@@ -288,8 +288,11 @@ async function screen(data){
   miss:report.filter(r=>!r.found).map(r=>r.id||r.drug),notes:{}};
  drawReviews();$('#reviews').scrollIntoView({block:'start'});
 }
+// What the review list shows: review status, match level and the two evidence switches.
+const shownInReview=r=>(pico.lookup==='All'||(pico.decisions[r.id]||'Review')===pico.lookup)&&(!pico.match||pico.level==='All'||pico.match.get(r.id)?.label===pico.level)&&(!pico.econ||r.hasEcon)&&(!pico.clin||r.hasClin);
 function updateReviewCounts(){
- if($('#reviewcount'))$('#reviewcount').textContent=pico.hits.length+(pico.hits.length===1?' candidate · ':' candidates · ')+pico.hits.filter(r=>pico.decisions[r.id]==='Include').length+' included · '+pico.hits.filter(r=>pico.decisions[r.id]==='Exclude').length+' excluded';
+ const shown=pico.hits.filter(shownInReview).length;
+ if($('#reviewcount'))$('#reviewcount').textContent=(shown<pico.hits.length?shown+' of ':'')+pico.hits.length+(pico.hits.length===1?' candidate · ':' candidates · ')+pico.hits.filter(r=>pico.decisions[r.id]==='Include').length+' included · '+pico.hits.filter(r=>pico.decisions[r.id]==='Exclude').length+' excluded';
 }
 async function reviewNote(r){
  const cache=pico;if(cache.notes[r.id])return cache.notes[r.id];
@@ -315,7 +318,7 @@ function listReportBlock(){
 }
 function drawReviews(){
  if(!pico.hits||!$('#reviews'))return;
- const rows=pico.hits.filter(r=>(pico.lookup==='All'||(pico.decisions[r.id]||'Review')===pico.lookup)&&(!pico.match||pico.level==='All'||pico.match.get(r.id)?.label===pico.level));
+ const rows=pico.hits.filter(shownInReview);
  const m=r=>pico.match?.get(r.id),tone=['green','amber','grey'];
  const read=pico.read?`<div class="card picoread"><p class="picobanner">${esc(pico.read.banner)}</p>
   ${pico.read.chips.length?`<div class="chips">${pico.read.chips.map(([k,v,w])=>`<span class="chip"${w?` title="Also searched as: ${esc(w)}"`:''}><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>`:''}
@@ -323,9 +326,9 @@ function drawReviews(){
  const levels=pico.match?`<select aria-label="Match level" id="levelfilter">${['All',...new Set([...pico.match.values()].map(x=>x.label))].map(s=>`<option value="${esc(s)}" ${pico.level===s?'selected':''}>${s==='All'?'All match levels':esc(s)}</option>`).join('')}</select>`:'';
  pico.page=Math.max(1,Math.min(pico.page,Math.ceil(rows.length/10)));
  const portion=rows.slice((pico.page-1)*10,pico.page*10);
- $('#reviews').innerHTML=read+`<div class="costbar"><b id="reviewcount"></b><div class="actions">${levels}<select aria-label="Review status" id="reviewfilter">${['All','Include','Review','Exclude'].map(s=>`<option ${pico.lookup===s?'selected':''}>${s}</option>`).join('')}</select>${btn('picoexport','Download','Export','outline')}</div></div>
+ $('#reviews').innerHTML=read+`<div class="costbar"><b id="reviewcount"></b><div class="actions">${evToggles(pico,'picoev')}${levels}<select aria-label="Review status" id="reviewfilter">${['All','Include','Review','Exclude'].map(s=>`<option ${pico.lookup===s?'selected':''}>${s}</option>`).join('')}</select>${btn('picoexport','Download','Export','outline')}</div></div>
  ${listReportBlock()||(pico.miss?.length?folded(pico.miss.length+(pico.miss.length===1?' term':' terms')+' without a match','<p>'+pico.miss.map(esc).join(', ')+'</p>',true):'')}
- <div class="card">${portion.length?portion.map(r=>`<div class="reviewitem"><div>${m(r)?`<span class="tag ${tone[m(r).level]||'grey'} level">${esc(m(r).label)}</span>`:''}<button class="textlink" data-act="openrecord" data-val="${esc(r.id)}">${esc(r.brand)}</button><small>${r.agency} · ${esc(r.ref)} · ${fmtDate(r.day)}</small></div><p>Opening evidence…</p><select data-review="${esc(r.id)}" aria-label="Decision for ${esc(r.ref)}">${['Review','Include','Exclude'].map(s=>`<option ${s===(pico.decisions[r.id]||'Review')?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')+pager(rows.length,pico.page,10,'picopage'):'<div class="loading">No candidates in this view.</div>'}</div>`;
+ <div class="card">${portion.length?portion.map(r=>`<div class="reviewitem"><div>${m(r)?`<span class="tag ${tone[m(r).level]||'grey'} level">${esc(m(r).label)}</span>`:''}<button class="textlink" data-act="openrecord" data-val="${esc(r.id)}">${esc(shortBrand(r.brand))}</button><small>${r.agency} · ${esc(r.ref)} · ${fmtDate(r.day)}</small></div><p>Opening evidence…</p><select data-review="${esc(r.id)}" aria-label="Decision for ${esc(r.ref)}">${['Review','Include','Exclude'].map(s=>`<option ${s===(pico.decisions[r.id]||'Review')?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')+pager(rows.length,pico.page,10,'picopage'):'<div class="loading">No candidates in this view.</div>'}</div>`;
  updateReviewCounts();
  const items=$$('.reviewitem p');
  const why=r=>m(r)?'<small class="why">'+esc(m(r).why)+'</small>'+(m(r).claude?'<small class="why claude">Claude: '+esc(m(r).claude)+'</small>':''):'';

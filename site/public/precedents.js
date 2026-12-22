@@ -228,7 +228,7 @@ const precedents=(()=>{
  function item(t,i){
   const {r,s,why,metrics}=t,k=state.metric,entry=metrics[k]||Object.values(metrics)[0],method=k.startsWith('method-')?k.slice(7):state.form.method;
   return `<article class="card pc-result">
-   <header><div class="pc-rowtitle">${box(r)}<button data-act="pcopen" data-val="${esc(r.id)}">${esc(r.brand)} ${ico('ChevronRight',16)}</button>
+   <header><div class="pc-rowtitle">${box(r)}<button data-act="pcopen" data-val="${esc(r.id)}" title="${esc(r.brand)}">${esc(shortBrand(r.brand))} ${ico('ChevronRight',16)}</button>
    <small>${esc(r.ref)} · ${fmtDate(r.day)}</small>${tag(r)}${r.asmr?pill('ASMR '+r.asmr,'blue'):''}</div>
    <div>${mark(r)}${btn('pcopen','Maximize2','Full page','outline small',r.id)}</div></header>
    <p>${excerpt(r.brief[0]||englishSummary(r)||r.summary||r.topic,190)}</p>${why.length?'<p class="pc-why">'+why.map(esc).join(' &nbsp; · &nbsp; ')+'</p>':''}

@@ -66,10 +66,18 @@ def write_data(db, folder):
     write("english", explorer.dataset(db, "english"))
     write("pico", explorer.dataset(db, "pico"))  # comparators and G-BA subgroups, for PICO screening
     catalog = read(folder / "catalog.bin")
+    # Endpoint tables per record, for the Clinical evidence switch
+    clinical = {}
+    for f in folder.glob("evidence*.bin"):
+        for ref, tables in read(f).items():
+            clinical[ref] = len(tables)
     for row in catalog["rows"]:
         row.pop("en", None)
         if row["id"] in translated:
             row["en"] = True
+        row.pop("clin", None)
+        if clinical.get(row["id"]):
+            row["clin"] = clinical[row["id"]]
     write("catalog", catalog)
     return len(translated), english_bytes
 

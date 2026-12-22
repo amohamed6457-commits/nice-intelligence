@@ -152,6 +152,9 @@ function prepare(r){
  r.de=r.agency==='G-BA';
  r.icer=r.icer||!!ceesp[r.id]||!!econ.opinions[r.id]?.hasIcer;
  r.detailed=r.de?econ.de.includes(r.id):!!econ.opinions[r.id];
+ // The two quick switches: any economic evaluation or cost data; any clinical results.
+ r.hasEcon=!!(r.detailed||r.econ||r.icer||r.cost);
+ r.hasClin=!!(r.clin||r.groups);
  r.evidence=[r.detailed&&'Detailed economics',r.groups&&'Subgroups',r.ratings&&'SMR / ASMR',r.cost&&'Annual costs',r.icer&&'ICER',r.price&&'Pack prices',r.docCount&&'Source documents'].filter(Boolean);
  r.molecule=norm(r.inn); r.product=norm(r.brand); r.names=r.product+' '+r.molecule;
  r.tags=norm(r.topic);
@@ -176,7 +179,7 @@ function matchScore(r,q,parts){
  return 0;
 }
 function filterMatches(r,f){
- return (!f.from||r.year>=f.from)&&(!f.to||(r.year&&r.year<=f.to))&&(!f.evidence.length||f.evidence.every(v=>r.evidence.includes(v)))&&(!f.procedure.length||f.procedure.includes(r.procedure))&&(!f.outcome.length||f.outcome.includes(r.outcome));
+ return (!f.from||r.year>=f.from)&&(!f.to||(r.year&&r.year<=f.to))&&(!f.evidence.length||f.evidence.every(v=>r.evidence.includes(v)))&&(!f.econ||r.hasEcon)&&(!f.clin||r.hasClin)&&(!f.procedure.length||f.procedure.includes(r.procedure))&&(!f.outcome.length||f.outcome.includes(r.outcome));
 }
 function search(rows,query,f,sort){
  const q=norm(query), parts=qParts(q), hits=[];
@@ -202,6 +205,18 @@ function tone(o){
  if(/^Mixed/.test(o))return 'amber';
  if(/^(Minor |Non-quant|ASMR IV|SMR substantial)/.test(o))return 'blue';
  return 'grey';
+}
+// Some HAS records give a vaccine's every serotype or strain, or a nutrition product's
+// every ingredient, as its substance (Prevenar 20 runs to 1,600 characters). Those are
+// left out of headings and lists; search and the exports still have them.
+const innLabel=t=>{t=String(t||'').replace(/\s+/g,' ').trim();return t.length>80?'':t};
+// A HAS brand that runs on with its pharmaceutical form is cut at the first comma.
+function shortBrand(t,max=48){
+ t=String(t||'').replace(/\s+/g,' ').trim();
+ if(t.length<=max)return t;
+ const c=t.indexOf(', ');
+ if(c>=3&&c<=max)return t.slice(0,c);
+ const s=t.slice(0,max);return s.slice(0,Math.max(s.lastIndexOf(' '),max-15))+'…';
 }
 function summary(r,d){
  return r.brief[0]||d.indication||d.patient_population||d.source_title||r.topic||'No indication recorded in this snapshot.';

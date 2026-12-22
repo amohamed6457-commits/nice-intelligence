@@ -129,7 +129,7 @@ function opHeader(op,g){
  const additional=(g.icer||[]).filter(x=>JSON.stringify(x)!==JSON.stringify(b));
  return `<section class="card analytic topStudy"><div class="titles"><div>
  <div class="micro">${flag('HAS')} HAS · CEESP <i></i> ${esc(op.id)} <i></i> ${fmtDate(op.date)}</div>
- <h2>${esc(r?.brand||op.name)} <span>${esc(r?.inn&&r.inn!==r.brand?r.inn:'')}</span></h2>
+ <h2>${esc(r?.brand||op.name)} <span>${esc(r?.inn&&r.inn!==r.brand?innLabel(r.inn):'')}</span></h2>
  <p>${excerpt(b?.population||r?.summary||op.name,240)}</p></div>
  <div class="metric heroMetric">${b?`<small>Base-case ICER</small><strong>${money(b.icer)} <span>/ QALY</span></strong>${refLink(op.url,b.page,b.table)}`:'<small>Base case</small><b>No confirmed €/QALY</b>'}</div></div>
  <div class="facetgrid">

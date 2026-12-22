@@ -259,7 +259,7 @@ function reasonCard(o,index){
  return `<section class="card reasoncard"><div class="reasonintro">
  <div class="cmpname">${agency(r)}<small>${esc(r.ref)} · ${fmtDate(r.day)}</small>${nbtn('removecompare','X','Remove '+r.ref,r.id)}</div>
  <div class="namesline"><button data-act="openrecord" data-val="${esc(r.id)}">${esc(r.brand)}</button>${tag(r)}</div>
- <div class="verdictmeta">${esc(r.inn)}${r.de?(d.groups?.length?' · '+d.groups.length+' patient group'+(d.groups.length===1?'':'s'):''):[r.smr&&'SMR '+r.smr,r.asmr&&'ASMR '+r.asmr].filter(Boolean).map(s=>' · '+esc(s)).join('')}</div>
+ <div class="verdictmeta">${[esc(innLabel(r.inn)),...(r.de?(d.groups?.length?[d.groups.length+' patient group'+(d.groups.length===1?'':'s')]:[]):[r.smr&&'SMR '+r.smr,r.asmr&&'ASMR '+r.asmr].filter(Boolean).map(esc))].filter(Boolean).join(' · ')}</div>
  <p>${esc(highlights(o))}</p>
  ${folded('Population and comparator',field('Population',summary(r,d),'',350)+field('Clinical comparator',o.comparatorText||'No structured clinical comparator. Check the committee record.')+(r.de?(d.groups||[]).map((g,i)=>field('Group '+(i+1)+' · '+(g.benefit_extent||'No recorded rating'),g.patient_subgroup)).join(''):''))}
  </div><div class="quotearea"><div class="micro">${ico('BookOpen',15)} Evidence excerpts</div>

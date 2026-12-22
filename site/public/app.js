@@ -13,14 +13,18 @@ const link=(u,label,cls='textlink',icon='ExternalLink')=>safeLink(u)?`<a class="
 const pageLink=(u,page,label)=>link(u&&page?u.split('#')[0]+'#page='+Number(page):u, label||(page?'p. '+page:'Open source'),'pagelink','FileText');
 const read=(k,v)=>{try{return JSON.parse(localStorage.getItem('emanica.'+k))??v}catch{return v}};
 const save=(k,v)=>{try{localStorage.setItem('emanica.'+k,JSON.stringify(v))}catch{toast('Browser storage is unavailable. Changes will last for this session.')}};
-const emptyFilters=()=>({from:'',to:'',procedure:[],outcome:[],evidence:[]});
+const emptyFilters=()=>({from:'',to:'',procedure:[],outcome:[],evidence:[],econ:false,clin:false});
 const pages={precedents:'Search explorer',record:'Full appraisal',ceesp:'HAS economics',history:'Cost history',explore:'Appraisal explorer',compare:'Compare appraisals',pico:'PICO screening',saved:'Saved items',coverage:'Data coverage'};
 let all=[],byId=new Map(),meta={},asof='',matches=[],visible=[],sort='Relevance',page=1,perPage=10,view='explore',query='Breast cancer',body='All',filter=emptyFilters(),selected='',section='Overview',wide=false,detailVersion=0,viewVersion=0,noticeTimer,savedTab='Appraisals',savedQ='',compareFocus='Verdict reasons';
 let saved=read('saved',[]),queries=read('searches',[]),check=read('compare',[]),compact=read('compact',false),collapse=read('collapse',false),pico={p:'',i:'',c:'',o:'',list:[],hits:null,decisions:{},lookup:'All',page:1};
 const mobile=()=>matchMedia('(max-width:1050px)').matches;
 const phone=()=>matchMedia('(max-width:760px)').matches;
-const countFilters=()=>Number(!!(filter.from||filter.to))+filter.procedure.length+filter.evidence.length+filter.outcome.length;
-const advCount=()=>countFilters()-Number(!!(filter.from||filter.to));
+const countFilters=()=>Number(!!(filter.from||filter.to))+filter.procedure.length+filter.evidence.length+filter.outcome.length+Number(!!filter.econ)+Number(!!filter.clin);
+const advCount=()=>filter.procedure.length+filter.evidence.length+filter.outcome.length;
+// Two quick switches beside the agency tabs and on PICO screening: only records with
+// economic evidence, only records with clinical evidence.
+const EVIDENCE={econ:['Economic evidence','Only records with a CEESP economic evaluation, an ICER or G-BA annual therapy costs'],clin:['Clinical evidence','Only records with extracted endpoint results or G-BA subgroup findings']};
+const evToggles=(state,act)=>`<div class="evtoggles" role="group" aria-label="Show only records with">${Object.entries(EVIDENCE).map(([k,[label,tip]])=>`<button type="button" class="evtoggle ${state[k]?'on':''}" role="switch" aria-checked="${!!state[k]}" data-act="${act}" data-val="${k}" title="${tip}"><span class="track" aria-hidden="true"></span>${label}</button>`).join('')}</div>`;
 const showList=(arr,limit)=>arr.slice(0,limit).map(esc).join(', ');
 function toast(text){clearTimeout(noticeTimer);const el=$('#toast');el.textContent=text;el.classList.add('show');noticeTimer=setTimeout(()=>{el.classList.remove('show');el.textContent=''},3200)}
 function logo(){return `<span class="logomark"><img src="assets/brand.svg" width="35" height="35" alt=""><span>Emanica<span class="brandline">ACCESS</span></span></span>`}
@@ -98,6 +102,7 @@ function main(reset=false,restore=null){
      ${['All','G-BA','HAS'].map(a=>`<button class="aswitch ${a===body?'active':''}" aria-pressed="${a===body}" data-act="agency" data-val="${a}">${a==='All'?'<span>All<span class="resultsword"> results</span></span>':flag(a)+a}<span class="badge">${num(a==='All'?matches.length:matches.filter(r=>r.agency===a).length)}</span></button>`).join('')}
      <button aria-label="NICE locked" data-act="nice" class="aswitch locked" title="NICE is locked in this workspace">${flag('NICE')}NICE ${ico('LockKeyhole',14)}</button>
     </div>
+    ${evToggles(filter,'evswitch')}
     <label class="sort">${ico('ArrowDownWideNarrow',17)}<select aria-label="Sort appraisals" id="sort">${['Relevance','Newest first','Oldest first','Medicine A–Z'].map(s=>`<option ${sort===s?'selected':''}>${s}</option>`).join('')}</select>${ico('ChevronDown',15)}</label></div>
     <div class="ap-hint"><span>${ico('Maximize2',14)}Double-click an appraisal for the full page.</span><button class="textlink" type="button" data-act="pcfromsearch">${ico('Search',15)}Find similar appraisals</button></div><div id="results"></div>`;
   $('#query').addEventListener('input',()=>{$('.clear').hidden=!$('#query').value});
@@ -138,8 +143,8 @@ function row(r){
  const active=selected===r.id&&!mobile();
  return `<tr data-row="${esc(r.id)}" class="${active?'chosen':''}">
  <td class="checkcell">${box(r)}</td><td><button class="medicine" data-act="select" data-val="${esc(r.id)}" aria-expanded="${active}">
-  <b title="${esc(r.brand)}">${esc(r.brand)}</b>
-  <small title="${esc(r.inn)}">${esc(r.inn&&r.inn!==r.brand?r.inn:r.procedure)}</small></button></td>
+  <b title="${esc(r.brand)}">${esc(shortBrand(r.brand))}</b>
+  <small>${esc(innLabel(r.inn)&&r.inn!==r.brand?innLabel(r.inn):r.procedure)}</small></button></td>
  <td><div class="agencycell">${agency(r)}<small>${esc(r.ref)}</small></div></td>
  <td class="outcell">${tag(r,true)}<small class="smalldate">${fmtDate(r.day)}</small></td>
  <td class="daycell">${fmtDate(r.day)}</td>
@@ -188,7 +193,7 @@ function showPanel(r){
  return `<div class="detailhead"><div class="detailmeta">
    <span>${agency(r)}<span class="midsep">·</span>${esc(r.ref)}</span>
    <div>${wide?mark(r):nbtn('expand','PanelRightOpen','Expand preview','','',17)}${wide?btn('apopen','Maximize2','Full page','ghost small',r.id):nbtn('apopen','Maximize2','Open full page',r.id,'',17)}${nbtn('closedetail','X','Close appraisal','','',20)}</div></div>
-   <div class="detailname"><h2>${esc(r.brand)}</h2><div>${esc(r.inn&&r.inn!==r.brand?r.inn:r.procedure)}</div></div>
+   <div class="detailname"><h2 title="${esc(r.brand)}">${esc(shortBrand(r.brand))}</h2><div>${esc(innLabel(r.inn)&&r.inn!==r.brand?innLabel(r.inn):r.procedure)}</div></div>
    <div class="detailstamp">${ico('CalendarDays',15)} ${r.day?(!r.de&&r.detailed?'Clinical opinion · ':'Decided ')+fmtDate(r.day):'Decision date unavailable'}</div></div>
  <div class="detailtabs">${['Overview','Clinical','Economics','Sources'].map(n=>`<button class="${n===section?'active':''}" data-act="section" data-val="${n}" aria-pressed="${n===section}">${n==='Overview'?'Summary':n}</button>`).join('')}</div>
  <div class="detailbody"><div class="loading">Opening record…</div></div>
@@ -333,7 +338,7 @@ async function renderCompare(version){
  if(compareFocus==='Verdict reasons'){el.innerHTML=header+reasoningView(rows,details);return}
  const bases=rows.map(r=>econ.opinions[r.id]?.base);
  const econDiff=compareFocus==='Economics'&&bases.filter(Boolean).length>1?`<div class="card contrast"><h3>Base-case ICER differences</h3>${rows.flatMap((r,i)=>rows.map((s,j)=>i<j&&bases[i]&&bases[j]?`<p>${esc(s.ref)} is ${money(Math.abs(bases[j].icer-bases[i].icer))} per QALY ${bases[i].icer===bases[j].icer?'apart from':bases[j].icer>bases[i].icer?'higher than':'lower than'} ${esc(r.ref)}. The comparators are ${esc(bases[j].comparator)} and ${esc(bases[i].comparator)}, respectively.</p>`:'')).join('')}<small>These are arithmetic differences between economic opinions. Patient populations, time horizons and price assumptions can differ.</small></div>`:'';
- el.innerHTML=header+econDiff+`<div class="card cmpscroll"><table class="cmp" style="--n:${rows.length}"><thead><tr><th>${rows.length} selected</th>${rows.map(r=>`<th><div class="cmpname">${agency(r)}${nbtn('removecompare','X','Remove '+r.ref,r.id)}</div><button data-act="openrecord" data-val="${esc(r.id)}" class="textlink">${esc(r.brand)}</button><small>${esc(r.inn)} · ${esc(r.ref)}</small></th>`).join('')}</tr></thead><tbody>
+ el.innerHTML=header+econDiff+`<div class="card cmpscroll"><table class="cmp" style="--n:${rows.length}"><thead><tr><th>${rows.length} selected</th>${rows.map(r=>`<th><div class="cmpname">${agency(r)}${nbtn('removecompare','X','Remove '+r.ref,r.id)}</div><button data-act="openrecord" data-val="${esc(r.id)}" class="textlink">${esc(shortBrand(r.brand))}</button><small>${esc([innLabel(r.inn),r.ref].filter(Boolean).join(' · '))}</small></th>`).join('')}</tr></thead><tbody>
  ${cmpRow('Decision date',r=>fmtDate(r.day))}
  ${cmpRow('Outcome',r=>tag(r))}
  ${compareFocus==='Overview'?cmpRow('Procedure',r=>esc(r.procedure))+cmpRow('Indication',(r,d)=>excerpt(summary(r,d)))+cmpRow('Comparator',(r,d)=>excerpt(reviewedReasons[r.id]?.comparator||comparator(r,d)))+cmpRow('Findings',(r,d)=>excerpt(verdict(r,d))):''}
@@ -366,7 +371,7 @@ function picker(){
  const draw=()=>{
    const q=$('#pickq').value.trim();
    const rs=(q?search(all,q,emptyFilters(),'Relevance'):visible.length?visible:all).filter(r=>!check.includes(r.id)).slice(0,35);
-   $('#picklist').innerHTML=rs.map(r=>`<button class="pickrow" data-act="addpick" data-val="${esc(r.id)}"><span>${agency(r)}<small>${esc(r.ref)}</small></span><span><b>${esc(r.brand)}</b><small>${esc(r.inn)} · ${fmtDate(r.day)}</small></span>${ico('Plus',18)}</button>`).join('')||'<p>No matching appraisals.</p>';
+   $('#picklist').innerHTML=rs.map(r=>`<button class="pickrow" data-act="addpick" data-val="${esc(r.id)}"><span>${agency(r)}<small>${esc(r.ref)}</small></span><span><b>${esc(shortBrand(r.brand))}</b><small>${[esc(innLabel(r.inn)),fmtDate(r.day)].filter(Boolean).join(' · ')}</small></span>${ico('Plus',18)}</button>`).join('')||'<p>No matching appraisals.</p>';
  };draw();$('#pickq').oninput=debounce(draw,110);
 }
 function debounce(fn,ms){let t;return ()=>{clearTimeout(t);t=setTimeout(()=>{if($('#pickq'))fn()},ms)}}
@@ -455,6 +460,8 @@ const commands={
  agency:v=>{body=v;main(true)},filters:()=>filterDialog(),years:()=>filterDialog(true),
  resetdialog:()=>{for(const el of $$('#filterform input'))el.checked=false;for(const el of $$('#filterform select'))el.value='';$('#formerr').textContent=''},
  resetfilters:()=>{filter=emptyFilters();main(true)},
+ evswitch:v=>{filter[v]=!filter[v];page=1;main(true)},
+ picoev:v=>{pico[v]=!pico[v];pico.page=1;drawReviews()},
  unfilter:(v,el)=>{const k=el.dataset.key;if(k==='years'){filter.from='';filter.to=''}else filter[k]=filter[k].filter(x=>x!==v);main(true)},
  page:v=>{page=+v;selected='';section='Overview';calc();renderTable();window.scrollTo({top:Math.max(0,$('#results').getBoundingClientRect().top+window.scrollY-83),behavior:'auto'})},
  select:selectRecord,expand:openTray,closedetail:exitPanel,closetray:exitPanel,retrydetail:drawDetail,

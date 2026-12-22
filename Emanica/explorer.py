@@ -1,5 +1,5 @@
 """Local Emanica interface backed by SQL. The public views keep the existing NICE lock."""
-import hashlib, json, os, re, unicodedata
+import hashlib, sqlite3, json, os, re, unicodedata
 from collections import defaultdict, Counter
 from pathlib import Path
 from urllib.parse import urlparse
@@ -79,7 +79,7 @@ def catalog(db):
         else:
             for ref,count in db.execute('SELECT appraisal_id,count(*) FROM '+qi(tab)+clause+' GROUP BY appraisal_id'): counts[ref][name]=count
     with_icer={r[0] for r in db.execute("SELECT DISTINCT appraisal_id FROM economic_findings WHERE institution='HAS' AND finding_type='Reported incremental cost-effectiveness ratio' AND typeof(value) IN ('real','integer')")}
-    index=[];ids=Counter();stats=Counter();english_refs=translated_refs(db)
+    index=[];ids=Counter();stats=Counter();english_refs=translated_refs(db);endpoints=clinical_counts(db)
     for sheet,de in [('G-BA_Recent',True),('HAS_Recent',False)]:
       for r in records(db,sheet):
         a=r['appraisal_id']
@@ -107,6 +107,7 @@ def catalog(db):
                    topic=area,flagged=bool(warning),summary=indication[:720] or raw,terms=' '.join([raw,indication[:1000],atc]).strip(),smr=tidy(r.get('SMR_rating')),asmr=tidy(r.get('ASMR_rating')),
                    docCount=links['docs'],groups=has_groups,ratings=has_ratings,cost=has_cost,icer=has_icer,price=has_price,
                    econ=links['econ'],orphan=tidy(r.get('orphan_status')) in ('1','Yes','ja','True'),url=source,part=len(index)//25)
+        if endpoints.get(a):entry['clin']=endpoints[a]
         if tidy(a) in english_refs or any(translate(r.get(k)) for k in EN_FIELDS):entry['en']=True
         index.append(entry)
         stats[agency]+=1;stats['docs']+=entry['docCount'];stats['costs']+=links['costs'];stats['icer']+=int(has_icer);stats['groups']+=has_groups;stats['ratings']+=has_ratings;stats['issues']+=int(bool(warning))
@@ -283,6 +284,13 @@ def english(db,ref,d=None):
     p=[translate(x[2]) for x in d.get('passages',[])]
     if any(p):out['p']=p
     return out
+def clinical_counts(db):
+    """{appraisal: endpoint tables} from the clinical supplement; empty when it is not attached."""
+    import clinical
+    try:
+        clinical.attach(db)
+        return dict(db.execute("SELECT appraisal_id,count(*) FROM clinical.endpoints GROUP BY appraisal_id"))
+    except sqlite3.OperationalError:return {}
 def translated_refs(db):
     """Appraisal ids with reliable English in a subgroup, rating, decision passage or
     HAS finding: with the record's own fields, what english() can return."""

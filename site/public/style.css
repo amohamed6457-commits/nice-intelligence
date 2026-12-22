@@ -248,3 +248,13 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 /* Search allowance on the public site */
 .persontext .quotaline{display:block;margin-top:2px;font-size:.72rem;color:var(--muted);white-space:normal;line-height:1.3}
 .quotago{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 16px}.quotago .btn{gap:8px}.quotago .btn small{color:var(--muted);font-weight:500}
+
+/* Economic and clinical evidence switches */
+.evtoggles{display:flex;gap:8px;align-items:center;margin:0 14px 0 auto}
+.evtoggle{display:inline-flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border:1px solid var(--edge);border-radius:999px;background:#fff;font-size:.85rem;font-weight:560;color:var(--muted);cursor:pointer;white-space:nowrap}
+.evtoggle .track{position:relative;width:26px;height:15px;border-radius:9px;background:#cfdbe1;transition:background .15s}
+.evtoggle .track::after{content:'';position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#fff;transition:transform .15s}
+.evtoggle.on{border-color:var(--teal);color:var(--dark)}.evtoggle.on .track{background:var(--teal)}.evtoggle.on .track::after{transform:translateX(11px)}
+.evtoggle:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.review .costbar .evtoggles{margin:0}
+@media(max-width:760px){.switchrow{flex-wrap:wrap}.switchrow .evtoggles{order:3;width:100%;margin:0 0 10px;flex-wrap:wrap}}

@@ -33,7 +33,7 @@ const appraisal=(()=>{
   const arm=k=>lines.find(l=>l.title?.startsWith(k)),a=arm('Assessed'),b=arm('Comparator'),diff=arm('Difference');
   const A=de?a?.title.replace(/^Assessed · /,''):main?.intro?.[0]?.body;
   const B=de?b?.title.replace(/^Comparator · /,''):main?.intro?.[1]?.body;
-  const titles=[A||r.inn||r.brand,B||o.comparatorText||comparator(r,d)||'Not indexed'];
+  const titles=[A||innLabel(r.inn)||r.brand,B||o.comparatorText||comparator(r,d)||'Not indexed'];
   const span=(a,b)=>a===b?a:[a,b].join(' – ');
   const cost=x=>x?span(...x.items.map(shown)):'';
   const prices=[a,b].map(l=>rowRef(l)).filter((v,i,ar)=>ar.indexOf(v)===i).join(' ');
@@ -152,7 +152,7 @@ const appraisal=(()=>{
    <div class="ap-bar"><button class="textlink" data-act="apback">${ico('ChevronLeft',17)}Back to ${esc(prev?pages[prev.view].toLowerCase():'explorer')}</button>
    <div>${mark(r)}${tool}${btn('compareone',check.includes(r.id)?'Check':'Plus',check.includes(r.id)?'In comparison':'Compare',check.includes(r.id)?'included':'primary',r.id)}</div></div>
    <header class="ap-title"><div>${agency(r)} <span>${meta}</span></div>
-    <h1>${esc(r.brand)} ${r.inn&&norm(r.brand)!==norm(r.inn)?'<span>'+esc(r.inn)+'</span>':''}</h1>
+    <h1>${esc(shortBrand(r.brand))} ${innLabel(r.inn)&&norm(r.brand)!==norm(r.inn)?'<span>'+esc(innLabel(r.inn))+'</span>':''}</h1>
     <p>${excerpt(summary(r,d),440)}</p>
     ${d.warning?'<div class="warning">'+esc(d.warning)+'</div>':''}
     ${langBar(r,d)}
