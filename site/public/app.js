@@ -21,6 +21,7 @@ const mobile=()=>matchMedia('(max-width:1050px)').matches;
 const phone=()=>matchMedia('(max-width:760px)').matches;
 const countFilters=()=>Number(!!(filter.from||filter.to))+filter.procedure.length+filter.evidence.length+filter.outcome.length+Number(!!filter.econ)+Number(!!filter.clin);
 const advCount=()=>filter.procedure.length+filter.evidence.length+filter.outcome.length;
+const pickEv={econ:false,clin:false};
 // Two quick switches beside the agency tabs and on PICO screening: only records with
 // economic evidence, only records with clinical evidence.
 const EVIDENCE={econ:['Economic evidence','Only records with a CEESP economic evaluation, an ICER or G-BA annual therapy costs'],clin:['Clinical evidence','Only records with extracted endpoint results or G-BA subgroup findings']};
@@ -367,12 +368,13 @@ function filterDialog(years=false){
 }
 function picker(){
  if(check.length>=4){toast('Remove an appraisal to make space for another.');return}
- modal('Add to comparison',`<input id="pickq" aria-label="Search for an appraisal" type="search" placeholder="Medicine, indication or appraisal ID" autocomplete="off" autofocus><div id="picklist"></div>`);
+ modal('Add to comparison',`<input id="pickq" aria-label="Search for an appraisal" type="search" placeholder="Medicine, indication or appraisal ID" autocomplete="off" autofocus><div id="pickev">${evToggles(pickEv,'pickev')}</div><div id="picklist"></div>`);
  const draw=()=>{
    const q=$('#pickq').value.trim();
-   const rs=(q?search(all,q,emptyFilters(),'Relevance'):visible.length?visible:all).filter(r=>!check.includes(r.id)).slice(0,35);
+   const rs=(q?search(all,q,emptyFilters(),'Relevance'):visible.length?visible:all).filter(r=>!check.includes(r.id)&&(!pickEv.econ||r.hasEcon)&&(!pickEv.clin||r.hasClin)).slice(0,35);
    $('#picklist').innerHTML=rs.map(r=>`<button class="pickrow" data-act="addpick" data-val="${esc(r.id)}"><span>${agency(r)}<small>${esc(r.ref)}</small></span><span><b>${esc(shortBrand(r.brand))}</b><small>${[esc(innLabel(r.inn)),fmtDate(r.day)].filter(Boolean).join(' · ')}</small></span>${ico('Plus',18)}</button>`).join('')||'<p>No matching appraisals.</p>';
  };draw();$('#pickq').oninput=debounce(draw,110);
+ picker.redraw=()=>{if(!$('#pickq'))return;$('#pickev').innerHTML=evToggles(pickEv,'pickev');draw()};
 }
 function debounce(fn,ms){let t;return ()=>{clearTimeout(t);t=setTimeout(()=>{if($('#pickq'))fn()},ms)}}
 
@@ -462,6 +464,7 @@ const commands={
  resetfilters:()=>{filter=emptyFilters();main(true)},
  evswitch:v=>{filter[v]=!filter[v];page=1;main(true)},
  picoev:v=>{pico[v]=!pico[v];pico.page=1;drawReviews()},
+ pickev:v=>{pickEv[v]=!pickEv[v];picker.redraw?.()},
  unfilter:(v,el)=>{const k=el.dataset.key;if(k==='years'){filter.from='';filter.to=''}else filter[k]=filter[k].filter(x=>x!==v);main(true)},
  page:v=>{page=+v;selected='';section='Overview';calc();renderTable();window.scrollTo({top:Math.max(0,$('#results').getBoundingClientRect().top+window.scrollY-83),behavior:'auto'})},
  select:selectRecord,expand:openTray,closedetail:exitPanel,closetray:exitPanel,retrydetail:drawDetail,

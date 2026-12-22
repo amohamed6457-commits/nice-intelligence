@@ -5,7 +5,7 @@ const precedents=(()=>{
  const positive=r=>r.de?added.includes(r.outcome):r.agency==='HAS'&&r.outcome==='Favourable';
  const agencies=['HAS','G-BA'];
  const defaults=()=>({topic:'',medicine:'',population:'',comparator:'',method:'',years:'3',strict:true});
- const state={form:defaults(),agency:'HAS',metric:'positive',page:1};
+ const state={form:defaults(),agency:'HAS',metric:'positive',page:1,econ:false,clin:false};
  const measures={icer:'ICER per QALY',qaly:'Incremental QALYs',ly:'Incremental life years'};
  const names={positive:'Positive decisions',other:'Other decisions',all:'All matches',itc:'ITC mentions',excluded:'Economic exclusions',pending:'Unconfirmed economic results',endpoints:'Endpoint tables',cost:'Annual cost evidence',quant:'Quantified added benefit',...measures};
  const populations={
@@ -17,7 +17,9 @@ const precedents=(()=>{
   refractory:['refractory','refractaire','refraktar'],adults:['adults','adultes','erwachsene'],
   children:['children','paediatric','pediatric','enfant','kinder','pediatri']
  };
- let index,loading,cohorts,rowsToken=0;
+ let index,loading,cohorts,found,rowsToken=0;
+ // The Economic and Clinical evidence switches narrow what was found; patterns and lists follow.
+ const narrowed=()=>Object.fromEntries(Object.entries(found).map(([a,list])=>[a,list.filter(t=>(!state.econ||t.r.hasEcon)&&(!state.clin||t.r.hasClin))]));
  async function signals(){
   if(!loading)loading=unpack('signals').catch(e=>{loading=null;throw e});
   return index=await loading;
@@ -173,7 +175,7 @@ const precedents=(()=>{
   if(fr)breakdown.push(['pending','Unconfirmed economics'],['excluded','Economic exclusions']);
   const extra=breakdown.map(([k,label])=>{const n=contributors(good,k).length;return n?shortcut(k,label,n):''}).join('');
   const foot=fr?'A favourable reimbursement opinion and the CEESP economic conclusion are separate decisions. '+(state.form.strict?'Only conclusions flagged as retained are shown. Clear the CEESP checkbox to include unconfirmed results.':'Figures include extracted conclusions with unconfirmed retention. Use the checkbox above to restrict them.'):'G-BA benefit and cost findings stay separate from French economic opinions. This index has no G-BA ICER, QALY or life-year series.';
-  return `<div class="pc-rail"><div class="switches">${tabs}<button class="aswitch locked" data-act="nice">${flag('NICE')}NICE ${ico('LockKeyhole',14)}</button></div><small>${start?'After '+fmtDate(start):'All dates'} through ${fmtDate(asof)}</small></div>
+  return `<div class="pc-rail"><div class="switches">${tabs}<button class="aswitch locked" data-act="nice">${flag('NICE')}NICE ${ico('LockKeyhole',14)}</button></div>${evToggles(state,'pcev')}<small>${start?'After '+fmtDate(start):'All dates'} through ${fmtDate(asof)}</small></div>
    <section class="card pc-patterns"><div class="pc-heading"><h2>${ico('ChartNoAxesCombined',21)}Committee patterns</h2><span>${a} · ${fr?'Favourable reimbursement':'Added benefit'}</span></div>
    ${tot?`<div class="pc-tiles">
     ${tile('positive',fr?'Favourable opinions':'Added benefit',num(n)+' <em>/ '+num(tot)+'</em>',fr?'Excludes mixed opinions':'Excludes mixed findings',n)}
@@ -271,10 +273,10 @@ const precedents=(()=>{
    `<div class="pc">${form()}<div id="pc-output"><div class="loading">Reading indexed evidence…</div></div></div>`;
   try{
    const out=await build(state.form);if(version!==viewVersion)return;
-   cohorts=out;
+   found=out;cohorts=narrowed();
    if(!restore){
-    if(!out[state.agency].length&&out[agencies.find(x=>x!==state.agency)].length)state.agency=agencies.find(x=>x!==state.agency);
-    state.metric=out[state.agency].some(t=>t.positive)?'positive':'all';state.page=1;
+    if(!cohorts[state.agency].length&&cohorts[agencies.find(x=>x!==state.agency)].length)state.agency=agencies.find(x=>x!==state.agency);
+    state.metric=cohorts[state.agency].some(t=>t.positive)?'positive':'all';state.page=1;
    }
    draw();
   }catch(err){
@@ -307,6 +309,7 @@ const precedents=(()=>{
  const commands={pcfromsearch:fromSearch,
   pcreset:()=>{state.form=defaults();main(true)},
   pcagency:a=>{state.agency=a;state.page=1;state.metric=cohorts[a].some(t=>t.positive)?'positive':'all';draw()},
+  pcev:v=>{if(!found)return;state[v]=!state[v];cohorts=narrowed();state.page=1;if(!cohorts[state.agency].some(t=>t.positive)&&state.metric==='positive')state.metric='all';draw()},
   pcfilter:choose,pcpage:p=>{state.page=Number(p);list(true)},
   pcmodel:id=>{const t=cohorts[state.agency].find(x=>x.r.id===id),e=t.metrics[state.metric]||Object.values(t.metrics)[0];appraisal.open(id,e.model,true)},
   pcopen:id=>appraisal.open(id),pcsimilar:similar

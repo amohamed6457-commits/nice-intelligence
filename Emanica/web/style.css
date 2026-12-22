@@ -258,3 +258,6 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 .evtoggle:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 .review .costbar .evtoggles{margin:0}
 @media(max-width:760px){.switchrow{flex-wrap:wrap}.switchrow .evtoggles{order:3;width:100%;margin:0 0 10px;flex-wrap:wrap}}
+
+.pc-rail .evtoggles{margin:0 0 0 auto}
+#pickev .evtoggles{margin:12px 0 6px;justify-content:flex-start;flex-wrap:wrap}

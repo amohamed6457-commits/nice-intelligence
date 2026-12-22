@@ -284,7 +284,7 @@ async function screen(data){
    read={banner:res.banner,chips:picoSearch.chips(res.q),notes:res.q.notes,claude:!!res.q.claude,reranked:res.q.reranked||0};
   }catch(e){console.error(e);if(screen.job===job)$('#reviews').innerHTML='';$('#picoerr').textContent='The search could not run. Reload the page and try again.';return}
  }
- pico={p,i,c,o,strict,list:rows.map(rowLine),rows,report,hits,match,read,level:'All',lookup:'All',page:1,decisions:{},
+ pico={p,i,c,o,strict,list:rows.map(rowLine),rows,report,hits,match,read,level:'All',lookup:'All',page:1,decisions:{},econ:!!pico.econ,clin:!!pico.clin,
   miss:report.filter(r=>!r.found).map(r=>r.id||r.drug),notes:{}};
  drawReviews();$('#reviews').scrollIntoView({block:'start'});
 }
