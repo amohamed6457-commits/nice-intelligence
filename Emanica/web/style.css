@@ -244,3 +244,7 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 @media (max-width:760px){.picofields{grid-template-columns:1fr}}
 .review .costbar .actions{flex-wrap:wrap}
 @media (max-width:760px){.review .costbar .actions{width:100%}.review .costbar .actions select{flex:1 1 140px;min-width:0}}
+
+/* Search allowance on the public site */
+.persontext .quotaline{display:block;margin-top:2px;font-size:.72rem;color:var(--muted);white-space:normal;line-height:1.3}
+.quotago{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 16px}.quotago .btn{gap:8px}.quotago .btn small{color:var(--muted);font-weight:500}

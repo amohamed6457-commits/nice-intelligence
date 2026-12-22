@@ -258,6 +258,8 @@ async function screen(data){
  if(!p&&!i&&!c&&!rows.length){$('#picoerr').textContent='Enter a question, population, medicine, appraisal ID or list.';return}
  $('#picoerr').textContent='';
  if(rows.length>500){$('#picoerr').textContent='Use a maximum of 500 rows.';return}
+ const batch=String(data.get('batch')||'');
+ if(!quota.take(rows.length?'list':'pico',rows.length?batch:[p,i,c,o].join(' | '),{p,i,c,o,strict,batch:batch.slice(0,20000)}))return;
  const keep=r=>!i||r.names.includes(norm(i))||r.code===key(i);
  let hits,report=[],match=null,read=null;
  if(rows.length){

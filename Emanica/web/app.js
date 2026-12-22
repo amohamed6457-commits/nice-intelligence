@@ -60,7 +60,7 @@ function person(){
  const words=String(v?.name||'').trim().split(/\s+/).filter(Boolean);
  const initials=words.length?(words[0][0]+(words.length>1?words[words.length-1][0]:'')).toUpperCase():'G';
  const short=words.length?words[0]+(words.length>1?' '+words[words.length-1][0]+'.':''):'Guest';
- return `<span class="avatar">${esc(initials)}</span><span class="persontext"><b>${esc(short)}</b><small>${esc(v?.organisation||'Workspace in this browser')}</small></span>`;
+ return `<span class="avatar">${esc(initials)}</span><span class="persontext"><b>${esc(short)}</b><small>${esc(v?.organisation||'Workspace in this browser')}</small><small class="quotaline" title="${esc(quota.detail())}">${esc(quota.line())}</small></span>`;
 }
 function toggleMenu(){document.body.classList.toggle('menuopen');$('#side').inert=phone()&&!document.body.classList.contains('menuopen')}
 function pageHead(desc,actions=''){
@@ -396,6 +396,18 @@ function saveRecord(id){
  toast(was?'Appraisal removed from Saved':'Appraisal saved in this browser');
  if(view==='saved'&&!wide)main();
 }
+// The visitor's last search, shown again (it was counted when it first ran, so this is free).
+function showLast(){
+ const l=quota.last();if(!l)return;
+ if(l.feature==='explore'){doSearch(String(l.value||''));return}
+ if(l.feature==='precedents'){precedents.state.form={...precedents.defaults(),...(l.value||{})};precedents.state.page=1;navigate('precedents');return}
+ const v=l.value||{},fd=new FormData();
+ pico={...pico,p:v.p||'',i:v.i||'',c:v.c||'',o:v.o||'',list:String(v.batch||'').split('\n').filter(Boolean)};
+ navigate('pico');
+ for(const k of ['p','i','c','o','batch'])fd.set(k,v[k]||'');
+ if(v.strict)fd.set('strict','on');
+ screen(fd);
+}
 function navigate(v){
  if(v==='precedents'||/^#(?:appraisal|precedents)(?:\/|$)/.test(location.hash))window.history.replaceState(null,'',location.pathname+location.search+(v==='precedents'?'#precedents':''));
  if(v==='compare'){compareFocus='Verdict reasons';resetReasons()}
@@ -403,6 +415,7 @@ function navigate(v){
  main(true);$('#side').inert=phone();
 }
 function doSearch(q,reset=false){
+ if(q.trim()&&q.trim()!==query&&!quota.take('explore',q.trim())){if($('#query'))$('#query').value=query;return}
  query=q.trim();if(reset){body='All';filter=emptyFilters();sort='Relevance'}
  
  navigate('explore');
@@ -463,9 +476,11 @@ const commands={
  openecon:v=>{selected=v;section='Economics';openTray()},
  savequery:()=>modal('Save search',`<form id="saveform"><label>Search name<input type="text" name="title" autofocus required maxlength="90" value="${esc(query||'All appraisals')}"></label><p class="info">${num(visible.length)} records · ${body==='All'?'Both agencies':body} · ${countFilters()} filters</p>${footer('Save search')}</form>`),
  savedtab:v=>{savedTab=v;main(true)},savedclear:()=>{savedQ='';main(true)},
- opensaved:v=>{const it=queries[+v];query=it.q;body=it.body;sort=it.sort;filter=structuredClone(it.filter);navigate('explore')},
+ opensaved:v=>{const it=queries[+v];if(it.q.trim()&&it.q.trim()!==query&&!quota.take('explore',it.q.trim()))return;query=it.q;body=it.body;sort=it.sort;filter=structuredClone(it.filter);navigate('explore')},
  deletequery:v=>{queries.splice(+v,1);save('searches',queries);main()},
- dismiss:()=>$('#modal').close(),export:()=>exportDialog(),
+ dismiss:()=>$('#modal').close(),
+ quotago:v=>{$('#modal').close();navigate(quota.viewOf(v))},
+ quotalast:()=>{$('#modal').close();showLast()},export:()=>exportDialog(),
  lineexport:id=>lineExport(byId.get(id)),
  picoexample:()=>{pico={...pico,p:'EGFR-mutated NSCLC, first line, vs platinum-based chemotherapy',i:'',c:'',o:'',list:[],hits:null,match:null,read:null,decisions:{},level:'All',lookup:'All',page:1};picoView()},
  picoreset:()=>{pico={p:'',i:'',c:'',o:'',list:[],hits:null,match:null,read:null,decisions:{},level:'All',lookup:'All',page:1};picoView()},

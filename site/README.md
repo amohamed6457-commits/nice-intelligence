@@ -20,6 +20,12 @@
 
 Open `https://<your-project>.pages.dev/api/visitors?key=<ADMIN_KEY>` for a table, or add `&format=csv` for a file you can open in Excel. A wrong key answers "Not found". Sign-ins are kept in KV, so unlike the Streamlit log they survive every deploy.
 
+## Search allowance
+
+Each visitor gets 8 searches every 8 hours: 2 each in Appraisals, Search explorer, PICO screening and Screen a list, so a first visit tries all four. The 8 hours run from the first search. A visitor sees how many are left under their name in the sidebar; when a feature's 2 are used, a pop-up points to the features with searches left, and when all 8 are used, it says when they renew. Repeating a search already made in those 8 hours is free, and "Show my last search" brings the last results back, also after a reload. Filters, record pages and exports are not searches.
+
+The numbers are at the top of `emanica/web/quota.js` (`FEATURES` and `HOURS`). The count is kept in the visitor's browser, so it is a fair-use limit, not a lock: clearing the browser's data resets it, and also signs the visitor out. The local Explorer on your PC has no limit.
+
 ## Claude in PICO screening (optional)
 
 PICO screening works without this: the Explorer reads the question, expands it into German and French, ranks and explains the results on its own. With a key, Claude also reads each question and checks the top 30 results, adding a one-line reason to each (`functions/api/pico.js`). Claude can lower a record's match level but never raise it, and if Claude is unavailable or over its limit, the Explorer's own result stands.

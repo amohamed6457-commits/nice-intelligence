@@ -283,20 +283,25 @@ const precedents=(()=>{
  }
  function submit(data){
   const f=defaults();for(const k of Object.keys(f))f[k]=k==='strict'?data.has(k):String(data.get(k)||'').trim();
+  const what=[f.topic,f.medicine,f.population,f.comparator,f.method].join(' | ');
+  if(what.replace(/[\s|]/g,'')&&!quota.take('precedents',what,{...f}))return;
   state.form=f;state.page=1;state.metric='positive';main(true);
  }
  function similar(id){
   const r=byId.get(id);if(!r)return;
   const topic=topicFor(r);
-  state.form={...defaults(),topic,medicine:topic?'':r.inn||r.brand};state.agency=r.agency;
+  const form={...defaults(),topic,medicine:topic?'':r.inn||r.brand};
+  if(!quota.take('precedents',[form.topic,form.medicine,form.population,form.comparator,form.method].join(' | '),{...form}))return;
+  state.form=form;state.agency=r.agency;
   navigate('precedents');
  }
  function fromSearch(){
   const raw=$('#query')?.value?.trim()||'';
   const record=all.find(r=>raw&&r.code===key(raw));if(record)return similar(record.id);
-  state.form=defaults();
-  const name=norm(raw);
-  state.form[all.some(r=>r.product===name||r.molecule===name)?'medicine':'topic']=raw;
+  const form=defaults(),name=norm(raw);
+  form[all.some(r=>r.product===name||r.molecule===name)?'medicine':'topic']=raw;
+  if(raw&&!quota.take('precedents',[form.topic,form.medicine,form.population,form.comparator,form.method].join(' | '),{...form}))return;
+  state.form=form;
   state.agency=body==='G-BA'?'G-BA':'HAS';navigate('precedents');
  }
  const commands={pcfromsearch:fromSearch,

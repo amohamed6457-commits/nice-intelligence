@@ -19,7 +19,7 @@ sys.path.insert(0, str(HERE.parent))
 WEB = EMANICA / "web"
 # The Explorer only: database.html, database.js and database.css are the local manager.
 PAGES = ["index.html", "style.css", "analysis.css", "summary.css", "appraisal.css", "gate.js", "icons.js",
-         "records.js", "vocabulary.js", "pico.js", "exchange.js", "figures.js", "economics.js", "history.js", "reasons.js",
+         "records.js", "vocabulary.js", "pico.js", "quota.js", "exchange.js", "figures.js", "economics.js", "history.js", "reasons.js",
          "summary.js", "precedents.js", "appraisal.js", "app.js"]
 ASSETS = ["brand.svg", "down.svg", "inter.woff2", "lattice.svg", "licences.txt"]
 # Same policy as run.py's Content-Security-Policy, for every file the site serves.
