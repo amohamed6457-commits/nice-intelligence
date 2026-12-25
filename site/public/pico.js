@@ -2,6 +2,7 @@
 // PICO screening search, after the HTA PICO Search Pipeline guide:
 //  1. read the question into PICO slots and expand each into English, German and French wording;
 //  2. rank records on two tracks, keywords (BM25) and concepts, merged by reciprocal rank fusion (k = 60);
+//     on the public site, once the records are embedded, a third track ranks them by meaning;
 //  3. sort them into match levels, relaxing the question so a search never comes back empty;
 //  4. give every result a one-line reason built from the slots it matched.
 // When the public site's /api/pico is configured, Claude also reads the question and
@@ -151,6 +152,7 @@ const picoSearch=(()=>{
  // ── Index of every record, built once per page load ─────────────────────────────
  let index=null,building=null;
  function prepare(){
+  meaningOn();   // the vectors (public site only) download while the visitor types
   if(index)return Promise.resolve(index);
   if(building)return building;
   building=Promise.all([unpack('pico').catch(()=>({})),loadEnglishSummaries()]).then(([px,en])=>{
@@ -187,7 +189,9 @@ const picoSearch=(()=>{
   if(m){head=text.slice(0,m.index)+' ';tail=' '+text.slice(m.index+m[0].length)}
   const priorSpans=[];for(const p of head.matchAll(PRIOR))priorSpans.push(p.index+p[0].length);
   const inPrior=pos=>priorSpans.some(s=>pos>=s-1&&pos-s<40);
-  const take=(t,re)=>{let out=t;for(const w of re)out=out.split(' '+w+' ').join(' ');return out};
+  // Remove what a concept matched, as compile() matches it: words of four letters or fewer
+  // whole, longer ones with whatever ends them ('child' takes 'children' too).
+  const take=(t,re)=>{let out=t;for(const w of re){if(w.startsWith('re:')||w.startsWith('*'))continue;out=w.length<=4?out.split(' '+w+' ').join(' '):out.replace(new RegExp(' '+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\S*','g'),' ')}return out};
   // conditions: longest trigger first, so 'non small cell lung cancer' is not read as SCLC
   const found=[];
   for(const c of index.conditions)for(const t of c.triggers)if(t.length>=2&&text.includes(' '+t+' '))found.push([t,c]);
@@ -278,7 +282,7 @@ const picoSearch=(()=>{
   return {ind,parent,bio,line,cmp,inter,known,prior:priorHit,stage:q.stage.filter(has),pop:q.population.filter(has)};
  }
  const WEIGHT={indication:3,parent:1.5,biomarker:2.5,line:2,prior:1.5,comparator:2,intervention:3,stage:1,population:.7};
- function rank(q,docs){
+ function rank(q,docs,m){
   // Track A: BM25 over every word of the record, with the question's expanded wording
   const qt=new Set([...q.free,...['indication','biomarker','stage','population','intervention','comparator','prior'].flatMap(k=>q[k].flatMap(c=>c.words))]
    .filter(w=>!w.startsWith('re:')).map(w=>w.replace(/^\*/,'')).flatMap(w=>tokens(w)));
@@ -311,7 +315,24 @@ const picoSearch=(()=>{
   const rrf=new Map();
   bm.forEach(([i],r)=>rrf.set(i,(rrf.get(i)||0)+1/(60+r+1)));
   cv.forEach(([i],r)=>rrf.set(i,(rrf.get(i)||0)+1/(60+r+1)));
-  return {rrf,bm:new Map(bm),concept:cscore,qt};
+  // Track C: meaning, when the question's vector is at hand. Its 300 closest records join
+  // the fusion at half the weight of the other two, so it reorders and lifts records that
+  // share no words with the question, without outvoting a strong keyword match.
+  let near=null;
+  if(m?.vector){
+   closeness(m.data,m.vector,docs).sort((a,b)=>b[1]-a[1]).slice(0,300).forEach(([i],r)=>rrf.set(i,(rrf.get(i)||0)+.5/(60+r+1)));
+  }
+  // A condition the vocabulary does not know: its own vector (the condition's words alone,
+  // so 'in children' cannot pull in other children's medicines) picks the closest records,
+  // which levels() may let in as broader precedents.
+  if(m?.condition){
+   const mv=closeness(m.data,m.condition,docs).sort((a,b)=>b[1]-a[1]);
+   let s1=0,s2=0;for(const [,s] of mv){s1+=s;s2+=s*s}
+   const mu=s1/Math.max(1,mv.length),sd=Math.sqrt(Math.max(1e-12,s2/Math.max(1,mv.length)-mu*mu));
+   near=new Map(mv.slice(0,NEAR).filter(([,s])=>(s-mu)/sd>=2.5).map(([i],r)=>[i,r]));
+   mv.slice(0,NEAR).forEach(([i],r)=>rrf.set(i,(rrf.get(i)||0)+.5/(60+r+1)));
+  }
+  return {rrf,bm:new Map(bm),concept:cscore,qt,near};
  }
 
  // ── Step 3: match levels, relaxing the question until something is found ─────────
@@ -319,17 +340,22 @@ const picoSearch=(()=>{
  function levels(q,docs,ranked){
   const out=[];let relaxed=[];
   let needInter=q.intervention.length>0;
+  // A condition outside the vocabulary is matched word by word; records close to the
+  // question in meaning may come in beside those, but only ever as broader precedents.
+  const unknown=q.indication.length>0&&q.indication.every(c=>c.id==='words');
   const scan=()=>{
    out.length=0;
    for(const [i,score] of ranked.rrf){
     const d=docs[i],s=slots(q,d);
-    const onTopic=q.indication.length?(s.ind||(!anyInd&&s.parent)):true;
+    let onTopic=q.indication.length?(s.ind||(!anyInd&&s.parent)):true;
+    if(!onTopic&&unknown&&ranked.near?.has(i)){onTopic=true;s.meaning=true}
     if(!onTopic)continue;
     const interOk=!needInter||s.inter;
     const bioOk=s.bio!==false;
     let level=null;
     if(q.indication.length||q.parent.length){
-     if(s.ind&&bioOk&&interOk&&s.line!==false&&s.cmp!==false)level=0;
+     if(s.meaning)level=2;
+     else if(s.ind&&bioOk&&interOk&&s.line!==false&&s.cmp!==false)level=0;
      else if(s.ind&&bioOk&&interOk)level=1;
      else level=2;
     }else{
@@ -348,6 +374,8 @@ const picoSearch=(()=>{
    needInter=false;scan();
    relaxed.push('No appraisal of '+q.intervention.map(c=>c.label).join(' or ')+' — matched on the rest of the question.');
   }
+  const close=out.filter(x=>x.s.meaning).length;
+  if(close)relaxed.push(close+(close===1?' record':' records')+' close in meaning to “'+labelOf(q.indication)+'” '+(close===1?'is':'are')+' shown as broader precedents: '+(close===1?'its':'their')+' wording differs, so check each indication.');
   out.sort((a,b)=>a.level-b.level||b.score-a.score);
   return {rows:out,relaxed};
  }
@@ -372,6 +400,7 @@ const picoSearch=(()=>{
   }
   if(s.inter===false)miss.push('a different medicine');
   if(s.cmp===false)miss.push(s.known?'comparator was '+cut(d.comparator,80)+' rather than '+labelOf(q.comparator):'comparator not recorded');
+  if(s.meaning)return 'Close in meaning to the question'+(got.length?', and matches '+got.filter(Boolean).join(' + '):'')+'; the wording differs, so check the indication';
   return (got.length?'Matches '+got.filter(Boolean).join(' + '):'Matches words of the question')+(miss.length?'; '+miss.join('; '):'');
  }
 
@@ -412,13 +441,84 @@ const picoSearch=(()=>{
   q.claude=true;
   return q;
  }
+ // ── Meaning (public site only, once tools/build_vectors.py has embedded the records) ─
+ // Records are stored at two bits a dimension (emanica/meaning.py: the quarter of each
+ // dimension's range a record falls in, and the mean value of each quarter). The
+ // question's full vector from /api/embed is scored against them through one lookup
+ // table per byte, so 13,000 records take a few milliseconds.
+ const NEAR=30;
+ let vectorData=null;
+ const meaningOn=()=>{
+  if(!STATIC)return Promise.resolve(null);
+  if(!vectorData)vectorData=fetch('/api/embed',{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():{})
+   .then(j=>j.ai?unpack('vectors').then(v=>v&&v.model===j.model&&v.dims===384&&v.bits===2?vectorsFrom(v):null):null).catch(()=>null);
+  return vectorData;
+ };
+ function vectorsFrom(v){
+  const bin=atob(v.codes),codes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)codes[i]=bin.charCodeAt(i);
+  if(codes.length!==v.ids.length*96||v.levels.length!==384)return null;
+  return {model:v.model,ids:v.ids,codes,levels:v.levels,row:null,rowsFor:null};
+ }
+ function closeness(m,qv,docs){
+  if(m.rowsFor!==docs){
+   const at=new Map(m.ids.map((id,n)=>[id,n]));
+   m.row=Int32Array.from(docs,d=>at.has(d.r.id)?at.get(d.r.id):-1);m.rowsFor=docs;
+  }
+  // for each byte, what each of its 256 codes (four dimensions) adds to the score
+  const T=new Float32Array(96*256);
+  for(let p=0;p<96;p++)for(let c=0;c<256;c++){
+   let s=0;for(let k=0;k<4;k++){const dim=p*4+k;s+=qv[dim]*m.levels[dim][(c>>(2*k))&3]}
+   T[p*256+c]=s;
+  }
+  const out=[],codes=m.codes,row=m.row;
+  for(let i=0;i<row.length;i++){
+   const n=row[i];if(n<0)continue;
+   let s=0;const o=n*96;
+   for(let p=0;p<96;p++)s+=T[(p<<8)|codes[o+p]];
+   out.push([i,s]);
+  }
+  return out;
+ }
+ // The model reads English: a question in German or French is left to the other tracks.
+ const FOREIGN=new Set('der die das und mit fur bei nach von den dem nicht oder ein eine le la les des du et pour avec dans chez une sur sans apres'.split(' '));
+ const ENGLISH=new Set('the and with for in of after before without who whose or to on vs versus patients adults children people treatment'.split(' '));
+ const inEnglishWords=t=>{let f=0,e=0;for(const w of norm(t).split(' ')){if(FOREIGN.has(w))f++;if(ENGLISH.has(w))e++}return f<2||e>f};
+ const questionVectors=new Map();
+ function vectorOf(text,model){
+  if(!questionVectors.has(text)){
+   if(questionVectors.size>=50)questionVectors.delete(questionVectors.keys().next().value);
+   const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),6000);
+   questionVectors.set(text,fetch('/api/embed',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({text}),signal:ctl.signal})
+    .then(r=>r.ok?r.json():Promise.reject(Error('status '+r.status)))
+    .then(j=>{if(j.model!==model||!Array.isArray(j.vector)||j.vector.length!==384)throw Error('another model');return Float32Array.from(j.vector)})
+    .catch(e=>{questionVectors.delete(text);throw e}).finally(()=>clearTimeout(t)));
+  }
+  return questionVectors.get(text);
+ }
+ // The question's vector, and the condition's own when the vocabulary does not know it.
+ async function meaningFor(question,condition){
+  // a slow connection may still be loading the vectors: this question goes ahead without them
+  const data=await Promise.race([meaningOn(),new Promise(ok=>setTimeout(()=>ok('slow'),5000))]);
+  if(data==='slow')return {off:'Meaning search was still loading, so this question was matched by keywords and concepts.'};
+  if(!data)return null;
+  const clip=t=>String(t||'').replace(/\s+/g,' ').trim().slice(0,600);
+  const text=clip(question),cond=clip(condition);
+  if(text.length<3)return null;
+  if(!inEnglishWords(text))return {off:'Meaning search reads English questions only, so this one was matched by keywords and concepts.'};
+  try{
+   const [vector,c]=await Promise.all([vectorOf(text,data.model),cond.length>=3?vectorOf(cond,data.model):null]);
+   return {data,vector,condition:c};
+  }catch(e){return {off:'Meaning search did not answer ('+(e.name==='AbortError'?'timed out':e.message)+'), so this question was matched by keywords and concepts.'}}
+ }
  function candidateText(x){
   const r=x.r,en=summariesReady[r.id];
   return [r.agency+' '+r.ref+' · '+r.brand+' ('+r.inn+') · '+(r.day||''),'Indication: '+cut(en||r.brief?.[0]||r.summary,420),x.d.comparator?'Comparator: '+cut(x.d.comparator,200):'',r.outcome?'Outcome: '+r.outcome:''].filter(Boolean).join('\n');
  }
 
  // ── The whole pipeline ──────────────────────────────────────────────────────────
- async function run(question,fields={},progress=()=>{}){
+ // opts.claude=false or opts.meaning=false leave that step out (the meaning check uses both).
+ async function run(question,fields={},progress=()=>{},opts={}){
   await prepare();
   const id=key(question);
   if(/^(?:ct(?:ap|eval)?|d|has)\w*\d/.test(id)){
@@ -430,13 +530,21 @@ const picoSearch=(()=>{
    }
   }
   let q=parse(question,fields);
-  const ask=(question.trim().length>=8||fields.c||fields.i)&&await aiOn();
+  // the question's vector is fetched while Claude reads the question
+  const meant=opts.meaning===false?Promise.resolve(null):meaningFor([question,fields.i,fields.c].filter(Boolean).join(' '),q.indication.length&&q.indication.every(c=>c.id==='words')?labelOf(q.indication):'');
+  const ask=opts.claude!==false&&(question.trim().length>=8||fields.c||fields.i)&&await aiOn();
   if(ask){
    progress('Claude is reading the question…');
    try{const j=await post({mode:'parse',question:question.slice(0,600),fields:{i:fields.i||'',c:fields.c||'',o:fields.o||''}},15000);if(j.slots)q=addClaude(q,j.slots)}
    catch(e){q.notes.push('Claude could not read the question ('+e.message+'); the rules read it instead.')}
   }
-  const ranked=rank(q,index.docs);
+  const m=await meant;
+  if(m?.off)q.notes.push(m.off);
+  if(m?.vector){
+   q.meaning=true;
+   q.notes=q.notes.map(n=>n.replace('so it is matched word by word.','so it is matched word by word and by meaning.'));
+  }
+  const ranked=rank(q,index.docs,m);
   const {rows,relaxed}=levels(q,index.docs,ranked);
   for(const x of rows){x.why=reason(q,x);x.label=LEVELS[x.level]}
   if(ask&&rows.length){
@@ -497,5 +605,43 @@ const picoSearch=(()=>{
   show('Comparator',q.comparator,lang);
   return out;
  }
- return {run,parse:(t,f)=>prepare().then(()=>parse(t,f)),prepare,chips,LEVELS,aiOn};
+ // ── Checking meaning search on the live site (open the Explorer at #meaning-check) ──
+ // Each pair asks for the same thing twice: in wording the rules know, then in other
+ // words. The usual wording's first 20 results (rules only) are the yardstick; the check
+ // counts how many of them the other wording finds in its first 50, without and with
+ // meaning search. Claude is left out of both, and the searches do not count.
+ const CHECK=[
+  ['herpes zoster vaccine','shingles vaccine'],
+  ['allergic rhinitis','hay fever'],
+  ['smoking cessation','help to quit smoking'],
+  ['onychomycosis','fungal nail infection'],
+  ['hidradenitis suppurativa','acne inversa'],
+  ['attention deficit hyperactivity disorder in children','ADHD in children'],
+  ['relapsed multiple myeloma','plasma cell cancer that came back'],
+  ['osteoporosis in postmenopausal women','brittle bones after the menopause'],
+  ['glaucoma','raised pressure inside the eye'],
+  ['growth hormone deficiency in children','short stature in children'],
+  ['nocturnal enuresis','bed wetting'],
+  ['gout','uric acid crystal arthritis'],
+  ['erectile dysfunction','impotence'],
+  ['hepatocellular carcinoma','primary liver tumour'],
+  ['chronic obstructive pulmonary disease','emphysema and chronic bronchitis'],
+  ['EGFR-mutated non-small cell lung cancer, first line','lung adenocarcinoma with an activating epidermal growth factor receptor alteration, previously untreated']
+ ];
+ async function check(progress=()=>{}){
+  await prepare();
+  const ids=res=>res.rows.map(x=>x.r.id);
+  const out=[];
+  for(const [usual,other] of CHECK){
+   progress(out.length,CHECK.length);
+   const yardstick=ids(await run(usual,{},()=>{},{claude:false,meaning:false})).slice(0,20);
+   const off=await run(other,{},()=>{},{claude:false,meaning:false});
+   const on=await run(other,{},()=>{},{claude:false});
+   const found=res=>yardstick.length?ids(res).slice(0,50).filter(id=>yardstick.includes(id)).length/yardstick.length:null;
+   out.push({usual,other,yardstick:yardstick.length,read:labelOf(off.q.indication)||'',without:found(off),with:found(on),meaning:!!on.q.meaning,note:on.q.notes.find(n=>n.startsWith('Meaning search'))||''});
+  }
+  progress(out.length,CHECK.length);
+  return out;
+ }
+ return {run,parse:(t,f)=>prepare().then(()=>parse(t,f)),prepare,chips,LEVELS,aiOn,meaningOn,check};
 })();

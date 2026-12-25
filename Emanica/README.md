@@ -38,11 +38,11 @@ Each G-BA and HAS record has an Original | English switch, one setting per agenc
 The PICO screening page takes a question in your own words ("EGFR-mutated NSCLC, first line, vs platinum-based chemotherapy", in English, German or French) and runs it through four steps in `web/pico.js`:
 
 1. **Read and expand.** The question is split into condition, broader condition, biomarker, line of therapy or prior treatment, stage, population, intervention and comparator. Conditions come from the Streamlit vocabulary (`conditionGroups` in `web/vocabulary.js`, written by `tools/build_vocabulary.py`) with their German and French wording; the other parts from the lists at the top of `pico.js`. Biomarkers ruled out in a record ('ohne EGFR-Mutation') do not count.
-2. **Rank on two tracks.** Keywords (BM25 over every word of the record, its English translation and its G-BA subgroups) and concepts (each part of the question counted once, weighted by rarity), merged by reciprocal rank fusion with k = 60. Comparators and subgroups come from `data/pico.bin` (`explorer.pico_index`, written by `publish_site.py`).
+2. **Rank on two tracks** (three on the public site, with meaning search). Keywords (BM25 over every word of the record, its English translation and its G-BA subgroups) and concepts (each part of the question counted once, weighted by rarity), merged by reciprocal rank fusion with k = 60. Comparators and subgroups come from `data/pico.bin` (`explorer.pico_index`, written by `publish_site.py`).
 3. **Match levels.** Exact PICO match (every part named), partial match (condition and biomarker; the comparator or line differs) and broader disease precedent. When nothing matches exactly, the banner says so and shows what is nearest; an unknown medicine or condition is relaxed in the same way. Nothing is hidden: the level filter only narrows the view.
 4. **Reasons.** Each record gets one line saying what matched and what differed ("Matches NSCLC + EGFR + first line; comparator was docetaxel rather than platinum-based chemotherapy"). The workbook export carries the level and reason.
 
-On the public site Claude can also read the question and check the top 30 (see `site/README.md`); the local Explorer uses the rules alone.
+On the public site, two optional helpers join in (see `site/README.md`). Meaning search adds a third ranking by meaning, from vectors of each record's public text (`meaning.py`, `tools/build_vectors.py`); it reorders results and can bring in records close in meaning to a condition outside the vocabulary, as broader precedents only. Claude can read the question and check the top 30. The local Explorer uses the rules alone.
 
 ## The package as delivered
 

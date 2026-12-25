@@ -1,6 +1,6 @@
 # The public Emanica Explorer on Cloudflare Pages
 
-`public/` is the whole site: the Explorer and its G-BA and HAS data snapshot. It is written by `emanica/tools/publish_site.py`; do not edit it by hand. `functions/` holds the two small server functions behind the sign-in gate.
+`public/` is the whole site: the Explorer and its G-BA and HAS data snapshot. It is written by `emanica/tools/publish_site.py`; do not edit it by hand. `functions/` holds the small server functions: the sign-in gate, and the optional Claude and meaning-search helpers for PICO screening.
 
 ## One-time setup
 
@@ -34,10 +34,38 @@ To switch it on: in the Pages project, **Settings > Variables and secrets > Add*
 
 Optional variables: `PICO_MODEL` (default `claude-haiku-5-5`), `PICO_AI_PER_DAY` (Claude calls a day for the whole site, default 400) and `PICO_AI_PER_IP` (a day from one address, default 40). A search makes two calls, of about 1,000 and 6,000 input tokens. Answers are cached for 30 days in the `VISITORS` namespace (keys `pico:`), with the daily counts (keys `ai:`), so a repeated question costs nothing. Only G-BA and HAS text from the public site is sent.
 
+## Meaning search in PICO screening (optional)
+
+Without it, PICO screening matches a question on its words and on the conditions in its vocabulary. Meaning search adds a third ranking by meaning (`functions/api/embed.js`, Cloudflare Workers AI's `bge-small-en-v1.5`), so "hay fever" can find allergic rhinitis records and "shingles" can find herpes zoster vaccines. What it may do is limited:
+
+- it reorders results, counting half as much as each of the other two rankings;
+- when the condition is not in the vocabulary, up to 30 records closest in meaning to the condition's words come in as broader precedents, each marked "Close in meaning to the question … check the indication";
+- it never makes a record an exact or partial match, and never removes one;
+- it reads English questions only (German and French questions use the other two rankings, as before).
+
+If it is not set up or does not answer, PICO screening works as before and says why.
+
+To switch it on (about ten minutes, once):
+
+1. In the Pages project, **Settings > Bindings > Add > Workers AI**, variable name `AI`. Save, then redeploy (Deployments, the latest one, **Retry deployment**).
+2. On your PC, in the repository folder, embed the records. This sends each record's public text to your own site, 50 at a time, and takes a few minutes:
+   ```powershell
+   py -3 emanica\tools\build_vectors.py --site https://emanica.uk
+   ```
+   It needs the `ADMIN_KEY`, which Cloudflare never shows again. Unless you set it in the window first (`$env:ADMIN_KEY = "..."`), the tool looks in your browsers' history for the visitor-list address (`/api/visitors?key=...`), checks the key with the site and uses it without showing it. Add `--copy-key` to put it on the clipboard instead, for your password manager. If it finds none, it shows how to make a new one.
+   It writes `public/data/vectors.bin` (about 1.3 MB, loaded only when someone uses PICO screening). If it stops part-way, run it again: it carries on.
+3. Commit and push: `git add -- site`, commit, push.
+4. Open `https://emanica.uk/#meaning-check`. It asks 16 questions twice, in the wording the rules know and in other words, and shows how much of the first result each rephrased question finds, with and without meaning search. These searches do not count towards the allowance.
+
+After a later publish, `publish_site.py` keeps the vectors of records whose text has not changed and says how many are missing; run step 2 again to fill them in. Cost: embedding all 13,762 records is about one million tokens, under a fifth of Workers AI's free 10,000 daily neurons, and a question is about 30 tokens, so normal use stays within the free allowance. Only G-BA and HAS text already on the public site is sent, and Workers AI does not keep it.
+
+To switch it off, delete the `AI` binding and redeploy.
+
 ## Updating the site
 
 ```powershell
 py -3 emanica\tools\publish_site.py
+py -3 emanica\tools\build_vectors.py --site https://emanica.uk   # only if meaning search is on and records were added
 git add -- site\public
 git commit -m "Publish the Explorer snapshot"
 git push

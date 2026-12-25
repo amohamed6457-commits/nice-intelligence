@@ -148,11 +148,18 @@ def main():
             coverage = [dict(r) for r in db.execute("SELECT * FROM coverage_by_agency WHERE agency IN ('G-BA','HAS')")]
         catalog, agencies = audit(draft / "data")
         copy_site(draft)
+        # Meaning search: records whose text has not changed keep their vectors from the
+        # last publish; tools/build_vectors.py embeds the rest.
+        import meaning
+        texts = meaning.published(draft / "data")
+        before = meaning.read(out / "data" / meaning.FILE) if out.exists() else None
+        vectors = meaning.write(draft / "data" / meaning.FILE, before["cuts"], before["levels"], before["records"], texts) if before else 0
         files = sorted((draft / "data").glob("*.bin"))
         build = {"published": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                  "snapshot": catalog["asof"], "agencies": agencies, "records": len(catalog["rows"]),
                  "coverage": coverage, "has_econ_sync": json.loads(sync[0]) if sync else None,
                  "english": {"records": english_records, "bytes": english_bytes},
+                 "meaning": {"records": vectors, "missing": len(texts) - vectors, "model": meaning.MODEL} if before else None,
                  "files": len(files), "bytes": sum(f.stat().st_size for f in files)}
         (draft / "data" / "build.json").write_text(json.dumps(build, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
         if out.exists():
@@ -172,6 +179,13 @@ def main():
     for c in coverage:
         print(f"  {c['agency']}: {c['rows']:,} records, {c['detailed_rows']} with detailed economics")
     print(f"English (machine translation) for {english_records:,} records, {english_bytes / 1e6:.1f} MB loaded only on request.")
+    if build["meaning"] and build["meaning"]["missing"]:
+        print(f"Meaning search: {build['meaning']['records']:,} records kept their vectors; {build['meaning']['missing']:,} new or changed "
+              "records have none until you run tools/build_vectors.py.")
+    elif build["meaning"]:
+        print(f"Meaning search: all {build['meaning']['records']:,} records have vectors.")
+    else:
+        print("Meaning search: no vectors yet (site/README.md says how to switch it on).")
     print("Next: commit site/public and push. Cloudflare Pages deploys it.")
 
 

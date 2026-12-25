@@ -236,6 +236,7 @@ function listReport(){
  toast('List report exported');
 }
 function picoView(){
+ if(STATIC)picoSearch.meaningOn();   // meaning search's vectors download while the visitor types
  $('#main').innerHTML=pageHead('Find candidate precedents, review each record and export your decisions.',btn('picoexample','FileText','Load example'))+
  `<form class="card picoform" id="picoform">
   <label class="picoq">PICO question, population or medicine<textarea name="p" rows="2" placeholder="e.g. EGFR-mutated NSCLC, first line, vs platinum-based chemotherapy">${esc(pico.p)}</textarea></label>
@@ -281,7 +282,7 @@ async function screen(data){
    if(screen.job!==job)return;
    hits=res.rows.map(x=>x.r);
    match=new Map(res.rows.map(x=>[x.r.id,{level:x.level,label:x.label,why:x.why,claude:x.claude||''}]));
-   read={banner:res.banner,chips:picoSearch.chips(res.q),notes:res.q.notes,claude:!!res.q.claude,reranked:res.q.reranked||0};
+   read={banner:res.banner,chips:picoSearch.chips(res.q),notes:res.q.notes,claude:!!res.q.claude,reranked:res.q.reranked||0,meaning:!!res.q.meaning};
   }catch(e){console.error(e);if(screen.job===job)$('#reviews').innerHTML='';$('#picoerr').textContent='The search could not run. Reload the page and try again.';return}
  }
  pico={p,i,c,o,strict,list:rows.map(rowLine),rows,report,hits,match,read,level:'All',lookup:'All',page:1,decisions:{},econ:!!pico.econ,clin:!!pico.clin,
@@ -322,7 +323,7 @@ function drawReviews(){
  const m=r=>pico.match?.get(r.id),tone=['green','amber','grey'];
  const read=pico.read?`<div class="card picoread"><p class="picobanner">${esc(pico.read.banner)}</p>
   ${pico.read.chips.length?`<div class="chips">${pico.read.chips.map(([k,v,w])=>`<span class="chip"${w?` title="Also searched as: ${esc(w)}"`:''}><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>`:''}
-  <small>${pico.read.claude?'Read by Claude, with the built-in rules'+(pico.read.reranked?'; Claude also checked the top '+pico.read.reranked+' results':''):'Read by the built-in rules'}.${pico.read.notes.map(n=>' '+esc(n)).join('')}</small></div>`:'';
+  <small>${pico.read.claude?'Read by Claude, with the built-in rules'+(pico.read.meaning?' and meaning search':'')+(pico.read.reranked?'; Claude also checked the top '+pico.read.reranked+' results':''):'Read by the built-in rules'+(pico.read.meaning?', with meaning search':'')}.${pico.read.notes.map(n=>' '+esc(n)).join('')}</small></div>`:'';
  const levels=pico.match?`<select aria-label="Match level" id="levelfilter">${['All',...new Set([...pico.match.values()].map(x=>x.label))].map(s=>`<option value="${esc(s)}" ${pico.level===s?'selected':''}>${s==='All'?'All match levels':esc(s)}</option>`).join('')}</select>`:'';
  pico.page=Math.max(1,Math.min(pico.page,Math.ceil(rows.length/10)));
  const portion=rows.slice((pico.page-1)*10,pico.page*10);
@@ -352,4 +353,23 @@ async function picoExport(){
  for(const name of current.miss)rows.push(['Unmatched','','','','','',name,'','','','','No matching record under current criteria','',current.p,current.i,current.c,current.o]);
  xlsx(rows,'Emanica_screening_'+asof);toast('Screening workbook exported');
 }
-
+// The meaning-search check (#meaning-check): paraphrased questions, without and with
+// meaning search, against what their usual wording finds. Nothing here is saved.
+async function meaningCheck(){
+ const pct=v=>v===null?'—':Math.round(v*100)+'%';
+ modal('Meaning search check','<p id="mcheck" role="status">Checking whether meaning search is set up…</p><div id="mtable"></div>',true);
+ if(!await picoSearch.meaningOn()){
+  $('#mcheck').textContent=STATIC?'Meaning search is not set up on this site yet: it needs the Workers AI binding and the vectors from tools/build_vectors.py (see site/README.md).':'Meaning search runs on the public site only.';
+  return;
+ }
+ let res;
+ try{res=await picoSearch.check((n,total)=>{if($('#mcheck'))$('#mcheck').textContent='Question '+Math.min(n+1,total)+' of '+total+'…'})}
+ catch(e){console.error(e);if($('#mcheck'))$('#mcheck').textContent='The check could not run. Reload the page and try again.';return}
+ if(!$('#mtable'))return;
+ const scored=res.filter(x=>x.yardstick&&x.meaning);
+ const mean=k=>scored.length?scored.reduce((n,x)=>n+x[k],0)/scored.length:null;
+ const up=scored.filter(x=>x.with>x.without+.001).length,down=scored.filter(x=>x.with<x.without-.001).length;
+ $('#mcheck').innerHTML=scored.length?`Asked in other words, a question found <b>${pct(mean('with'))}</b> of what its usual wording finds first with meaning search, and <b>${pct(mean('without'))}</b> without. Better for ${up}, worse for ${down}, the same for ${scored.length-up-down} of ${scored.length} questions.`:'Meaning search did not answer during the check: '+esc(res.find(x=>x.note)?.note||'no question was scored')+'.';
+ $('#mtable').innerHTML=`<div class="listscroll"><table class="listreport"><thead><tr><th>Usual wording</th><th>Other wording</th><th>Rules read it as</th><th>Without meaning</th><th>With meaning</th></tr></thead><tbody>${res.map(x=>`<tr><td>${esc(x.usual)}</td><td>${esc(x.other)}</td><td>${esc(x.read||'nothing they know')}</td><td>${pct(x.without)}</td><td>${x.meaning?pct(x.with):'—'}</td></tr>`).join('')}</tbody></table></div>
+ <p><small>For each pair, the yardstick is the first 20 results for the usual wording, by the rules alone; the columns give the share of them in the first 50 results for the other wording. Claude is left out, and these searches do not count towards the allowance.</small></p>`;
+}

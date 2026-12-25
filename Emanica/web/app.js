@@ -573,6 +573,7 @@ function routeFromLink(){
  const [dest,...ids]=location.hash.slice(1).split('/');
  if(view==='record'&&appraisal.hasPrev()&&dest!=='appraisal')return appraisal.back(true);
  if(dest==='precedents'){view='precedents';main(true);return}
+ if(dest==='meaning-check'){main();meaningCheck();return}
  if(dest==='appraisal'&&ids[0]){try{ids[0]=decodeURIComponent(ids[0])}catch{}}
  if(dest==='appraisal'&&byId.has(ids[0])){
   return appraisal.open(ids[0],null,false,true)
