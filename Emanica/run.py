@@ -91,6 +91,10 @@ def main():
     args=p.parse_args()
     if not DB.is_file():sys.exit('Extract the complete folder first. Database missing at '+str(DB))
     with opened() as db:
+        if db.execute('PRAGMA user_version').fetchone()[0]!=2:
+            sys.exit('This version needs the database with the five new sources (version 2). Upgrade a copy of yours with the\n'
+                     'Emanica-Europe package: py -3 <Emanica-Europe folder>\\Emanica\\tools\\expand.py "'+str(DB)+'" "<new file>"\n'
+                     'then point EMANICA_DB at the new file. See README.md, "The five new sources".')
         db.execute("SELECT count(*) FROM appraisals_fts WHERE appraisals_fts MATCH 'test'").fetchone()
     with ThreadingHTTPServer(('127.0.0.1',args.port),Handler) as server:
         link='http://127.0.0.1:'+str(server.server_port)+'/'

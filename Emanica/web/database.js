@@ -6,23 +6,59 @@ const n=v=>Number(v).toLocaleString('en-GB',{maximumFractionDigits:8})
 const date=v=>String(v||'').includes('\n')?String(v).trim().split(/\s+/).map(date).join(' / '):/^\d{4}-\d\d-\d\d$/.test(v||'')?new Date(v+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}):v||'—'
 const opt=(v,label,sel)=>`<option value="${esc(v)}" ${sel===v?'selected':''}>${esc(label)}</option>`
 const button=(a,i,t,css='',v='')=>`<button type="button" class="${css}" data-do="${a}" data-v="${esc(v)}" ${t?'':'aria-label="'+esc(a)+'"'}>${i?icon(i):''}${esc(t)}</button>`
-const labels={appraisals:'Appraisals',documents:'Source documents',has_detail_header:'HAS economic opinions',gba_detail_header:'G-BA cost records',gba_detail_annual:'G-BA annual cost lines',has_detail_model_result:'HAS model results',has_detail_icer:'HAS ICERs',gba_detail_packs:'G-BA pack prices and rebates',has_detail_cost_by_arm:'HAS costs by arm',gba_detail_sources:'G-BA cost sources',has_public_prices:'HAS public pack prices',has_price_links:'HAS appraisal to pack links',gba_detail_populations:'G-BA populations',gba_subgroups:'G-BA subgroups',has_ratings:'HAS ratings',gba_treatment_costs:'G-BA treatment costs',has_economic_pages:'HAS economic pages',gba_decision_passages:'G-BA decision passages',source_url:'Source URL',document_page:'PDF page',appraisal_id:'Appraisal ID',generic_name:'Generic name',decision_simple:'Decision',brand_name:'Brand name',decision_date:'Decision date',hand:'Hand-coded (1 or 0)',rebate_130:'Pharmacy rebate (§130)',rebate_130a:'Manufacturer rebate (§130a)',before:'Before rebates',after:'After rebates',qaly_a:'QALYs, treatment',qaly_b:'QALYs, comparator',ly_a:'Life years, treatment',ly_b:'Life years, comparator',use:'Analysis role',check:'Verification',table:'Source table',source_row:'Original row',price_id:'Price ID',price_date:'Price date'}
+const labels={be_prices:'INAMI-RIZIV prices',inami_code:'INAMI code',record_kind:'Record type',decision_raw:'Source text',date_basis:'Date basis',appraisals:'Records',documents:'Source documents',has_detail_header:'HAS economic opinions',gba_detail_header:'G-BA cost records',gba_detail_annual:'G-BA annual cost lines',has_detail_model_result:'HAS model results',has_detail_icer:'HAS ICERs',gba_detail_packs:'G-BA pack prices and rebates',has_detail_cost_by_arm:'HAS costs by arm',gba_detail_sources:'G-BA cost sources',has_public_prices:'HAS public pack prices',has_price_links:'HAS appraisal to pack links',gba_detail_populations:'G-BA populations',gba_subgroups:'G-BA subgroups',has_ratings:'HAS ratings',gba_treatment_costs:'G-BA treatment costs',has_economic_pages:'HAS economic pages',gba_decision_passages:'G-BA decision passages',source_url:'Source URL',document_page:'PDF page',appraisal_id:'Appraisal ID',generic_name:'Generic name',decision_simple:'Outcome or status',brand_name:'Brand name',decision_date:'Decision date',hand:'Hand-coded (1 or 0)',rebate_130:'Pharmacy rebate (§130)',rebate_130a:'Manufacturer rebate (§130a)',before:'Before rebates',after:'After rebates',qaly_a:'QALYs, treatment',qaly_b:'QALYs, comparator',ly_a:'Life years, treatment',ly_b:'Life years, comparator',use:'Analysis role',check:'Verification',table:'Source table',source_row:'Original row',price_id:'Price ID',price_date:'Price date'}
 const title=k=>labels[k]||k.replace(/_detail_/g,'_').replaceAll('_',' ').replace(/^\w/,c=>c.toUpperCase()).replace(/\b(gba|has|smr|asmr|icer|qaly|cip13|cis|url|id|eur|atc|ht|ttc|ly)\b/gi,t=>t.toLowerCase()==='gba'?'G-BA':t.toUpperCase())
 const drawer=el('drawer'),main=el('main'),notice=el('notice')
 const tabs=[['home','Database','Appraisals'],['tables','Table2','Tables'],['sql','ListFilter','SQL queries'],['log','History','Change history'],['backup','Archive','Backups']]
 let meta,view='home',table='appraisals',filter={},page=1,selected,editing,dirty=false,serial=0,searchTimer,busy=false
 const templates=[
- ['Appraisals by agency',`SELECT agency, rows, guidance_ids, detailed_rows
+ ['Records by agency',`SELECT agency, rows, guidance_ids, detailed_rows, listings, provisional
 FROM coverage_by_agency
 ORDER BY rows DESC`],
  ['Find a medicine across agencies',`SELECT agency, appraisal_id, medicine, generic_name,
-       decision_year, decision_simple, source_url
+       record_kind, record_date, date_basis, decision_simple, source_url
 FROM search_catalog
 WHERE row_id IN (
   SELECT rowid FROM appraisals_fts
   WHERE appraisals_fts MATCH 'abemaciclib*'
 )
-ORDER BY decision_year DESC, agency`],
+ORDER BY record_date DESC, agency`],
+ ['Coverage by record type',`SELECT agency, record_kind, records, earliest, latest
+FROM coverage_by_type
+ORDER BY agency, record_kind`],
+ ['Enhertu across sources',`SELECT agency, appraisal_id, record_kind, medicine,
+       record_date, date_basis, decision_simple, source_url
+FROM search_catalog
+WHERE row_id IN (SELECT rowid FROM appraisals_fts
+                 WHERE appraisals_fts MATCH 'enhertu')
+ORDER BY agency, record_date DESC`],
+ ['Spain · clinical and funding reports',`SELECT agency, appraisal_id, record_date, medicine,
+       record_kind, indication, source_url
+FROM appraisal_catalog
+WHERE agency IN ('AEMPS','MoH-ES')
+ORDER BY record_date DESC LIMIT 100`],
+ ['Spain · provisional CIPM items',`SELECT appraisal_id, record_date, brand_name, generic_name,
+       decision_simple, source_locator, official_source_url
+FROM spain_proposals
+WHERE lower(brand_name) LIKE '%enhertu%'
+ORDER BY record_date DESC`],
+ ['Italy · innovation assessments',`SELECT appraisal_id, brand_name, indication, decision_simple,
+       therapeutic_need, added_benefit_assessment, evidence_grade,
+       record_date, date_basis, source_locator, official_source_url
+FROM aifa_appraisals ORDER BY record_date DESC`],
+ ['Netherlands · reimbursement advice',`SELECT appraisal_id, brand_name, generic_name, record_date,
+       assessment_type, decision_simple, decision_raw,
+       official_source_url
+FROM zin_appraisals ORDER BY record_date DESC`],
+ ['Belgium · INAMI-RIZIV access decisions',`SELECT appraisal_id, drug_name, record_date, indication,
+       assessment_type, decision_simple, official_source_url
+FROM be_access_decisions ORDER BY record_date DESC`],
+ ['Belgium · prices and conditions',`SELECT appraisal_id, brand_name, inami_code, setting,
+       pack_fr, public_eur, base_eur, price_date, register_date,
+       paragraph_preview, conditions_url, source_url
+FROM be_reimbursement
+WHERE brand_name LIKE '%ENHERTU%'
+ORDER BY appraisal_id, inami_code, delivery_code`],
  ['HAS model results and QALYs',`SELECT appraisal_id, name, "use", analysis, treatment_a,
        comparator_b, cost_a, cost_b, qaly_a, qaly_b,
        delta_qaly, icer_qaly, page, "table", url
@@ -75,11 +111,12 @@ async function api(name,data=null){
  return body
 }
 const params=q=>new URLSearchParams(q).toString()
+const agencyName=a=>meta.markets[a]?meta.markets[a][1]+' · '+meta.markets[a][0]:a
 const agencyTag=a=>`<span class="badge ${a==='G-BA'?'de':a==='NICE'?'uk':''}">${esc(a)}</span>`
 function intro(h,p,acts=''){return `<div class="intro row spread"><div><h1>${esc(h)}</h1><p>${esc(p)}</p></div><div class="actions">${acts}</div></div>`}
 function stats(){
  const sum=k=>meta.counts.reduce((v,r)=>v+r[k],0)
- return '<div class="stats">'+[['Appraisal rows',sum('rows'),'Layers'],['Distinct IDs',sum('guidance_ids'),'FileCheck2'],['Source documents',meta.tables.documents.count,'BookOpen'],['Detailed economics',sum('detailed_rows'),'ChartColumn']].map(([label,total,i])=>`<div class="card stat"><small>${label}</small><b>${n(total)}</b><i>${icon(i,19)}</i></div>`).join('')+'</div>'
+ return '<div class="stats">'+[['Searchable records',sum('rows'),'Layers'],['Distinct IDs',sum('guidance_ids'),'FileCheck2'],['Document links',meta.tables.documents.count,'BookOpen'],['Detailed economics',sum('detailed_rows'),'ChartColumn']].map(([label,total,i])=>`<div class="card stat"><small>${label}</small><b>${n(total)}</b><i>${icon(i,19)}</i></div>`).join('')+'</div>'
 }
 function mount(){
  clearTimeout(searchTimer);++serial
@@ -90,16 +127,17 @@ function mount(){
    main.innerHTML=intro('Change history','Every saved field change includes the previous value, new value and reason.')+'<div class="card" id="results"></div>'
  }else{
    const home=view==='home',ft=meta.tables[table]
-   const text=home?'Search medicines, indications and decisions across NICE, HAS and G-BA.':'Inspect and update individual evidence records, cost lines and source links.'
+   const text=home?'Search eight sources. Filter by record type to separate assessments, funding proposals and reimbursement listings.':'Inspect and update individual evidence records, cost lines and source links.'
    const linked=filter.appraisal_id||filter.price_id
-   const picks=['documents','gba_subgroups','has_ratings','gba_treatment_costs','gba_decision_passages','economic_findings','has_economic_pages','has_public_prices','has_price_links','has_detail_model_result','has_detail_icer','gba_detail_annual','gba_detail_packs']
+   const picks=['documents','be_prices','gba_subgroups','has_ratings','gba_treatment_costs','gba_decision_passages','economic_findings','has_economic_pages','has_public_prices','has_price_links','has_detail_model_result','has_detail_icer','gba_detail_annual','gba_detail_packs']
    const available=[...new Set([...picks,...Object.keys(meta.tables)])].filter(a=>a!=='appraisals')
    const years=Array.from({length:Math.max(new Date().getFullYear(),Number(meta.asof.slice(0,4)))-1998},(_,i)=>String(Math.max(new Date().getFullYear(),Number(meta.asof.slice(0,4)))+1-i))
    main.innerHTML=intro(home?'Appraisal database':'Evidence tables',text,button('add','Plus',home?'Add appraisal':'Add row','primary'))+(home?stats():'')+`<div class="card">
    <form class="search" id="find">
     ${home?'':'<select id="table" aria-label="Table">'+available.map(t=>opt(t,title(t),table)).join('')+'</select>'}
     <div class="control">${icon('Search',19)}<input id="query" type="search" autocomplete="off" aria-label="Search records" placeholder="${home?'Medicine, indication or appraisal ID':ft.fts?'Search text or ID':'Search this table'}" value="${esc(filter.q)}"></div>
-    ${home?`<select id="agency" aria-label="Agency">${opt('','All agencies',filter.agency)}${meta.counts.map(o=>opt(o.agency,o.agency+' ('+n(o.rows)+')',filter.agency)).join('')}</select>
+    ${home?`<select id="agency" aria-label="Agency">${opt('','All agencies',filter.agency)}${meta.counts.map(o=>opt(o.agency,agencyName(o.agency)+' ('+n(o.rows)+')',filter.agency)).join('')}</select>
+    <select id="kind" aria-label="Record type">${opt('','All record types',filter.kind)}${meta.kinds.map(k=>opt(k,k,filter.kind)).join('')}</select>
     <select id="year" aria-label="Year">${opt('','All years',filter.year)}${years.map(y=>opt(y,y,filter.year)).join('')}</select>
     <label><input type="checkbox" id="detailed" ${filter.detailed?'checked':''}>Detailed economics</label>`:''}
     <button class="primary" type="submit">Search</button>
@@ -108,7 +146,7 @@ function mount(){
    <div id="results"></div></div>`
    el('find').onsubmit=e=>{e.preventDefault();clearTimeout(searchTimer);find()}
    el('query').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(find,210)}
-   for(const id of ['agency','year','detailed'])if(el(id))el(id).onchange=find
+   for(const id of ['agency','kind','year','detailed'])if(el(id))el(id).onchange=find
    if(!home)el('table').onchange=e=>navigate('tables',e.target.value)
  }
  load()
@@ -118,7 +156,7 @@ function navigate(name,t='appraisals',f={}){
 }
 function find(){
  filter.q=el('query').value.trim()
- if(view==='home'){filter.agency=el('agency').value;filter.year=el('year').value;filter.detailed=el('detailed').checked?'1':''}
+ if(view==='home'){filter.agency=el('agency').value;filter.kind=el('kind').value;filter.year=el('year').value;filter.detailed=el('detailed').checked?'1':''}
  page=1;load()
 }
 function pager(r){
@@ -128,10 +166,10 @@ function pager(r){
 const empty=(head,body)=>`<div class="empty">${icon('FolderSearch',32)}<h2>${esc(head)}</h2><p>${esc(body)}</p></div>`
 const source=v=>/^https?:\/\/[^\s]+$/i.test(v||'')?`<a href="${esc(v)}" target="_blank" rel="noopener noreferrer">Open source ${icon('ExternalLink',14)}</a>`:esc(v??'—')
 function appraisalTable(rows){
- return `<div class="scroll"><table class="tablelist"><thead><tr><th>Medicine</th><th>Agency</th><th class="ind">Indication</th><th class="dec">Decision</th><th class="smallcell date">Date</th><th class="statuscell">Sources</th><th class="arrow"></th></tr></thead><tbody>`+rows.map(r=>`<tr data-open="${r.row_id}"><td class="meds"><strong class="clamp">${esc(r.medicine||r.appraisal_id)}</strong><small class="clamp">${esc(r.generic_name||'')}</small></td>
+ return `<div class="scroll"><table class="tablelist"><thead><tr><th>Medicine</th><th>Agency</th><th class="ind">Indication</th><th class="dec">Outcome / status</th><th class="smallcell date">Date</th><th class="statuscell">Sources</th><th class="arrow"></th></tr></thead><tbody>`+rows.map(r=>`<tr data-open="${r.row_id}"><td class="meds"><strong class="clamp">${esc(r.medicine||r.appraisal_id)}</strong><small class="clamp">${esc(r.generic_name||'')}</small></td>
  <td class="smallcell">${agencyTag(r.agency)}<br>${button('open','',r.appraisal_id,'open',r.row_id)}</td>
- <td class="ind"><span class="clamp">${esc(r.indication||'—')}</span></td><td class="dec"><span class="clamp">${esc(r.decision_simple||'—')}</span></td>
- <td class="smallcell date">${esc(date(r.decision_date||r.decision_year))}</td>
+ <td class="ind"><span class="clamp">${esc(r.indication||'—')}</span></td><td class="dec"><span class="clamp">${esc(r.decision_simple||'—')}</span>${meta.markets[r.agency]?'<small>'+esc(r.record_kind)+'</small>':''}</td>
+ <td class="smallcell date">${esc(date(r.record_date||r.decision_year))}${r.record_date&&meta.markets[r.agency]?'<small>'+esc(r.date_basis)+'</small>':''}</td>
  <td class="statuscell">${n(r.documents)}${r.detailed?'<small style="color:var(--teal)">Economics</small>':''}</td><td class="arrow">${icon('ChevronRight',16)}</td></tr>`).join('')+'</tbody></table></div>'
 }
 function raw(headers,rows,openable=false){
@@ -177,7 +215,7 @@ function backups(){
  <div class="row">${button('copy','Archive','Create backup','primary')}</div>
  <div role="status" id="backed"></div>
  <h3>Restore a copy</h3><p>Close the server and any other program using the database. Keep the current file in a separate folder. Copy the chosen backup into the application folder as <b>emanica.db</b> and restart the app.</p>
- <div class="note"><b>Import record</b><p>The source snapshot is dated ${date(meta.asof)}. ${n(meta.issues)} original Excel link labels showed errors. The source URLs are stored separately. See the source-link query for details.</p></div></div>`
+ <div class="note"><b>Import record</b><p>The original snapshot dates to ${date(meta.asof)}. The five new sources were compiled on ${date(meta.markets_asof)}. ${n(meta.issues)} original Excel link labels showed errors. The source URLs are stored separately. See the source-link query for details.</p></div></div>`
 }
 function showDrawer(html){
  drawer.innerHTML=html
@@ -194,7 +232,7 @@ function closeDrawer(){
 drawer.oncancel=e=>{e.preventDefault();closeDrawer()}
 const fieldsFor=(t,a)=>t==='appraisals'?meta.agency[a]:Object.keys(meta.tables[t].fields)
 const suppress=['row_id','source_row','open_source','search_blob']
-const preferred=['agency','appraisal_id','drug_name','brand_name','generic_name','indication','decision_simple','decision_date','year','comparator_therapy','comparator','official_source_url','url','source_url','patient_population','therapeutic_area','smr_rating','asmr_rating']
+const preferred=['agency','appraisal_id','drug_name','brand_name','generic_name','record_kind','assessment_type','indication','decision_simple','date_basis','decision_date','publication_date','procedure_start_date','source_locator','official_source_url','year','comparator_therapy','comparator','official_source_url','url','source_url','patient_population','therapeutic_area','smr_rating','asmr_rating']
 const order=keys=>[...new Set([...preferred.filter(k=>keys.includes(k)),...keys])].filter(k=>!suppress.includes(k))
 async function openItem(t,id){
  const data=await api('item?'+params({table:t,id}))
@@ -203,7 +241,7 @@ async function openItem(t,id){
  const link=ref&&data.agency!=='NICE'?`<a class="button" href="/explorer#appraisal/${encodeURIComponent(ref)}">${icon('Compass')} Open appraisal</a>`:''
  const linked=Object.entries(data.links)
  const info=order(fieldsFor(t,data.agency)).filter(k=>r[k]!==null&&r[k]!=='')
- const caption=t==='appraisals'?(r.brand_name||r.drug_name||ref):title(t)
+ const caption=t==='appraisals'?String(r.brand_name||r.drug_name||ref).slice(0,100)+(String(r.brand_name||r.drug_name||ref).length>100?'…':''):title(t)
  const related=t!=='appraisals'&&ref?button('ref','Layers','Appraisal','',ref):''
  showDrawer(panelTop((data.agency||title(t))+'  /  '+(ref||'Row '+id),caption)+`<div class="section card">
  <div class="actions">${related}${link}${r.price_id&&t==='has_price_links'?button('price','ReceiptEuro','Pack price','',r.price_id):''}${t==='has_public_prices'?button('products','Layers','Linked appraisals','',r.price_id):''}
@@ -219,7 +257,7 @@ function startEdit(add){
  dirty=false
  showDrawer(panelTop(add?'New entry':('Row '+base.row_id+' / '+(base.appraisal_id||title(t))),add?(t==='appraisals'?'Add appraisal':'Add row'):'Edit '+(t==='appraisals'?'appraisal':title(t)),true)+`<form id="editForm" class="edit">
  <div class="card section stack"><p>${esc(title(t))}. Required fields are marked with an asterisk. A blank field stores a missing value.</p>
- ${add&&t==='appraisals'?'<label>Agency *<select name="agency" id="newAgency">'+Object.keys(meta.agency).map(z=>opt(z,z,a)).join('')+'</select></label>':''}
+ ${add&&t==='appraisals'?'<label>Agency *<select name="agency" id="newAgency">'+Object.keys(meta.agency).map(z=>opt(z,agencyName(z),a)).join('')+'</select></label>':''}
  <div class="stack" id="inputs"></div><label>Source or reason for the change *<input id="reason" required maxlength="500" placeholder="For example, corrected against the opinion, p. 7"></label>
  </div>
  <div class="stick"><div hidden class="error" id="formError" role="alert"></div>
@@ -235,20 +273,23 @@ function startEdit(add){
 }
 function drawInputs(){
  const {table:t,add,base,agency}=editing,c=meta.tables[t]
+ const market=t==='appraisals'&&meta.markets[agency]
  const names=order(fieldsFor(t,agency)).filter(k=>k!=='agency'&&(add||!['appraisal_id','institution','price_id'].includes(k)))
  function field(k){
   const type=c.fields[k],v=base[k]??(add?filter[k]??'':''),num=['REAL','INTEGER'].includes(type)
-  const required=c.required.includes(k)
+  const required=c.required.includes(k)||(market&&['official_source_url','record_kind'].includes(k))
   const props=`name="${k}" ${required?'required':''}`
   let box=''
-  if(k==='institution')box=`<select ${props}>${Object.keys(meta.agency).map(a=>opt(a,a,t==='economic_findings'?'HAS':agency)).join('')}</select>`
+  if(market&&k==='date_basis')box=`<select ${props}>${['','Decision','Advice','Publication','Gazette','Meeting','Register date','Effective from','Innovation starts','Year'].map(z=>opt(z,z||'Select date basis',v)).join('')}</select>`
+  else if(market&&k==='record_kind')box=`<input ${props} list="kinds" value="${esc(v)}"><datalist id="kinds">${meta.kinds.filter(z=>z!=='Original appraisal').map(z=>opt(z,z,v)).join('')}</datalist>`
+  else if(k==='institution')box=`<select ${props}>${Object.keys(meta.agency).map(a=>opt(a,a,t==='economic_findings'?'HAS':agency)).join('')}</select>`
   else if(!num&&(/indication|reason|quote|note|passage|population|context|source_text|source_line|decision_raw/.test(k)||String(v).length>100||String(v).includes('\n')))box=`<textarea ${props} rows="${String(v).length>200?5:3}">${esc(v)}</textarea>`
   else box=`<input ${props} type="${num?'number':'text'}" ${num?'step="'+(type==='INTEGER'?'1':'any')+'"':''} value="${esc(v)}">`
   return `<label>${esc(title(k))}${required?' <span class="req">*</span>':''}${box}</label>`
  }
  let primary=names.filter((k,i)=>c.required.includes(k)||i<(t==='appraisals'?12:9)||(!add&&base[k]!=null))
  const rest=names.filter(k=>!primary.includes(k))
- el('inputs').innerHTML=primary.map(field).join('')+(rest.length?`<details><summary>More fields (${rest.length})</summary><div class="stack">${rest.map(field).join('')}</div></details>`:'')
+ el('inputs').innerHTML=(market?'<p>Use an ID starting with '+esc(market[2])+' and an official agency link. See MARKETS.md for date fields.</p>':'')+primary.map(field).join('')+(rest.length?`<details><summary>More fields (${rest.length})</summary><div class="stack">${rest.map(field).join('')}</div></details>`:'')
 }
 async function commit(ev){
  ev.preventDefault()

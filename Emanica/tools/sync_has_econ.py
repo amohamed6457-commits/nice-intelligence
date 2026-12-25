@@ -175,6 +175,10 @@ def rebuild(db, grouped, M):
     """Drop the HAS detail tables and load them again, as tools/migrate.py does."""
     old = [r[0] for r in db.execute("SELECT table_name FROM section_map WHERE agency='HAS' ORDER BY rowid")]
     order_hint = [r[0] for r in db.execute("SELECT section FROM section_map WHERE agency='HAS' ORDER BY rowid")]
+    # The views are put back as they were: version 2 databases (the five new sources) have
+    # their own search_catalog and coverage_by_agency.
+    kept = dict(db.execute("SELECT name, sql FROM sqlite_master WHERE type='view' AND name IN (%s)"
+                           % ",".join("?" * len(DEPENDENT_VIEWS)), DEPENDENT_VIEWS))
     for view in DEPENDENT_VIEWS:
         db.execute("DROP VIEW IF EXISTS " + qi(view))
     db.execute("DROP INDEX IF EXISTS model_results")
@@ -211,7 +215,11 @@ def rebuild(db, grouped, M):
         created.append(name)
     for name in created:
         M.audit(db, name)
-    db.executescript(VIEWS)
+    if len(kept) == len(DEPENDENT_VIEWS):
+        for view in DEPENDENT_VIEWS:
+            db.execute(kept[view])
+    else:
+        db.executescript(VIEWS)
     if db.execute("SELECT 1 FROM pragma_table_info('has_detail_model_result') WHERE name='use'").fetchone():
         db.execute('CREATE INDEX model_results ON has_detail_model_result("use",icer_qaly)')
     return created
@@ -241,8 +249,8 @@ def main():
         src.backup(db)
     try:
         with contextlib.closing(sqlite3.connect(building)) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] != 1:
-                raise SystemExit("Expected Emanica database version 1.")
+            if db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2):
+                raise SystemExit("Expected Emanica database version 1 or 2.")
             edited = db.execute("SELECT count(*), count(distinct appraisal_id) FROM changes "
                                 "WHERE table_name LIKE 'has_detail_%' AND action!='sync'").fetchone()
             if edited[0] and not a.force:

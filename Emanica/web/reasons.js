@@ -132,6 +132,7 @@ resetReasons();
 const topicNames=s=>themes.filter(t=>t[1].test(norm(s))).map(t=>t[0]);
 const clinicalSource=(r,d)=>reviewedReasons[r.id]?.url||d.docs?.find(x=>r.de?/tragende grunde/i.test(norm(x[0]))&&!/_en\.pdf/i.test(x[2]):/committee opinion/i.test(x[0])&&/avis/i.test(x[1]))?.[2]||r.url;
 function sourceSnippets(r,d){
+ if(r.international)return d.decision_raw?[{text:d.decision_raw,type:'Source excerpt',url:r.url,page:d.source_excerpt_page||null,explain:'',checked:false,tags:topicNames(d.decision_raw),score:10}]:[];
  const curated=reviewedReasons[r.id],items=[],seen=new Set(),o=d._original||d;
  const mt=(shown,original)=>d._english&&shown&&shown!==original?' · English machine translation':'';
  function push(text,type,url,page,rank,explain='',checked=false){
@@ -192,6 +193,7 @@ function decisionText({r,d}){
  return [r.outcome,r.smr&&'SMR '+r.smr,r.asmr&&'ASMR '+r.asmr].filter(Boolean).join(' · ');
 }
 function highlights(o){
+ if(o.r.international)return [o.d.decision_reasoning,o.d.methodology_note].filter(Boolean).join(' ')||o.r.kind;
  if(reviewedReasons[o.r.id])return reviewedReasons[o.r.id].summary;
  const signals=[
  [/keine (?:geeigneten |verwertbaren |bewertbaren |auswertbaren )?daten (?:vorgelegt|vor|zur)|no (?:suitable|usable|assessable) data/,'Missing or unusable evidence for at least one outcome or population'],
@@ -216,6 +218,10 @@ function highlights(o){
  return 'No explanatory passage was identified in the indexed evidence. Check the official document for the rationale.';
 }
 function pairContrast(a,b){
+ if(a.r.international||b.r.international){
+  const describe=o=>o.r.agency+' · '+recordType(o.r)+' ('+dateLabel(o.r)+') · '+decisionText(o)+'.';
+  return [describe(a),describe(b),'Check indication, population and review stage before comparing these records.'].join(' ');
+ }
  const ref=[a.r.id,b.r.id].sort().join('|');
  if(reviewedPairs[ref])return reviewedPairs[ref];
  const same=a.r.molecule&&a.r.molecule===b.r.molecule;
@@ -259,20 +265,20 @@ function reasonCard(o,index){
  return `<section class="card reasoncard"><div class="reasonintro">
  <div class="cmpname">${agency(r)}<small>${esc(r.ref)} · ${fmtDate(r.day)}</small>${nbtn('removecompare','X','Remove '+r.ref,r.id)}</div>
  <div class="namesline"><button data-act="openrecord" data-val="${esc(r.id)}">${esc(r.brand)}</button>${tag(r)}</div>
- <div class="verdictmeta">${[esc(innLabel(r.inn)),...(r.de?(d.groups?.length?[d.groups.length+' patient group'+(d.groups.length===1?'':'s')]:[]):[r.smr&&'SMR '+r.smr,r.asmr&&'ASMR '+r.asmr].filter(Boolean).map(esc))].filter(Boolean).join(' · ')}</div>
+ <div class="verdictmeta">${r.international?esc(r.kind+' · '+r.dateBasis)+' · ':''}${[esc(innLabel(r.inn)),...(r.de?(d.groups?.length?[d.groups.length+' patient group'+(d.groups.length===1?'':'s')]:[]):[r.smr&&'SMR '+r.smr,r.asmr&&'ASMR '+r.asmr].filter(Boolean).map(esc))].filter(Boolean).join(' · ')}</div>
  <p>${esc(highlights(o))}</p>
  ${folded('Population and comparator',field('Population',summary(r,d),'',350)+field('Clinical comparator',o.comparatorText||'No structured clinical comparator. Check the committee record.')+(r.de?(d.groups||[]).map((g,i)=>field('Group '+(i+1)+' · '+(g.benefit_extent||'No recorded rating'),g.patient_subgroup)).join(''):''))}
  </div><div class="quotearea"><div class="micro">${ico('BookOpen',15)} Evidence excerpts</div>
  <div data-excerpts="${index}">${evidenceQuotes(o)}</div>
- ${folded('Full recorded reasoning',field('Committee findings',d.decision_reasoning||'No narrative captured.','',900)+(!r.de?(d.ratings||[]).map(x=>field(x.rating_type+' · '+x.rating,x.reasoning,'',670)).join(''):''))}
- </div><div class="footlinks">${link(doc,r.de?'G-BA source':'HAS source','textlink','FileText')}${btn('openrecord','PanelRightOpen','Full appraisal','outline small',r.id)}</div></section>`;
+ ${folded('Full recorded reasoning',field(r.international?'Record notes':'Committee findings',d.decision_reasoning||'No narrative captured.','',900)+(!r.de?(d.ratings||[]).map(x=>field(x.rating_type+' · '+x.rating,x.reasoning,'',670)).join(''):''))}
+ </div><div class="footlinks">${link(doc,r.agency+' source','textlink','FileText')}${btn('openrecord','PanelRightOpen','Full appraisal','outline small',r.id)}</div></section>`;
 }
 function reasoningView(rows,ds){
  const state=reasonsState;
  state.data=rows.map((r,i)=>assess(r,ds[i]));
  if(rows.length===1){
   const r=rows[0],other=pairExamples.find(a=>a.slice(1,3).includes(r.id))?.slice(1,3).find(id=>id!==r.id);
-  const rs=[...new Set([byId.get(other),...all.filter(v=>r.molecule&&r.molecule===v.molecule&&v.de!==r.de),...all.filter(v=>r.molecule&&r.molecule===v.molecule&&r!==v)].filter(Boolean))].slice(0,5);
+  const rs=[...new Set([byId.get(other),...all.filter(v=>r.molecule&&r.molecule===v.molecule&&v.agency!==r.agency),...all.filter(v=>r.molecule&&r.molecule===v.molecule&&r!==v)].filter(Boolean))].slice(0,5);
   return `<div class="reasonpair">${reasonCard(state.data[0],0)}<div class="card analytic nextrecord"><h3>Choose another appraisal</h3><p>Check that the populations and lines of treatment match.</p>
   ${rs.map(v=>`<button class="pickrow" data-act="addpick" data-val="${esc(v.id)}"><span>${agency(v)}<small>${esc(v.ref)}</small></span><span><b>${esc(v.brand)}</b><small>${fmtDate(v.day)} · ${esc(ell(v.brief[0]||v.summary||v.inn,110))}</small></span>${ico('Plus',18)}</button>`).join('')}
   ${btn('addrecord','Search','Find another appraisal','outline')}</div></div>`;
@@ -289,7 +295,7 @@ function reasoningView(rows,ds){
  <select id="themetopic" aria-label="Evidence topic">${['All evidence',...topics].map(t=>`<option ${state.topic===t?'selected':''}>${esc(t)}</option>`).join('')}</select>
  <label class="gridsearch">${ico('Search',16)}<input type="search" id="reasonq" value="${esc(state.text)}" aria-label="Find in excerpts" placeholder="Find wording"></label>${nbtn('clearwhy','RotateCcw','Clear evidence filters')}</div></div>
  <div class="reasonpair">${reasonCard(a,state.i)}${reasonCard(b,state.j)}</div>
- <div class="analyticnote">${ico('Info',16)}<span>English notes summarise the evidence. Indented text preserves the source language. Topic matches come from indexed excerpts and may miss relevant evidence. Page links appear only where a source page is available. G-BA added benefit, SMR and ASMR measure different things.</span></div>`;
+ <div class="analyticnote">${ico('Info',16)}<span>English notes summarise the evidence. Indented text preserves the source language. Topic matches come from indexed excerpts and may miss relevant evidence. Page links appear only where a source page is available. Clinical ratings, innovation assessments, proposals and listings have distinct meanings.</span></div>`;
 }
 function redrawQuotes(){for(const c of $$('[data-excerpts]'))c.innerHTML=evidenceQuotes(reasonsState.data[c.dataset.excerpts])}
 const whyCommands={
@@ -302,7 +308,7 @@ document.addEventListener('change',ev=>{
 });
 document.addEventListener('input',ev=>{if(ev.target.id==='reasonq'){reasonsState.text=ev.target.value;redrawQuotes()}});
 function explainForExport(data,assessments){
- data[0].push('Clinical comparator','Recorded benefit','Evidence summary','Original excerpt 1','Source 1','Original excerpt 2','Source 2','Original excerpt 3','Source 3','Differences vs selected records');
+ data[0].push('Clinical comparator','Recorded outcome','Evidence summary','Original excerpt 1','Source 1','Original excerpt 2','Source 2','Original excerpt 3','Source 3','Differences vs selected records');
  assessments.forEach((o,i)=>{
    const cols=Array.from({length:3},(_,j)=>{const x=o.excerpts[j];return x?[x.text,withPage(x.url,x.page)]:['','']}).flat();
    data[i+1].push(o.comparatorText,decisionText(o),highlights(o),...cols,assessments.filter(x=>x!==o).map(x=>x.r.ref+' · '+pairContrast(o,x)).join('\n'));

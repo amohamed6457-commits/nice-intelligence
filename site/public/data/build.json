@@ -1,5 +1,5 @@
 {
- "published": "2026-12-22T17:25:56+00:00",
+ "published": "2026-12-25T18:27:20+00:00",
  "snapshot": "2026-11-07",
  "agencies": [
   "G-BA",
@@ -11,17 +11,21 @@
    "agency": "G-BA",
    "rows": 1392,
    "guidance_ids": 1392,
-   "detailed_rows": 896
+   "detailed_rows": 896,
+   "listings": 0,
+   "provisional": 0
   },
   {
    "agency": "HAS",
    "rows": 12370,
    "guidance_ids": 12370,
-   "detailed_rows": 169
+   "detailed_rows": 169,
+   "listings": 0,
+   "provisional": 0
   }
  ],
  "has_econ_sync": {
-  "synced": "2026-12-21T20:43:52",
+  "synced": "2026-12-25T16:17:18",
   "files": {
    "hand": "2026-12-16",
    "api": "2026-12-18"
@@ -85,6 +89,18 @@
   "records": 11677,
   "bytes": 5026564
  },
- "files": 328,
- "bytes": 22583885
+ "meaning": null,
+ "pilot": {
+  "sources": {
+   "AEMPS": 841,
+   "AIFA": 356,
+   "INAMI-RIZIV": 1322,
+   "MoH-ES": 1568,
+   "ZIN": 402
+  },
+  "compiled": "2026-12-23",
+  "encrypted": 4489
+ },
+ "files": 509,
+ "bytes": 24475345
 }

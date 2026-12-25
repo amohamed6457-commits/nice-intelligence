@@ -1,6 +1,43 @@
 # Database table inventory
 
-These counts describe the migrated snapshot. The three agency sheets share the appraisals table. Field names in each table use lowercase and underscores.
+## Version 2
+
+See [MARKETS.md](MARKETS.md) for dates, record types and linked price definitions. The counts below describe the supplied release.
+
+| Table or view | Rows |
+| --- | ---: |
+| `appraisals` | 19,693 |
+| `search_catalog` | 19,693 |
+| `coverage_by_agency` | 8 |
+| `coverage_by_type` | 10 |
+| `appraisal_catalog` | 16,897 |
+| `aemps_appraisals` | 841 |
+| `ministry_appraisals` | 1,568 |
+| `spain_funding` | 89 |
+| `spain_proposals` | 1,479 |
+| `aifa_appraisals` | 356 |
+| `zin_appraisals` | 402 |
+| `inami_riziv_records` | 1,322 |
+| `be_access_decisions` | 5 |
+| `be_prices` | 25,574 |
+| `be_reimbursement` | 25,574 |
+| `documents` | 48,855 |
+
+The remaining workbook and detailed economics counts describe the original import. New agency views include the columns of `appraisals` and `record_date`. The `spain_funding`, `spain_proposals` and `be_access_decisions` views use that layout. The `appraisal_catalog` view has the same fields as `search_catalog`.
+
+## Additional fields and views
+
+### `be_prices`
+
+`row_id` · `source_row` · `appraisal_id` · `chapter` · `paragraph` · `inami_code` · `brand_name` · `presentation` · `generic_name` · `atc_code` · `manufacturer` · `delivery_code` · `category` · `refund_group` · `code_r` · `tariff_quantity` · `tariff_unit` · `pack_fr` · `public_eur` · `base_eur` · `r_base_eur` · `supplement_eur` · `price_date` · `cnk` · `admission_date` · `source_url`
+
+### `be_reimbursement`
+
+`row_id` · `source_row` · `appraisal_id` · `chapter` · `paragraph` · `inami_code` · `brand_name` · `presentation` · `generic_name` · `atc_code` · `manufacturer` · `delivery_code` · `category` · `refund_group` · `code_r` · `tariff_quantity` · `tariff_unit` · `pack_fr` · `public_eur` · `base_eur` · `r_base_eur` · `supplement_eur` · `price_date` · `cnk` · `admission_date` · `source_url` · `paragraph_preview` · `conditions_url` · `register_date` · `setting`
+
+### `coverage_by_type`
+
+`agency` · `record_kind` · `records` · `earliest` · `latest` · `source_links`
 
 ## Workbook data
 
@@ -58,7 +95,7 @@ Mixed columns preserve both text and numbers. Use double quotes for identifiers 
 
 ### `appraisals`
 
-`row_id`, `source_row`, `agency`, `appraisal_id`, `drug_name`, `generic_name`, `brand_name`, `indication`, `therapeutic_area`, `decision_raw`, `decision_simple`, `year`, `icer_lower`, `icer_upper`, `comparator`, `cancer_drugs_fund`, `rejection_reason`, `rejection_reasoning`, `rejection_patterns`, `appraisal_type`, `url`, `decision_reason_source_basis`, `committee_material_or_source_url`, `reasoning_verification`, `current_guidance_status`, `primary_reason_category`, `secondary_factors`, `detailed_reasoning`, `original_nice_comment`, `line_of_therapy`, `mechanism_of_action`, `biomarker`, `orphan_status`, `patient_population_size`, `comparator_type`, `tag_source_indication`, `tag_basis`, `restriction_type`, `restriction_note`, `high_cost_signal`, `high_cost_note`, `economic_evidence_source`, `economic_source_document_type`, `icer_evidence_note`, `brand_name_source`, `year_start`, `year_label`, `search_blob`, `evidence_terms_matched`, `evidence_match_sources`, `decision_date`, `publication_date`, `assessment_type`, `patient_population`, `smr_rating`, `asmr_rating`, `icer_lower_eur_per_qaly`, `icer_upper_eur_per_qaly`, `icer_status`, `decision_reasoning`, `current_status`, `official_source_url`, `public_document_count`, `methodology_note`, `publication_id`, `dossier_id`, `source_title`, `source_generic_name`, `title_generic_name`, `manufacturer`, `atc_codes`, `cip_codes`, `data_quality_note`, `public_pack_price_min_eur`, `public_pack_price_max_eur`, `priced_presentation_count`, `price_snapshot_date`, `price_basis`, `reported_icer_values_eur_qaly`, `economic_finding_count`, `economic_opinion_date`, `icer_source_url`, `icer_source_page`, `icer_time_horizon_years`, `proposed_price_status`, `open_source`, `comparator_therapy`, `added_benefit_assessment`, `icer_eur_per_qaly`, `procedure_id`, `dossier_number`, `procedure_status`, `procedure_start_date`, `scheduled_resolution`, `subgroup_count`, `ais_snapshot_date`, `source_detail_status`, `annual_cost_status`, `annual_treatment_cost_eur`, `assessed_annual_cost_rows`, `annual_cost_basis`, `resolution_source_url`, `patient_number_source_text`, `annual_cost_row_count`
+`row_id` · `source_row` · `agency` · `appraisal_id` · `drug_name` · `generic_name` · `brand_name` · `indication` · `therapeutic_area` · `decision_raw` · `decision_simple` · `year` · `icer_lower` · `icer_upper` · `comparator` · `cancer_drugs_fund` · `rejection_reason` · `rejection_reasoning` · `rejection_patterns` · `appraisal_type` · `url` · `decision_reason_source_basis` · `committee_material_or_source_url` · `reasoning_verification` · `current_guidance_status` · `primary_reason_category` · `secondary_factors` · `detailed_reasoning` · `original_nice_comment` · `line_of_therapy` · `mechanism_of_action` · `biomarker` · `orphan_status` · `patient_population_size` · `comparator_type` · `tag_source_indication` · `tag_basis` · `restriction_type` · `restriction_note` · `high_cost_signal` · `high_cost_note` · `economic_evidence_source` · `economic_source_document_type` · `icer_evidence_note` · `brand_name_source` · `year_start` · `year_label` · `search_blob` · `evidence_terms_matched` · `evidence_match_sources` · `decision_date` · `publication_date` · `assessment_type` · `patient_population` · `smr_rating` · `asmr_rating` · `icer_lower_eur_per_qaly` · `icer_upper_eur_per_qaly` · `icer_status` · `decision_reasoning` · `current_status` · `official_source_url` · `public_document_count` · `methodology_note` · `publication_id` · `dossier_id` · `source_title` · `source_generic_name` · `title_generic_name` · `manufacturer` · `atc_codes` · `cip_codes` · `data_quality_note` · `public_pack_price_min_eur` · `public_pack_price_max_eur` · `priced_presentation_count` · `price_snapshot_date` · `price_basis` · `reported_icer_values_eur_qaly` · `economic_finding_count` · `economic_opinion_date` · `icer_source_url` · `icer_source_page` · `icer_time_horizon_years` · `proposed_price_status` · `open_source` · `comparator_therapy` · `added_benefit_assessment` · `icer_eur_per_qaly` · `procedure_id` · `dossier_number` · `procedure_status` · `procedure_start_date` · `scheduled_resolution` · `subgroup_count` · `ais_snapshot_date` · `source_detail_status` · `annual_cost_status` · `annual_treatment_cost_eur` · `assessed_annual_cost_rows` · `annual_cost_basis` · `resolution_source_url` · `patient_number_source_text` · `annual_cost_row_count` · `record_kind` · `date_basis` · `source_locator` · `therapeutic_need` · `evidence_grade` · `valid_until` · `source_excerpt_page`
 
 ### `ceesp_results`
 
@@ -70,7 +107,7 @@ Mixed columns preserve both text and numbers. Use double quotes for identifiers 
 
 ### `coverage_by_agency`
 
-`agency`, `rows`, `guidance_ids`, `detailed_rows`
+`agency` · `rows` · `guidance_ids` · `detailed_rows` · `listings` · `provisional`
 
 ### `documents`
 
@@ -234,7 +271,7 @@ Mixed columns preserve both text and numbers. Use double quotes for identifiers 
 
 ### `search_catalog`
 
-`row_id`, `agency`, `appraisal_id`, `medicine`, `drug_name`, `brand_name`, `generic_name`, `indication`, `therapeutic_area`, `decision_simple`, `decision_date`, `decision_year`, `comparator`, `smr_rating`, `asmr_rating`, `source_url`, `documents`, `detailed`
+`row_id` · `agency` · `appraisal_id` · `medicine` · `drug_name` · `brand_name` · `generic_name` · `indication` · `therapeutic_area` · `decision_simple` · `decision_date` · `decision_year` · `comparator` · `smr_rating` · `asmr_rating` · `source_url` · `documents` · `detailed` · `record_kind` · `assessment_type` · `publication_date` · `procedure_start_date` · `price_snapshot_date` · `date_basis` · `record_date` · `source_locator` · `atc_codes` · `procedure_id` · `dossier_id` · `publication_id` · `decision_reasoning` · `methodology_note` · `source_detail_status` · `data_quality_note`
 
 ### `tag_vocabulary`
 

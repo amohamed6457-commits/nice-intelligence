@@ -24,9 +24,9 @@ def connect(path=None,write=False):
     path=pathlib.Path(path or DB).resolve()
     db=sqlite3.connect(path.as_uri()+('?mode=rw' if write else '?mode=ro'),uri=True,timeout=8)
     db.execute('PRAGMA foreign_keys=ON')
-    if db.execute('PRAGMA user_version').fetchone()[0]!=1:
+    if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2):
         db.close()
-        raise RuntimeError('Expected Emanica database version 1')
+        raise RuntimeError('Expected Emanica database version 1 or 2')
     if not write: db.execute('PRAGMA query_only=ON')
     db.row_factory=sqlite3.Row
     return db
@@ -57,3 +57,35 @@ def backup(db,folder=None):
         db.backup(b)
         if b.execute('pragma quick_check').fetchone()[0]!='ok': raise RuntimeError('Backup check failed')
     return dst
+
+# Preserve the mapping of the original workbook. New source records have their own fields.
+MARKETS = {
+    'AEMPS': ('Spain', 'AEMPS', 'AEMPS-'),
+    'MoH-ES': ('Spain', 'Ministry of Health', 'MOH- or CIPM-'),
+    'AIFA': ('Italy', 'AIFA', 'AIFA-'),
+    'ZIN': ('Netherlands', 'Zorginstituut Nederland', 'ZIN-'),
+    'INAMI-RIZIV': ('Belgium', 'INAMI-RIZIV', 'BE-'),
+}
+MARKET_COLUMNS = """agency appraisal_id drug_name brand_name generic_name record_kind
+ assessment_type indication decision_simple decision_date publication_date procedure_start_date
+ date_basis source_locator official_source_url decision_reasoning comparator patient_population
+ therapeutic_area manufacturer atc_codes procedure_id dossier_id publication_id procedure_status
+ valid_until decision_raw source_excerpt_page therapeutic_need added_benefit_assessment
+ evidence_grade price_snapshot_date price_basis priced_presentation_count
+ resolution_source_url source_title source_detail_status methodology_note data_quality_note""".split()
+MARKET_HOSTS = {
+    'AEMPS': ('www.aemps.gob.es','aemps.gob.es'),
+    'MoH-ES': ('www.sanidad.gob.es','sanidad.gob.es','dana.sanidad.gob.es'),
+    'AIFA': ('www.aifa.gov.it','aifa.gov.it'),
+    'ZIN': ('www.zorginstituutnederland.nl','zorginstituutnederland.nl'),
+    'INAMI-RIZIV': ('www.inami.fgov.be','www.riziv.fgov.be','inami.fgov.be','riziv.fgov.be',
+                    'webappsa.riziv-inami.fgov.be'),
+}
+def market_url(agency, value):
+    from urllib.parse import urlsplit
+    if not isinstance(value,str) or not value or any(c.isspace() for c in value):return ''
+    try:
+        parts=urlsplit(value)
+        if parts.scheme=='https' and parts.netloc.lower() in MARKET_HOSTS.get(agency,()):return value
+    except ValueError:pass
+    return ''

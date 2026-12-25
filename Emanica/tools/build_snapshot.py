@@ -8,7 +8,7 @@ from store import opened,compact
 def build(db,folder):
     def write(key,obj):
         (folder/(str(key)+'.bin')).write_bytes(gzip.compress(compact(obj).encode('utf-8'),mtime=0))
-    data=catalog(db)
+    data=catalog(db,include_markets=False)
     config=economics(db)
     authorised={r[0] for r in db.execute("SELECT appraisal_id FROM appraisal_refs WHERE agency IN ('G-BA','HAS')")}
     if any(r['id'] not in authorised for r in data['rows']) or not set(config['de']+list(config['opinions'])).issubset(authorised):

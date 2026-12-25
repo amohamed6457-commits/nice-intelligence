@@ -21,11 +21,27 @@ py -3 emanica\tools\build_vocabulary.py       # after changing app3_features\sha
 ```
 
 - **`sync_has_econ.py`** brings the HAS CEESP economics in the database up to date with `has_econ_handcoded.json` and `has_econ_platform.json.gz`, using the Streamlit panel's rules: hand-coded opinions first, confirmed records in the tables, unconfirmed ones under review, repeats shown once. It writes a new file and never touches the working database. Stop the server, rename the old file (keep it as a backup) and rename the new one to `emanica.db`. If you have edited HAS economic records in the manager, it lists them and stops unless you pass `--force`.
-- **`publish_site.py`** writes the public Explorer: the Explorer's page, scripts and styles, marked as the static public version, and the G-BA and HAS data snapshot. NICE and the database manager stay out. It refuses to publish if the catalogue holds anything but G-BA and HAS, or if the data links to IQWiG or NICE. Commit `site/public` and push; Cloudflare Pages deploys it. See `site/README.md`.
+- **`publish_site.py`** writes the public Explorer: the Explorer's page, scripts and styles, marked as the static public version, and the G-BA and HAS data snapshot. The five newer sources go out only encrypted, for pilot access (`site_access.py`). NICE and the database manager stay out. It refuses to publish if the catalogue holds anything but G-BA and HAS, or if the data links to IQWiG or NICE. Commit `site/public` and push; Cloudflare Pages deploys it. See `site/README.md`.
 - **`build_vocabulary.py`** copies the Streamlit app's condition vocabulary (English, German and French wording for 93 conditions) into `web/vocabulary.js`, so an English search finds the French and German records.
 - `tools/connect_streamlit.py` predates the split of `app3.py` and no longer applies to it.
 
 The public Explorer differs from the local one in four ways: it asks visitors who they are before opening (`web/gate.js`, the counterpart of `visitor_gate.py`); it reads record details from the published snapshot instead of the database; it names the signed-in visitor rather than your workspace; and it has no link to the database manager.
+
+### The five new sources
+
+Database version 2 adds 4,489 records from Spain (AEMPS clinical reports; Ministry of Health funding reports and provisional CIPM agreements), Italy (AIFA innovation assessments), the Netherlands (ZIN advice) and Belgium (INAMI-RIZIV access decisions and reimbursement paragraphs, with 25,574 price lines). `MARKETS.md` describes each source, its dates and its limits; `DATA-MAP.md` the tables and views.
+
+**Upgrade your database once.** Close the Emanica window, then from the repo folder, with the Emanica-Europe package's zip wherever you saved it:
+
+```powershell
+py -3 Emanica\tools\upgrade_database.py --europe "$HOME\Downloads\Emanica-Europe.zip"
+```
+
+It only reads your current database. It writes an upgraded copy, with the new records added by the package's own `expand.py` (every edit and all 15,204 original rows are kept) and the HAS economics brought up to date (`sync_has_econ.py`), and puts it at `Emanica-data\emanica.db` in your home folder, outside OneDrive, where `Start-Windows.bat` looks first. An older database there is kept beside it as `emanica-v1-backup-<date>.db`; one elsewhere (such as the repo folder) is left as it was. If Windows will not let go of the old file at that last step, the copy waits as `emanica-v2-ready.db`: restart, then run the same tool with `--finish`. The package's records (`tools/markets.json.gz`) stay out of git: they are for pilot access only. This code needs version 2: `run.py` says so if it finds the old one.
+
+Locally, nothing changes for NICE (still locked in the Explorer), and the new sources are open everywhere: the agency switches, a **Record type** filter, record dates with their basis (advice, publication, register date and so on), evidence and source tabs, Belgian prices (with a CSV of the lines), compare, exports, PICO screening and Screen a list. The database manager edits them too. Claude and meaning search never receive them: only G-BA and HAS text goes there.
+
+On the public site they are for **pilot access**: see `site/README.md`.
 
 ### English
 

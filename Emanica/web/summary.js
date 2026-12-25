@@ -95,7 +95,7 @@ const facts = (() => {
   const clinical=(!r.de&&model.full)?'<div class="f-indication">'+excerpt(model.indication,140)+'</div>':'';
   const sections=model.groups.map(blockHtml).join('');
   return controls+contextHtml+clinical+note+sections+provenance+
-   '<div class="f-end">'+(model.full?econJump(r):btn('section','BookText','Economic evidence','outline small','Economics'))+
+   '<div class="f-end">'+(r.international?btn('section','BookText','Source documents','outline small','Sources'):model.full?econJump(r):btn('section','BookText','Economic evidence','outline small','Economics'))+
    '<button data-act="facttop" class="textlink">Back to top</button></div>';
  }
  const optionsFor=(list,state,k,fallback=0)=>list[state[k]]!=null?state[k]:fallback;
@@ -346,7 +346,32 @@ const facts = (() => {
   return {groups,full:true,date:op.date,scope:join(m.use,m.analysis,m.treatment_a,m.comparator_b),title:simpleDate(op.date),badge:'HAS · CEESP',notice:op.hand?'':'Platform extraction. Confirm the conclusion and the selected analysis in the opinion.',url,sourceName:'Economic opinion',origin:op.hand?'Hand-coded':'Platform extraction'};
  }
  // Records without a detailed economic file retain their clinical result, prices and original passages.
+ function marketFacts(r,d){
+  const url=r.url,groups=[],src={url,table:'Source'};
+  const text=(label,value,ref={},note='',highlight=false)=>line(label,[slot('',value)],ref,note,highlight);
+  const rows=[text('Outcome or status',r.outcome,src,d.decision_reasoning,true),
+              text(r.kind==='Reimbursement listing'?'Conditions preview':'Indication or scope',summary(r,d))];
+  if(d.comparator)rows.push(text('Comparator',d.comparator));
+  if(d.patient_population)rows.push(text('Population',d.patient_population));
+  if(d.decision_raw)rows.push(text('Source excerpt',d.decision_raw,{...src,page:d.source_excerpt_page}));
+  groups.push(group(r.procedure,rows));
+  const grading=[['Therapeutic need',d.therapeutic_need],['Added therapeutic value',d.added_benefit_assessment],['Quality of evidence',d.evidence_grade]].filter(x=>x[1]);
+  if(grading.length)groups.push(group('Innovation criteria',grading.map(([k,v])=>text(k,v,src)),{hint:'Grades retain the language of the Italian assessment.'}));
+  if(d.prices?.length){
+   groups.push(group('Reimbursement prices',d.prices.map(p=>line(p.brand_name+' · '+p.setting,
+    [amount('Public price',p.public_eur,{precise:true}),amount('Base',p.base_eur,{precise:true})],{url:p.source_url,table:'Register'},
+    join('INAMI '+p.inami_code,p.pack_fr||p.presentation,p.category&&'Category '+p.category,p.price_date&&'Price date '+fmtDate(p.price_date)))),
+    {hint:d.price_basis||'Prices per listed unit. Check the presentation and setting.',closed:d.prices.length>5,suffix:num(d.prices.length)+' lines'}));
+  }
+  const identity=[['Agency',r.fullName],['Record type',r.kind],['Date basis',r.dateBasis],['Source reference',d.source_locator],
+   ['ATC',d.atc_codes],['Report title',d.source_title],['Procedure',d.procedure_id],['Dossier',d.dossier_id],['Publication',d.publication_id],
+   ['Publication date',d.publication_date],['Start or meeting date',d.procedure_start_date],['Valid until',d.valid_until],['Manufacturer',d.manufacturer],
+   ['Source coverage',d.source_detail_status],['Quality note',d.data_quality_note]];
+  groups.push(group('Source details',identity.filter(x=>x[1]).map(([k,v])=>text(k,v))));
+  return {groups,title:r.kind,badge:r.agency,url,sourceName:'Official source',date:r.day,scope:r.ref,origin:d.source_detail_status||'Register entry',notice:d.methodology_note};
+ }
  function partial(r,d,failed=false){
+  if(r.international)return marketFacts(r,d);
   const groups=[],url=r.url;
   if(r.de){
    const pg=d.passages?.find(p=>p[0]?.startsWith('Decision'));
@@ -397,7 +422,7 @@ const facts = (() => {
   const inner=paint(r,current.model);
   return '<div class="f-sheet">'+inner+'</div>'+
     (failed?btn('retrydetail','RotateCcw','Retry detailed figures','outline small'):'')+
-    '<div class="f-original">'+folded('Decision and background',basic,!data&&r.de)+'</div>';
+    '<div class="f-original">'+folded(r.international?'Original record':'Decision and background',basic,!data&&r.de)+'</div>';
  }
  function change(el){
   const host=el.closest('.f-sheet');if(!host||!current||current.r.id!==selected)return;

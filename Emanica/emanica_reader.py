@@ -35,7 +35,9 @@ def read_sheet(version,sheet_name):
         args=[]
         if table=='appraisals':
             args=[{'Sheet1':'NICE','G-BA_Recent':'G-BA','HAS_Recent':'HAS'}[sheet_name]]
-        result=pd.read_sql_query('SELECT '+cols+' FROM "'+table+'"'+(' WHERE agency=?' if args else '')+' ORDER BY row_id',db,params=args)
+        where=' WHERE agency=?' if args else ''
+        if table=='documents':where=" WHERE institution IN ('HAS','NICE','G-BA')"
+        result=pd.read_sql_query('SELECT '+cols+' FROM "'+table+'"'+where+' ORDER BY row_id',db,params=args)
         result.columns=fields
         if sheet_name=='Sheet1':
             # The original view searches a denormalised workbook field. Refresh that field for edited records.
@@ -55,3 +57,14 @@ def read_sheet(version,sheet_name):
                     if (mask|s.isna()).all():result[k]=pd.to_datetime(s)
                     else:result.loc[mask,k]=pd.to_datetime(s[mask]).astype(object)
         return result
+
+def read_markets(version,agency=None):
+    """Selected additional agencies, with record type and date basis for each result."""
+    import pandas as pd
+    sources=['AEMPS','MoH-ES','AIFA','ZIN','INAMI-RIZIV']
+    if agency is not None:
+        if agency not in sources:raise ValueError("Unknown new agency")
+        sources=[agency]
+    with contextlib.closing(_connection(version[0])) as db:
+        return pd.read_sql_query('SELECT * FROM search_catalog WHERE agency IN ('+
+                                 ','.join('?' for a in sources)+') ORDER BY record_date DESC',db,params=sources)

@@ -169,11 +169,39 @@ const appraisal=(()=>{
    <div class="ap-bar">${btn('apback','ChevronLeft','Back to results','ghost small')}${btn('aptop','ChevronUp','Back to top','outline small')}</div>
   </article>`;
  }
+ // The five sources of database version 2: status, evidence, prices and sources only.
+ function marketLayout(t){
+  const {r,d}=t,prices=d.prices?.length;
+  const meta=[r.ref,recordType(r),dateLabel(r)].filter(Boolean).map(esc).join(' · ');
+  const nav=[['verdict','Status'],['evidence','Evidence'],...(prices?[['pricing','Prices']]:[]),['sources','Sources']];
+  return `<article class="ap">
+   <div class="ap-bar"><button class="textlink" data-act="apback">${ico('ChevronLeft',17)}Back to ${esc(prev?pages[prev.view].toLowerCase():'explorer')}</button>
+   <div>${mark(r)}${btn('compareone',check.includes(r.id)?'Check':'Plus',check.includes(r.id)?'In comparison':'Compare',check.includes(r.id)?'included':'primary',r.id)}</div></div>
+   <header class="ap-title"><div>${agency(r)} <span>${meta}</span></div>
+    <h1>${esc(shortBrand(r.brand))} ${innLabel(r.inn)&&norm(r.brand)!==norm(r.inn)?'<span>'+esc(innLabel(r.inn))+'</span>':''}</h1>
+    <p>${excerpt(summary(r,d),440)}</p>
+    ${d.warning?'<div class="warning">'+esc(d.warning)+'</div>':''}
+   </header>
+   <nav class="ap-nav" aria-label="Record sections">${nav.map(([id,n])=>`<button data-act="apjump" data-val="${id}">${n}</button>`).join('')}</nav>
+   <section class="card ap-verdict" id="ap-verdict"><div class="ap-head"><h2>${ico('Landmark',21)}${esc(r.fullName)} · ${esc(r.kind)}</h2>${link(r.url,'Official source')}</div>
+    <div class="ap-verdictline">${tag(r)}<span>${esc(r.procedure)}</span></div>
+    ${d.decision_reasoning?'<p>'+esc(d.decision_reasoning)+'</p>':''}
+   </section>
+   <section class="card" id="ap-evidence">${marketEvidence(r,d)}</section>
+   ${prices?`<section class="card" id="ap-pricing">${marketEconomics(r,d)}</section>`:''}
+   <section class="card ap-clinical" id="ap-sources">${folded('Sources · '+(d.docs||[]).length+' documents',sources(r,d),true)}</section>
+   <div class="ap-bar">${btn('apback','ChevronLeft','Back to results','ghost small')}${btn('aptop','ChevronUp','Back to top','outline small')}</div>
+  </article>`;
+ }
  async function render(version){
   const t=current,r=t.r;
   document.title=r.brand+' · '+r.ref+' · Emanica Access';
   $('#main').innerHTML='<div class="loading">Opening full appraisal…</div>';
   try{
+   if(r.international){
+    const d=await detail(r);if(viewVersion!==version)return;
+    Object.assign(t,{d});$('#main').innerHTML=marketLayout(t);activeSection();return;
+   }
    const extra=precedents.signals().then(async idx=>{
     const s=idx[r.id]||{},ev=s.part==null?[]:(await unpack('evidence'+s.part))[r.id]||[];
     return {s,ev};

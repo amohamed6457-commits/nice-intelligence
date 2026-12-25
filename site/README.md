@@ -34,6 +34,28 @@ To switch it on: in the Pages project, **Settings > Variables and secrets > Add*
 
 Optional variables: `PICO_MODEL` (default `claude-haiku-5-5`), `PICO_AI_PER_DAY` (Claude calls a day for the whole site, default 400) and `PICO_AI_PER_IP` (a day from one address, default 40). A search makes two calls, of about 1,000 and 6,000 input tokens. Answers are cached for 30 days in the `VISITORS` namespace (keys `pico:`), with the daily counts (keys `ai:`), so a repeated question costs nothing. Only G-BA and HAS text from the public site is sent.
 
+## Pilot access: Spain, Italy, the Netherlands and Belgium
+
+The five sources added in database version 2 (AEMPS and the Spanish Ministry of Health, AIFA, ZIN, INAMI-RIZIV; see `emanica/README.md`) are for pilot clients and annual subscribers. Visitors see them as locked agencies beside NICE. Opening one shows the offer: for pilot access and annual subscribers only, what it brings (all EU core markets, cost-effectiveness and clinical-effectiveness documents, influence over what is built next, tailoring to their needs) and **Book a 20-minute demo**.
+
+The records are published only encrypted (AES-256-GCM, `public/data/vault-*.bin`). Your access password unwraps the key in the browser (`emanica/web/vault.js`); without a password the files cannot be read. The site never sees the password, and Cloudflare holds no copy of it.
+
+**Set your own password** (once; needs `py -3 -m pip install cryptography`):
+
+```powershell
+py -3 emanica\tools\site_access.py add owner
+py -3 emanica\tools\publish_site.py
+git add -- Emanica site
+git commit -m "Pilot access"
+git push
+```
+
+It asks for the password twice (at least 12 characters; nothing is shown as you type) and keeps only a wrapped key, in `site-access.json` beside your database (never in the repo). On the site, open any locked agency, choose **Have an access password?**, enter it, and tick **Keep pilot access on this device** to stay unlocked there. Unlocked, the new sources join every view, and the search allowance no longer applies. **Lock pilot access** is under the workspace preferences (the cog beside your name).
+
+**Pilot clients:** `site_access.py add "GMAS pilot"` gives a client their own password; publish and push. `site_access.py remove "GMAS pilot" --rotate` withdraws it at the next publish (`--rotate` also changes the data key, and asks for the passwords you keep). `site_access.py list` names them; `check` says whose a password is. A password is as strong as its length: use a passphrase of several words, and share it privately. Without any password, `publish_site.py` leaves the records out and the site shows only the locked agencies and the offer.
+
+**Demo requests.** Without anything set, **Book a 20-minute demo** asks for the visitor's email (the sign-in gate does not keep it in the browser) and records the request: they appear at the top of `/api/visitors?key=<ADMIN_KEY>`, as CSV with `&format=csv&list=demo`, and go to `VISITOR_WEBHOOK` if set. To send people straight to a booking page instead, add a plain variable `DEMO_URL` (for example your Calendly link) under **Settings > Variables and secrets** and redeploy; clicks on it are recorded too.
+
 ## Meaning search in PICO screening (optional)
 
 Without it, PICO screening matches a question on its words and on the conditions in its vocabulary. Meaning search adds a third ranking by meaning (`functions/api/embed.js`, Cloudflare Workers AI's `bge-small-en-v1.5`), so "hay fever" can find allergic rhinitis records and "shingles" can find herpes zoster vaccines. What it may do is limited:

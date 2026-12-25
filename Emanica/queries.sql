@@ -1,17 +1,17 @@
--- Appraisals by agency
-SELECT agency, rows, guidance_ids, detailed_rows
+-- Records by agency
+SELECT agency, rows, guidance_ids, detailed_rows, listings, provisional
 FROM coverage_by_agency
 ORDER BY rows DESC;
 
 -- Find a medicine across agencies
 SELECT agency, appraisal_id, medicine, generic_name,
-       decision_year, decision_simple, source_url
+       record_kind, record_date, date_basis, decision_simple, source_url
 FROM search_catalog
 WHERE row_id IN (
   SELECT rowid FROM appraisals_fts
   WHERE appraisals_fts MATCH 'abemaciclib*'
 )
-ORDER BY decision_year DESC, agency;
+ORDER BY record_date DESC, agency;
 
 -- HAS model results and QALYs
 SELECT appraisal_id, name, "use", analysis, treatment_a,
@@ -67,3 +67,55 @@ FROM import_issues i
 JOIN appraisals a ON a.source_row=i.source_row
 WHERE a.agency='HAS' AND i.sheet='HAS_Recent'
 ORDER BY i.source_row;
+
+-- Coverage by record type
+SELECT agency, record_kind, records, earliest, latest
+FROM coverage_by_type
+ORDER BY agency, record_kind;
+
+-- Enhertu across sources
+SELECT agency, appraisal_id, record_kind, medicine,
+       record_date, date_basis, decision_simple, source_url
+FROM search_catalog
+WHERE row_id IN (SELECT rowid FROM appraisals_fts
+                 WHERE appraisals_fts MATCH 'enhertu')
+ORDER BY agency, record_date DESC;
+
+-- Spain · clinical and funding reports
+SELECT agency, appraisal_id, record_date, medicine,
+       record_kind, indication, source_url
+FROM appraisal_catalog
+WHERE agency IN ('AEMPS','MoH-ES')
+ORDER BY record_date DESC LIMIT 100;
+
+-- Spain · provisional CIPM items
+SELECT appraisal_id, record_date, brand_name, generic_name,
+       decision_simple, source_locator, official_source_url
+FROM spain_proposals
+WHERE lower(brand_name) LIKE '%enhertu%'
+ORDER BY record_date DESC;
+
+-- Italy · innovation assessments
+SELECT appraisal_id, brand_name, indication, decision_simple,
+       therapeutic_need, added_benefit_assessment, evidence_grade,
+       record_date, date_basis, source_locator, official_source_url
+FROM aifa_appraisals ORDER BY record_date DESC;
+
+-- Netherlands · reimbursement advice
+SELECT appraisal_id, brand_name, generic_name, record_date,
+       assessment_type, decision_simple, decision_raw,
+       official_source_url
+FROM zin_appraisals ORDER BY record_date DESC;
+
+-- Belgium · INAMI-RIZIV access decisions
+SELECT appraisal_id, drug_name, record_date, indication,
+       assessment_type, decision_simple, official_source_url
+FROM be_access_decisions ORDER BY record_date DESC;
+
+-- Belgium · prices and conditions
+SELECT appraisal_id, brand_name, inami_code, setting,
+       pack_fr, public_eur, base_eur, price_date, register_date,
+       paragraph_preview, conditions_url, source_url
+FROM be_reimbursement
+WHERE brand_name LIKE '%ENHERTU%'
+ORDER BY appraisal_id, inami_code, delivery_code;

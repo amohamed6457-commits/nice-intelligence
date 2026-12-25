@@ -5,11 +5,16 @@ as the static public version, and writes the G-BA and HAS data snapshot from
 the database into site/public/data. NICE is left out, and so is the database
 manager: the public site is read-only. The database never leaves your computer.
 
+The five sources added in database version 2 (Spain, Italy, the Netherlands,
+Belgium) are for pilot access: the site shows them locked, with their record
+counts, and publishes the records themselves only encrypted, once at least one
+access password exists (tools/site_access.py). Without one, they are left out.
+
     py -3 emanica/tools/publish_site.py
 
 Then commit site/public and push; Cloudflare Pages deploys it.
 """
-import argparse, contextlib, datetime, gzip, io, json, os, pathlib, re, shutil, sys, tempfile
+import argparse, contextlib, datetime, gzip, io, json, os, pathlib, re, shutil, stat, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve()
 EMANICA = HERE.parents[1]
@@ -19,7 +24,7 @@ sys.path.insert(0, str(HERE.parent))
 WEB = EMANICA / "web"
 # The Explorer only: database.html, database.js and database.css are the local manager.
 PAGES = ["index.html", "style.css", "analysis.css", "summary.css", "appraisal.css", "gate.js", "icons.js",
-         "records.js", "vocabulary.js", "pico.js", "quota.js", "exchange.js", "figures.js", "economics.js", "history.js", "reasons.js",
+         "records.js", "vocabulary.js", "pico.js", "vault.js", "quota.js", "exchange.js", "figures.js", "economics.js", "history.js", "reasons.js",
          "summary.js", "precedents.js", "appraisal.js", "app.js"]
 ASSETS = ["brand.svg", "down.svg", "inter.woff2", "lattice.svg", "licences.txt"]
 # Same policy as run.py's Content-Security-Policy, for every file the site serves.
@@ -66,6 +71,7 @@ def write_data(db, folder):
     write("english", explorer.dataset(db, "english"))
     write("pico", explorer.dataset(db, "pico"))  # comparators and G-BA subgroups, for PICO screening
     catalog = read(folder / "catalog.bin")
+    catalog["locked"], catalog["marketsDate"] = pilot_counts(db)   # for the locked buttons; no records
     # Endpoint tables per record, for the Clinical evidence switch
     clinical = {}
     for f in folder.glob("evidence*.bin"):
@@ -82,8 +88,120 @@ def write_data(db, folder):
     return len(translated), english_bytes
 
 
+def patiently(step, tries=10):
+    """Run a folder rename again for a while if Windows refuses it: OneDrive, an antivirus or
+    an Explorer window can hold a folder for a moment."""
+    for attempt in range(tries):
+        try:
+            return step()
+        except FileExistsError:
+            raise
+        except OSError:
+            if attempt == tries - 1:
+                raise
+            if attempt == 0:
+                print("Waiting for another program (usually OneDrive) to let go of the folder...", flush=True)
+            time.sleep(1.5)
+
+
+def remove_tree(path, tries=10):
+    """Delete a folder; True once it is gone. Clears read-only flags, and tries again for a
+    while, since OneDrive, an antivirus or an Explorer window can hold a folder for a moment."""
+    def clear(func, p, exc):
+        if func in (os.rmdir, os.unlink, os.remove):
+            try:
+                os.chmod(p, stat.S_IWRITE)
+                func(p)
+            except OSError:
+                pass                               # left for the next pass
+    option = {"onexc": clear} if sys.version_info >= (3, 12) else {"onerror": lambda f, p, e: clear(f, p, e[1])}
+    for attempt in range(tries):
+        try:
+            shutil.rmtree(path, **option)
+        except OSError:
+            pass
+        if not path.exists():
+            return True
+        if attempt == 0:
+            print(f"Waiting for another program (usually OneDrive) to let go of {path.name}...", flush=True)
+        if attempt < tries - 1:
+            time.sleep(1.5)
+    return False
+
+
+def clear_leftovers(out):
+    """Delete the previous copies (public.old, public.old-2, ...) that earlier runs could not;
+    returns the ones another program still holds."""
+    ours = re.compile(re.escape(out.name) + r"\.old(-\d+)?")
+    return [p for p in sorted(out.parent.glob(out.name + ".old*"))
+            if ours.fullmatch(p.name) and p.is_dir() and not remove_tree(p, tries=3)]
+
+
+def spare_name(out):
+    old, n = out.with_name(out.name + ".old"), 2
+    while old.exists():
+        old, n = out.with_name(f"{out.name}.old-{n}"), n + 1
+    return old
+
+
+def pilot_counts(db):
+    """{agency: records} of the five pilot sources, and their compilation date; empty for a version 1 database."""
+    if db.execute("PRAGMA user_version").fetchone()[0] != 2:
+        return {}, ""
+    from store import MARKETS
+    counts = {a: n for a, n in db.execute("SELECT agency, count(*) FROM search_catalog GROUP BY agency") if a in MARKETS}
+    return counts, db.execute("SELECT value FROM metadata WHERE key='markets_asof'").fetchone()[0]
+
+
+def write_pilot(db, folder, keys):
+    """The pilot sources' records, encrypted for vault.js: vault-catalog.bin and vault-<n>.bin
+    hold a 12-byte IV and the AES-256-GCM ciphertext of the gzip'd JSON, with the file's
+    name as associated data; vault.json holds one wrapped copy of the data key per access
+    password. Returns how many records were written (0 without a version 2 database or a
+    password)."""
+    import base64, explorer, site_access
+    from collections import Counter
+    from store import compact
+    ring = site_access.load(keys)
+    if db.execute("PRAGMA user_version").fetchone()[0] != 2 or not ring or not ring["slots"]:
+        return 0
+    seal = site_access.aesgcm()(base64.b64decode(ring["data_key"]))
+    def write(name, obj):
+        iv = os.urandom(12)
+        body = gzip.compress(compact(obj).encode("utf-8"), mtime=0)
+        (folder / f"{name}.bin").write_bytes(iv + seal.encrypt(iv, body, name.encode("ascii")))
+    rows = explorer.market_rows(db, Counter(), Counter(), 0)
+    parts = {}
+    for r in rows:
+        parts.setdefault(r["part"], {})[r["id"]] = explorer.detail(db, r["ref"])
+    write("vault-catalog", {"rows": rows})
+    for n, chunk in parts.items():
+        write(f"vault-{n}", chunk)
+    meta = {"v": 1, "iterations": ring["iterations"], "records": len(rows), "parts": len(parts),
+            "slots": [{k: s[k] for k in ("salt", "iv", "key")} for s in ring["slots"]]}
+    (folder / "vault.json").write_text(json.dumps(meta, separators=(",", ":")), encoding="utf-8")
+    return len(rows)
+
+
+def check_pilot(folder):
+    """Every pilot file is ciphertext, and vault.json holds only the wrapped keys."""
+    for f in folder.glob("vault-*.bin"):
+        data = f.read_bytes()
+        try:
+            gzip.decompress(data)
+            readable = True
+        except (OSError, EOFError, ValueError):
+            readable = False
+        if readable or len(data) < 29 or any(m in data for m in (b'"agency"', b'"rows"', b"AEMPS-", b"INAMI")):
+            raise SystemExit(f"Refusing to publish: {f.name} is not encrypted.")
+    v = folder / "vault.json"
+    if v.exists() and set(json.loads(v.read_text(encoding="utf-8"))) - {"v", "iterations", "records", "parts", "slots"}:
+        raise SystemExit("Refusing to publish: vault.json holds more than the wrapped keys.")
+
+
 def audit(folder):
-    """G-BA and HAS only, nothing from IQWiG or NICE, record links to the two agencies only."""
+    """G-BA and HAS only, nothing from IQWiG or NICE, record links to the two agencies only.
+    The pilot files (vault-*) are ciphertext and checked by check_pilot()."""
     catalog = json.loads(gzip.decompress((folder / "catalog.bin").read_bytes()))
     agencies = sorted({r["agency"] for r in catalog["rows"]})
     if not set(agencies) <= {"G-BA", "HAS"}:
@@ -93,6 +211,8 @@ def audit(folder):
         raise SystemExit(f"Refusing to publish: {len(bad)} record links lead outside the G-BA and HAS sites, e.g. {bad[:3]}.")
     hosts = {}
     for f in folder.glob("*.bin"):
+        if f.name.startswith("vault-"):
+            continue
         text = gzip.decompress(f.read_bytes()).decode("utf-8")
         for host in re.findall(r"https?://(?:www\.)?([a-z0-9.-]+)", text, re.I):
             hosts[host.lower()] = hosts.get(host.lower(), 0) + 1
@@ -124,6 +244,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--db", type=pathlib.Path, default=None, help="the database to publish (default: EMANICA_DB or emanica/emanica.db)")
     p.add_argument("--out", type=pathlib.Path, default=EMANICA.parent / "site" / "public", help="the folder Cloudflare Pages serves")
+    p.add_argument("--keys", type=pathlib.Path, default=None, help="the access key file (default: site-access.json beside the database)")
     a = p.parse_args()
     if a.db:
         # Set before Emanica's modules load, so clinical.sqlite is found beside this database.
@@ -136,6 +257,7 @@ def main():
     if out.exists() and not (out / "index.html").is_file() and any(out.iterdir()):
         raise SystemExit(f"{out} holds other files. Choose an empty folder or the site/public folder.")
     out.parent.mkdir(parents=True, exist_ok=True)
+    held = clear_leftovers(out)             # what earlier runs could not delete
 
     draft = pathlib.Path(tempfile.mkdtemp(prefix="public-", dir=out.parent))
     draft.chmod(0o755)                      # mkdtemp makes it private; the site is meant to be read
@@ -144,9 +266,12 @@ def main():
         with opened(db_path) as db:
             db.execute("BEGIN")
             english_records, english_bytes = write_data(db, draft / "data")
+            pilot = write_pilot(db, draft / "data", a.keys)
+            locked, markets_asof = pilot_counts(db)
             sync = db.execute("SELECT value FROM metadata WHERE key='has_econ_sync'").fetchone()
             coverage = [dict(r) for r in db.execute("SELECT * FROM coverage_by_agency WHERE agency IN ('G-BA','HAS')")]
         catalog, agencies = audit(draft / "data")
+        check_pilot(draft / "data")
         copy_site(draft)
         # Meaning search: records whose text has not changed keep their vectors from the
         # last publish; tools/build_vectors.py embeds the rest.
@@ -160,17 +285,34 @@ def main():
                  "coverage": coverage, "has_econ_sync": json.loads(sync[0]) if sync else None,
                  "english": {"records": english_records, "bytes": english_bytes},
                  "meaning": {"records": vectors, "missing": len(texts) - vectors, "model": meaning.MODEL} if before else None,
+                 "pilot": {"sources": locked, "compiled": markets_asof, "encrypted": pilot} if locked else None,
                  "files": len(files), "bytes": sum(f.stat().st_size for f in files)}
         (draft / "data" / "build.json").write_text(json.dumps(build, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
         if out.exists():
-            old = out.with_name(out.name + ".old")
-            if old.exists():
-                shutil.rmtree(old)
-            out.rename(old)
-            draft.rename(out)
-            shutil.rmtree(old)
+            old = spare_name(out)
+            try:
+                patiently(lambda: out.rename(old))
+            except OSError as e:
+                raise SystemExit(f"Windows would not let me move {out} aside ({e.strerror or e}). Nothing was changed. "
+                                 "Another program is using it, usually OneDrive or an open Explorer window: "
+                                 "close the window or pause OneDrive, then run this again.") from None
+            try:
+                patiently(lambda: draft.rename(out))
+            except BaseException as e:
+                try:
+                    patiently(lambda: old.rename(out))      # put the last publish back
+                except OSError:
+                    raise SystemExit(f"Windows would not let me move the new build into place, nor put the last one back. "
+                                     f"Rename {old} to {out.name} yourself, then run this again.") from None
+                if isinstance(e, OSError):
+                    raise SystemExit(f"Windows would not let me move the new build into place ({e.strerror or e}). The site "
+                                     "folder is back as it was. Another program is using it, usually OneDrive or an open "
+                                     "Explorer window: close the window or pause OneDrive, then run this again.") from None
+                raise
+            if not remove_tree(old):
+                held.append(old)
         else:
-            draft.rename(out)
+            patiently(lambda: draft.rename(out))
     except BaseException:
         shutil.rmtree(draft, ignore_errors=True)
         raise
@@ -186,6 +328,15 @@ def main():
         print(f"Meaning search: all {build['meaning']['records']:,} records have vectors.")
     else:
         print("Meaning search: no vectors yet (site/README.md says how to switch it on).")
+    if locked and pilot:
+        print(f"Pilot access: {pilot:,} records from {len(locked)} agencies, encrypted; your access password unlocks them on the site.")
+    elif locked:
+        print(f"Pilot access: {sum(locked.values()):,} records from {len(locked)} agencies shown as locked, and not published. "
+              "To unlock them for yourself: py -3 emanica\\tools\\site_access.py add owner, then publish again.")
+    if held:
+        print(f"Note: {', '.join(p.name for p in held)} in {out.parent} could not be deleted yet; another program, "
+              "usually OneDrive, is holding it. It is not part of the site and git ignores it. The next publish "
+              "tries again, or delete it yourself later.")
     print("Next: commit site/public and push. Cloudflare Pages deploys it.")
 
 

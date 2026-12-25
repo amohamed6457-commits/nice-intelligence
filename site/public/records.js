@@ -29,24 +29,24 @@ const ceesp={
 };
 const econSource=x=>x[6]?withPage(x[6],x[1]):'https://www.has-sante.fr/upload/docs/application/pdf/'+x[5]+'/'+x[4]+'.pdf#page='+x[1];
 const terms={
- 'breast cancer':['mammakarzinom','brustkrebs','brustdrusenkrebs','cancer du sein','cancer mammaire','breast carcinoma'],
- 'lung cancer':['lungenkarzinom','bronchialkarzinom','cancer du poumon','cancer bronchique','nsclc','cbnpc','bronchopulmonaire'],
- 'nsclc':['nicht kleinzellig','nichtkleinzellig','non small cell lung','bronchique non a petites cellules','cbnpc','poumon non a petites cellules'],
- 'multiple myeloma':['multiples myelom','multiplen myelom','multiplem myelom','myelome multiple','plasmozytom'],
- 'myeloma':['myelom','myelome'],
- 'melanoma':['melanom','melanome'],
- 'rheumatoid arthritis':['polyarthrite rhumatoide','rheumatoide arthritis','rheumatoiden arthritis'],
- 'prostate cancer':['prostatakarzinom','cancer de la prostate','prostatakrebs'],
- 'cystic fibrosis':['zystische fibrose','zystischer fibrose','mucoviscidose','mukoviszidose'],
+ 'breast cancer':['cancer de mama','carcinoma de mama','neoplasia mammaria','carcinoma mammario','tumore della mammella','carcinoma della mammella','borstkanker','mammacarcinoom','mammakarzinom','brustkrebs','brustdrusenkrebs','cancer du sein','cancer mammaire','breast carcinoma'],
+ 'lung cancer':['cancer de pulmon','cancer pulmonar','carcinoma polmonare','tumore del polmone','longkanker','longcarcinoom','cancer de pulmo','lungenkarzinom','bronchialkarzinom','cancer du poumon','cancer bronchique','nsclc','cbnpc','bronchopulmonaire'],
+ 'nsclc':['cpnm','cpncp','no microcitico','celulas no pequenas','non a piccole cellule','niet kleincellig','nicht kleinzellig','nichtkleinzellig','non small cell lung','bronchique non a petites cellules','cbnpc','poumon non a petites cellules'],
+ 'multiple myeloma':['mieloma multiple','mieloma multiplo','multipel myeloom','ziekte van kahler','multiples myelom','multiplen myelom','multiplem myelom','myelome multiple','plasmozytom'],
+ 'myeloma':['mieloma','myeloom','myelom','myelome'],
+ 'melanoma':['melanoom','melanom','melanome'],
+ 'rheumatoid arthritis':['artritis reumatoide','artrite reumatoide','reumatoide artritis','polyarthrite rhumatoide','rheumatoide arthritis','rheumatoiden arthritis'],
+ 'prostate cancer':['cancer de prostata','carcinoma prostatico','prostaatkanker','prostatakarzinom','cancer de la prostate','prostatakrebs'],
+ 'cystic fibrosis':['fibrosis quistica','fibrosi cistica','taaislijmziekte','zystische fibrose','zystischer fibrose','mucoviscidose','mukoviszidose'],
  'diabetes':['diabete','diabetes mellitus'],
- 'lymphoma':['lymphom','lymphome'],
+ 'lymphoma':['linfoma','lymfoom','lymphom','lymphome'],
  'bladder cancer':['tumeur de la vessie','cancer de la vessie','urothelkarzinom','blasenkarzinom'],
- 'leukaemia':['leukemia','leukamie','leucemie'],
- 'ovarian cancer':['cancer de l ovaire','cancer ovarien','ovarialkarzinom'],
+ 'leukaemia':['leucemia','leukemie','leukemia','leukamie','leucemie'],
+ 'ovarian cancer':['cancer de ovario','carcinoma ovarico','eierstokkanker','cancer de l ovaire','cancer ovarien','ovarialkarzinom'],
  'colorectal cancer':['cancer colorectal','kolorektal','darmkrebs'],
- 'multiple sclerosis':['multiple sklerose','multipler sklerose','sclerose en plaques'],
+ 'multiple sclerosis':['esclerosis multiple','sclerosi multipla','multiple sclerose','multiple sklerose','multipler sklerose','sclerose en plaques'],
  'ulcerative colitis':['colitis ulcerosa','rectocolite hemorragique'],
- 'asthma':['asthme'],'migraine':['migrane'],'psoriasis':['schuppenflechte'],
+ 'asthma':['asma','astma','asthme'],'migraine':['migrane'],'psoriasis':['schuppenflechte'],
  'crohn':['morbus crohn','maladie de crohn'],'rare disease':['maladie rare','seltene erkrankung']
 };
 const alias={'non small cell lung cancer':'nsclc','non small cell lung carcinoma':'nsclc','breast':'breast cancer','lung':'lung cancer','ra':'rheumatoid arthritis','crc':'colorectal cancer','mm':'multiple myeloma','ms':'multiple sclerosis','cf':'cystic fibrosis'};
@@ -83,7 +83,8 @@ function originalDetail(r){
  if(!datasets.has(r.id)){
    if(datasets.size>=128)datasets.delete(datasets.keys().next().value);
    let req;
-   if(STATIC){
+   if(STATIC&&r.vault)req=vault.detail(r);
+   else if(STATIC){
      const part=String(r.part);
      if(!detailParts.has(part)){
        if(detailParts.size>=12)detailParts.delete(detailParts.keys().next().value);
@@ -156,9 +157,9 @@ function prepare(r){
  r.hasEcon=!!(r.detailed||r.econ||r.icer||r.cost);
  r.hasClin=!!(r.clin||r.groups);
  r.evidence=[r.detailed&&'Detailed economics',r.groups&&'Subgroups',r.ratings&&'SMR / ASMR',r.cost&&'Annual costs',r.icer&&'ICER',r.price&&'Pack prices',r.docCount&&'Source documents'].filter(Boolean);
- r.molecule=norm(r.inn); r.product=norm(r.brand); r.names=r.product+' '+r.molecule;
+ r.molecule=norm(r.inn); r.product=norm(r.brand); r.names=r.product+' '+r.molecule+' '+norm((r.aliases||[]).join(' '));
  r.tags=norm(r.topic);
- r.hay=norm([r.brand,r.inn,r.topic,r.terms,r.brief[0],r.ref].join(' '));
+ r.hay=norm([r.brand,r.inn,r.topic,r.terms,r.brief[0],r.ref,r.kind,r.agency,r.outcome].join(' '));
  r.code=key(r.ref);
  r.year=(r.day||'').substring(0,4);
  r.quality=Number(!!r.brief[0])*8+Number(!!(r.groups||r.ratings))*2+Number(!!ceesp[r.id])+Number(!!(r.brief[1]&&r.brief[2]))*0.25+Number(!!r.docCount);
@@ -179,7 +180,7 @@ function matchScore(r,q,parts){
  return 0;
 }
 function filterMatches(r,f){
- return (!f.from||r.year>=f.from)&&(!f.to||(r.year&&r.year<=f.to))&&(!f.evidence.length||f.evidence.every(v=>r.evidence.includes(v)))&&(!f.econ||r.hasEcon)&&(!f.clin||r.hasClin)&&(!f.procedure.length||f.procedure.includes(r.procedure))&&(!f.outcome.length||f.outcome.includes(r.outcome));
+ return (!f.kind?.length||f.kind.includes(r.kind||'Original appraisal'))&&(!f.from||r.year>=f.from)&&(!f.to||(r.year&&r.year<=f.to))&&(!f.evidence.length||f.evidence.every(v=>r.evidence.includes(v)))&&(!f.econ||r.hasEcon)&&(!f.clin||r.hasClin)&&(!f.procedure.length||f.procedure.includes(r.procedure))&&(!f.outcome.length||f.outcome.includes(r.outcome));
 }
 function search(rows,query,f,sort){
  const q=norm(query), parts=qParts(q), hits=[];
@@ -189,6 +190,7 @@ function search(rows,query,f,sort){
   if(rank)hits.push([r,(q?rank+r.quality:1)]);
  }
  hits.sort(([a,x],[b,y])=>{
+   if(sort==='Relevance'&&(a.kind==='Reimbursement listing')!==(b.kind==='Reimbursement listing')&&(!q||Math.floor(x/10)===Math.floor(y/10)))return a.kind==='Reimbursement listing'?1:-1;
    if(sort==='Relevance'&&x!==y)return y-x;
    if(sort==='Medicine A–Z')return a.brand.localeCompare(b.brand,'en');
    if(sort==='Oldest first')return (a.day||'9999').localeCompare(b.day||'9999');
@@ -197,12 +199,12 @@ function search(rows,query,f,sort){
  return hits.map(a=>a[0]);
 }
 function shortOutcome(o){
- return ({'No added benefit proven':'Not proven','Non-quantifiable':'Non-quantifiable','Mixed by subgroup':'Mixed','Considerable added benefit':'Considerable','Major added benefit':'Major benefit','Minor added benefit':'Minor benefit','Extent unspecified':'Unspecified'})[o]||o;
+ return ({'Innovation recognised':'Innovative','Innovation declined':'Innovation declined','Non-reimbursed entry':'Non-reimbursed','Archived assessment':'Archived','Conditional innovation':'Conditional','Early access framework':'Early access','Rapid access framework':'Rapid access','No added benefit proven':'Not proven','Non-quantifiable':'Non-quantifiable','Mixed by subgroup':'Mixed','Considerable added benefit':'Considerable','Major added benefit':'Major benefit','Minor added benefit':'Minor benefit','Extent unspecified':'Unspecified'})[o]||o;
 }
 function tone(o){
- if(/^(Favourable|Considerable|Major |Access granted|Access renewed|ASMR I{1,3}$)/.test(o))return 'green';
- if(/^(Unfavourable|Access refused|Lesser benefit|SMR insufficient)/.test(o))return 'rose';
- if(/^Mixed/.test(o))return 'amber';
+ if(/^(Innovation recognised|Advises coverage|Favourable|Considerable|Major |Access granted|Access renewed|ASMR I{1,3}$)/.test(o))return 'green';
+ if(/^(Innovation declined|Advises against|Unfavourable|Access refused|Lesser benefit|SMR insufficient)/.test(o))return 'rose';
+ if(/^(Mixed|Conditional|Price |Positive proposal|Negative proposal)/.test(o))return 'amber';
  if(/^(Minor |Non-quant|ASMR IV|SMR substantial)/.test(o))return 'blue';
  return 'grey';
 }
@@ -225,6 +227,7 @@ function comparator(r,d){
  return r.brief[1]||(ceesp[r.id]?ceesp[r.id][3]+' (economic analysis)':null)||d.comparator_therapy||d.comparator||'';
 }
 function verdict(r,d){
+ if(r.international)return d.decision_reasoning||d.decision_raw||d.methodology_note||r.outcome;
  return r.brief[2]||d.added_benefit_assessment||d.decision_reasoning||d.decision_raw||d.decision_simple||r.outcome;
 }
 const deGroup={'2389':'Women after (neo)adjuvant endocrine therapy','2390':'Men after (neo)adjuvant endocrine therapy','2391':'Women after endocrine therapy for advanced disease','2392':'Men after endocrine therapy for advanced disease'};

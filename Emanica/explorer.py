@@ -3,7 +3,7 @@ import hashlib, sqlite3, json, os, re, unicodedata
 from collections import defaultdict, Counter
 from pathlib import Path
 from urllib.parse import urlparse
-from store import records, sheet_select, qi
+from store import records, sheet_select, qi, MARKETS, MARKET_COLUMNS, market_url
 def tidy(val):
     return re.sub(r'\s+',' ',str(val if val is not None else '')).strip()
 
@@ -69,7 +69,7 @@ def names(r,de):
     return brand or inn or r['appraisal_id'],inn,issue
 
 
-def catalog(db):
+def catalog(db,include_markets=True):
     counts=defaultdict(Counter)
     for name,tab in [('groups','gba_subgroups'),('docs','documents'),('ratings','has_ratings'),('costs','gba_treatment_costs'),('econ','economic_findings')]:
         clause=" WHERE institution IN ('HAS','G-BA')" if tab=='documents' else " WHERE institution='HAS'" if name=='econ' else ''
@@ -111,16 +111,50 @@ def catalog(db):
         if tidy(a) in english_refs or any(translate(r.get(k)) for k in EN_FIELDS):entry['en']=True
         index.append(entry)
         stats[agency]+=1;stats['docs']+=entry['docCount'];stats['costs']+=links['costs'];stats['icer']+=int(has_icer);stats['groups']+=has_groups;stats['ratings']+=has_ratings;stats['issues']+=int(bool(warning))
+    # The five sources added in database version 2 (Spain, Italy, the Netherlands, Belgium): their own fields.
+    marketsDate=''
+    if include_markets and db.execute('PRAGMA user_version').fetchone()[0]==2:
+        marketsDate=db.execute("SELECT value FROM metadata WHERE key='markets_asof'").fetchone()[0]
+        index.extend(market_rows(db,ids,stats,len(index)))
+    return dict(marketsDate=marketsDate,asof=db.execute("SELECT value FROM metadata WHERE key='asof'").fetchone()[0],stats=stats,rows=index)
 
-    return dict(asof=db.execute("SELECT value FROM metadata WHERE key='asof'").fetchone()[0],stats=stats,rows=index)
+def market_rows(db,ids,stats,start=0):
+    """Catalog rows of the five additional sources; `start` numbers their detail parts."""
+    def short(v):
+        v=tidy(v)
+        return v if len(v)<100 else v[:94].rsplit(' ',1)[0]+'…'
+    rows=[]
+    for r in db.execute("SELECT * FROM search_catalog WHERE agency NOT IN ('NICE','G-BA','HAS') ORDER BY row_id"):
+        a=r['appraisal_id'];agency=r['agency']
+        if agency not in MARKETS:continue
+        kind=r['record_kind']
+        listing=kind=='Reimbursement listing'
+        ids[a]+=1
+        uid=a if ids[a]==1 else a+'~'+str(ids[a])
+        tokens=['brand_name','generic_name','indication','atc_codes','record_kind','source_locator','assessment_type',
+                'procedure_id','dossier_id','publication_id','decision_reasoning']
+        terms=' '.join([MARKETS[agency][0],MARKETS[agency][1],*(tidy(r[k]) for k in tokens if r[k])])
+        aliases=[v for s in (r['brand_name'],r['generic_name']) for v in tidy(s).split(' / ') if v] if listing else []
+        entry=dict(id=uid,ref=a,agency=agency,aliases=aliases,brand=short(r['medicine'] or a),inn=short(r['generic_name']),
+            day=date(r['record_date']),publication=date(r['publication_date']),outcome=tidy(r['decision_simple']) or 'See source',
+            procedure=tidy(r['assessment_type']) or kind,topic=tidy(r['therapeutic_area']),flagged=bool(r['data_quality_note']),
+            summary=tidy(r['indication'])[:720],terms=terms,smr='',asmr='',docCount=r['documents'],
+            groups=0,ratings=0,cost=False,icer=False,price=listing,econ=0,orphan=False,
+            url=market_url(agency,r['source_url']),part=(start+len(rows))//25,international=True,
+            kind=kind,dateBasis=r['date_basis'],locator=tidy(r['source_locator']),fullName=MARKETS[agency][1])
+        rows.append(entry)
+        stats[agency]+=1;stats['docs']+=entry['docCount'];stats['listings']+=int(listing)
+        stats['issues']+=int(entry['flagged'])
+    return rows
 
 def detail(db,ref):
     def related(sheet):
         sql,p=sheet_select(db,sheet)
         sql=sql.replace(' ORDER BY row_id',(' AND ' if p else ' WHERE ')+'appraisal_id=? ORDER BY row_id')
         for x in db.execute(sql,[*p,ref]): yield {k:v for k,v in dict(x).items() if v is not None}
-    owner=db.execute("SELECT agency FROM appraisal_refs WHERE appraisal_id=? AND agency IN ('G-BA','HAS')",(ref,)).fetchone()
+    owner=db.execute("SELECT agency FROM appraisal_refs WHERE appraisal_id=? AND agency <> 'NICE'",(ref,)).fetchone()
     if not owner:raise ValueError('Unknown appraisal')
+    if owner[0] in MARKETS:return market_detail(db,owner[0],ref)
     de=owner[0]=='G-BA'
     r=next(related('G-BA_Recent' if de else 'HAS_Recent'),None)
     if not r: raise ValueError('Unknown appraisal')
@@ -154,6 +188,18 @@ def detail(db,ref):
     detail.update(warning=warning,pdf=url(r.get('resolution_source_url')))
 
     return detail
+def market_detail(db,agency,ref):
+    record=dict(db.execute('SELECT * FROM appraisals WHERE appraisal_id=?',(ref,)).fetchone())
+    result={k:record[k] for k in MARKET_COLUMNS if record[k] is not None}
+    for k in ('official_source_url','resolution_source_url'):result[k]=market_url(agency,result.get(k))
+    links=db.execute("SELECT document_type,document_title,source_url,language,date FROM documents WHERE appraisal_id=? AND institution=? ORDER BY row_id",(ref,agency))
+    result.update(warning=tidy(record.get('data_quality_note')),pdf=result['resolution_source_url'],
+        docs=[[t,l,link,lang,date(d)] for t,l,link,lang,d in links if market_url(agency,link)])
+    if agency=='INAMI-RIZIV':
+        result['prices']=[{k:v for k,v in dict(row).items() if v is not None} for row in db.execute("""SELECT brand_name,presentation,generic_name,inami_code,setting,
+            delivery_code,category,public_eur,base_eur,r_base_eur,price_date,tariff_unit,pack_fr,source_url,cnk
+            FROM be_reimbursement WHERE appraisal_id=? ORDER BY brand_name,inami_code,delivery_code""",(ref,))]
+    return result
 def sections(db,agency,refs=None):
     result={}
     tables=db.execute('SELECT * FROM section_map WHERE agency=? ORDER BY rowid',(agency,))

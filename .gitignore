@@ -47,3 +47,7 @@ gba_costs_scoring.xlsx
 gba_cost_fix_report.xlsx
 tessdata/
 review/
+
+# Pilot access keys (emanica/tools/site_access.py) and the Europe package records: never in git
+site-access.json
+markets.json.gz

@@ -8,7 +8,8 @@ const quota=(()=>{
  // feature: [name, searches per block, view it lives on]
  const FEATURES={explore:['Appraisals',2,'explore'],precedents:['Search explorer',2,'precedents'],pico:['PICO screening',2,'pico'],list:['Screen a list',2,'pico']};
  const TOTAL=Object.values(FEATURES).reduce((n,f)=>n+f[1],0);
- const on=()=>STATIC;
+ // No allowance locally, nor once pilot access is unlocked in this browser (vault.js).
+ const on=()=>STATIC&&!(typeof vault!=='undefined'&&vault.unlocked);
  const fresh=()=>({start:0,used:{},last:null});
  function load(){
   let s=null;
@@ -61,7 +62,7 @@ const quota=(()=>{
  }
  // The line under the visitor's name in the sidebar.
  function line(){
-  if(!on())return '';
+  if(!on())return STATIC?'Pilot access · unlimited searches':'';
   const s=load(),n=TOTAL-total(s);
   return !s.start?TOTAL+' searches every '+HOURS+' hours':n?n+' of '+TOTAL+' searches left · renew '+renews(s):'Searches renew '+renews(s);
  }

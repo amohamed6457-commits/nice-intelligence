@@ -31,8 +31,9 @@ function xlsx(rows,name){
   'xl/_rels/workbook.xml.rels':x+`<Relationships xmlns="${pr}"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
   'xl/styles.xml':x+`<styleSheet xmlns="${ns}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B625F"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf xfId="0" fontId="0" numFmtId="0" fillId="0" borderId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf xfId="0" fontId="1" numFmtId="0" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`
  };
- const range='A1:'+String.fromCharCode(64+rows[0].length)+rows.length;
- files['xl/worksheets/sheet1.xml']=x+`<worksheet xmlns="${ns}"><dimension ref="${range}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${rows[0].map((v,i)=>`<col min="${i+1}" max="${i+1}" width="${['Source','Evidence','Indication','Notes','Screening basis','Comparator','Outcome'].includes(v)?45:Math.max(18,v.length+5)}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((row,i)=>`<row r="${i+1}" ht="${i?56:25}" customHeight="1">${row.map((v,j)=>typeof v==="number"&&Number.isFinite(v)?`<c r="${String.fromCharCode(65+j)}${i+1}" s="0" t="n"><v>${v}</v></c>`:`<c r="${String.fromCharCode(65+j)}${i+1}" s="${i?0:1}" t="inlineStr"><is><t xml:space="preserve">${esc(String(v??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').slice(0,32000))}</t></is></c>`).join('')}</row>`).join('')}</sheetData><autoFilter ref="${range}"/></worksheet>`;
+ const letters=n=>{let label='';for(;n>0;n=Math.floor((n-1)/26))label=String.fromCharCode(65+(n-1)%26)+label;return label};
+ const range='A1:'+letters(rows[0].length)+rows.length;
+ files['xl/worksheets/sheet1.xml']=x+`<worksheet xmlns="${ns}"><dimension ref="${range}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${rows[0].map((v,i)=>`<col min="${i+1}" max="${i+1}" width="${/Source|Evidence|Indication|Notes|Screening basis|omparator|Outcome|excerpt|Differences/.test(v)?45:Math.max(18,v.length+5)}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((row,i)=>`<row r="${i+1}" ht="${i?(rows[0].length>26?96:56):25}" customHeight="1">${row.map((v,j)=>typeof v==="number"&&Number.isFinite(v)?`<c r="${letters(j+1)}${i+1}" s="0" t="n"><v>${v}</v></c>`:`<c r="${letters(j+1)}${i+1}" s="${i?0:1}" t="inlineStr"><is><t xml:space="preserve">${esc(String(v??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').slice(0,32000))}</t></is></c>`).join('')}</row>`).join('')}</sheetData><autoFilter ref="${range}"/></worksheet>`;
  download(makeZip(files),name+'.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 function exportDialog(){
@@ -45,20 +46,25 @@ function exportDialog(){
 async function downloadResults(fmt,scope){
  const available=view==='compare'||scope==='checked'?check.map(k=>byId.get(k)):visible;
  const compareItems=[];
- const data=[['Agency','Appraisal ID','Medicine','Active substance','Decision date','Outcome','SMR','ASMR','Indication','Procedure','Evidence','Source','Snapshot date','Notes']];
+ const data=[['Agency','Appraisal ID','Medicine','Active substance','Record date','Date basis','Record type','Outcome','SMR','ASMR','Indication','Procedure','Evidence','Source','Compilation date','Source reference','Notes']];
  let count=0;
  for(const r of available){
   const include=available.length<=50;
   let d=include?await originalDetail(r).catch(()=>null):null;
   if(view==='compare'||scope==='checked')compareItems.push(assess(r,d||{}));
-  data.push([r.agency,r.ref,r.brand,r.inn,r.day,r.outcome,r.smr,r.asmr,d?summary(r,d):r.brief[0]||r.summary||r.topic||'',r.procedure,r.evidence.join(', '),r.url,asof,d?.warning||(r.flagged?'Verify substance. The iohexol field conflicts with the title.':!d?'Index extract. Verify indication in source.':'Check source.')]);
+  data.push([r.agency,r.ref,r.brand,r.inn,r.day,r.dateBasis||'Decision',recordType(r),r.outcome,r.smr,r.asmr,d?summary(r,d):r.brief[0]||r.summary||r.topic||'',r.procedure,r.evidence.join(', '),r.url,r.international?marketsDate:asof,r.locator||'',d?.warning||(r.international?(d?.methodology_note||'Check record type and official source.'):r.flagged?'Verify substance. The iohexol field conflicts with the title.':!d?'Index extract. Verify indication in source.':'Check source.')]);
   if(++count%4000===0)await new Promise(r=>setTimeout(r,0));
  }
  if(compareItems.length===available.length)explainForExport(data,compareItems);
- (fmt==='xlsx'?xlsx:csv)(data,'Emanica_'+asof);toast(num(data.length-1)+' records exported');
+ (fmt==='xlsx'?xlsx:csv)(data,'Emanica_'+(marketsDate||asof));toast(num(data.length-1)+' records exported');
 }
 async function lineExport(r){
  const d=await originalDetail(r);
+ if(r.international&&d.prices?.length){
+  const cols=Object.keys(d.prices[0]);
+  csv([['appraisal_id','register_date','conditions_url',...cols],...d.prices.map(p=>[r.ref,d.price_snapshot_date,r.url,...cols.map(k=>p[k])])],'Emanica_'+r.ref+'_prices');
+  return;
+ }
  const table=r.de?[['ID','Therapy','Role','Annual minimum EUR','Annual maximum EUR','Page','Resolution','Source wording','Table','Verification','Source'],...(d.costs||[]).map(v=>[r.ref,...v])]:[['ID','Type','Figure','Unit','Page','Section','Context','Verification','Source'],...(d.econ||[]).map(v=>[r.ref,...v])];
  csv(table,'Emanica_'+r.ref.replace(/\W/g,'_')+'_economics');
 }
@@ -143,6 +149,7 @@ function listLookup(){
  for(const r of all){
   for(const k of substances(r.inn))add(bySub,k,r);
   add(byBrand,key(r.brand),r);
+  for(const a of r.aliases||[])if(key(a)!==key(r.brand))add(byBrand,key(a),r);
   for(const ref of String(r.ref).split(/[&,/]/))add(byId,idKey(ref),r);
  }
  return listIndex={bySub,byBrand,byId,size:all.length};
@@ -329,7 +336,7 @@ function drawReviews(){
  const portion=rows.slice((pico.page-1)*10,pico.page*10);
  $('#reviews').innerHTML=read+`<div class="costbar"><b id="reviewcount"></b><div class="actions">${evToggles(pico,'picoev')}${levels}<select aria-label="Review status" id="reviewfilter">${['All','Include','Review','Exclude'].map(s=>`<option ${pico.lookup===s?'selected':''}>${s}</option>`).join('')}</select>${btn('picoexport','Download','Export','outline')}</div></div>
  ${listReportBlock()||(pico.miss?.length?folded(pico.miss.length+(pico.miss.length===1?' term':' terms')+' without a match','<p>'+pico.miss.map(esc).join(', ')+'</p>',true):'')}
- <div class="card">${portion.length?portion.map(r=>`<div class="reviewitem"><div>${m(r)?`<span class="tag ${tone[m(r).level]||'grey'} level">${esc(m(r).label)}</span>`:''}<button class="textlink" data-act="openrecord" data-val="${esc(r.id)}">${esc(shortBrand(r.brand))}</button><small>${r.agency} · ${esc(r.ref)} · ${fmtDate(r.day)}</small></div><p>Opening evidence…</p><select data-review="${esc(r.id)}" aria-label="Decision for ${esc(r.ref)}">${['Review','Include','Exclude'].map(s=>`<option ${s===(pico.decisions[r.id]||'Review')?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')+pager(rows.length,pico.page,10,'picopage'):'<div class="loading">No candidates in this view.</div>'}</div>`;
+ <div class="card">${portion.length?portion.map(r=>`<div class="reviewitem"><div>${m(r)?`<span class="tag ${tone[m(r).level]||'grey'} level">${esc(m(r).label)}</span>`:''}<button class="textlink" data-act="openrecord" data-val="${esc(r.id)}">${esc(shortBrand(r.brand))}</button><small>${r.agency} · ${esc(r.ref)}${r.international?' · '+esc(recordType(r)):''} · ${esc(dateLabel(r))}</small></div><p>Opening evidence…</p><select data-review="${esc(r.id)}" aria-label="Decision for ${esc(r.ref)}">${['Review','Include','Exclude'].map(s=>`<option ${s===(pico.decisions[r.id]||'Review')?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')+pager(rows.length,pico.page,10,'picopage'):'<div class="loading">No candidates in this view.</div>'}</div>`;
  updateReviewCounts();
  const items=$$('.reviewitem p');
  const why=r=>m(r)?'<small class="why">'+esc(m(r).why)+'</small>'+(m(r).claude?'<small class="why claude">Claude: '+esc(m(r).claude)+'</small>':''):'';
@@ -338,7 +345,7 @@ function drawReviews(){
 async function picoExport(){
  const current=pico;
  if(!current.hits?.length&&!current.miss?.length){toast('Nothing to export');return}
- const rows=[['Review','Match level','Match reason','Claude reason','Appraisal ID','Agency','Medicine','Active substance','Indication','Comparator','Outcome','Screening basis','Source','PICO question','Intervention query','Comparator query','Outcome query']];
+ const rows=[['Review','Match level','Match reason','Claude reason','Appraisal ID','Agency','Medicine','Active substance','Indication','Comparator','Outcome','Screening basis','Source','PICO question','Intervention query','Comparator query','Outcome query','Record type','Record date','Date basis']];
  toast('Preparing the screening workbook…');
  // read in part order (each part file loads once), written in screening order
  const notes=new Map();
@@ -348,10 +355,10 @@ async function picoExport(){
  }
  for(const r of current.hits){
   const n=notes.get(r.id),m=current.match?.get(r.id);
-  rows.push([current.decisions[r.id]||'Review',m?.label||'',m?.why||'',m?.claude||'',r.ref,r.agency,r.brand,r.inn,n.brief,n.comp,r.outcome,m?[m.why,n.outcome].filter(Boolean).join(' · '):n.basis,r.url,current.p,current.i,current.c,current.o]);
+  rows.push([current.decisions[r.id]||'Review',m?.label||'',m?.why||'',m?.claude||'',r.ref,r.agency,r.brand,r.inn,n.brief,n.comp,r.outcome,m?[m.why,n.outcome].filter(Boolean).join(' · '):n.basis,r.url,current.p,current.i,current.c,current.o,recordType(r),r.day,r.dateBasis||'Decision']);
  }
- for(const name of current.miss)rows.push(['Unmatched','','','','','',name,'','','','','No matching record under current criteria','',current.p,current.i,current.c,current.o]);
- xlsx(rows,'Emanica_screening_'+asof);toast('Screening workbook exported');
+ for(const name of current.miss)rows.push(['Unmatched','','','','','',name,'','','','','No matching record under current criteria','',current.p,current.i,current.c,current.o,'','','']);
+ xlsx(rows,'Emanica_screening_'+(marketsDate||asof));toast('Screening workbook exported');
 }
 // The meaning-search check (#meaning-check): paraphrased questions, without and with
 // meaning search, against what their usual wording finds. Nothing here is saved.

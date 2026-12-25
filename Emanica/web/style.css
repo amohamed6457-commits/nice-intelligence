@@ -207,6 +207,30 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 @media(max-width:480px){.asof{font-size:.84rem}.exploreHead p{font-size:.85rem;white-space:normal}.exploreHead .actions button{height:34px;width:34px}.detailbody{padding-bottom:25px}.review .costbar select{margin-top:0}.review .costbar .actions{width:100%;justify-content:space-between}}
 @media(max-width:374px){.asof{display:none}}
 @media(max-height:755px){.sidegroup{margin-top:15px}.quick{margin-top:13px}.quick button{min-height:34px}.sideart{min-height:48px;flex-basis:48px}.sidebrand{padding-block:20px 14px}.sidefoot{padding-bottom:7px}}
+
+.flag.es{background:linear-gradient(#b31830 25%,#ffcb39 25% 75%,#b31830 75%)}
+.flag.it{background:linear-gradient(90deg,#158854 33%,#fff 33% 66%,#c93242 66%)}
+.flag.nl{background:linear-gradient(#b82439 33%,#fff 33% 66%,#234f93 66%)}
+.flag.be{background:linear-gradient(90deg,#17191a 33%,#ffdb3c 33% 66%,#e32741 66%)}
+.market-switch{align-items:flex-start;padding:0 0 12px;margin:16px 0;gap:8px}
+.market-switch .switches{flex-wrap:wrap;gap:5px;align-items:center;min-width:0}
+.market-switch .aswitch{padding:7px 8px;gap:5px;font-size:.84rem;border-radius:7px;align-self:auto}
+.market-switch .aswitch:hover{background:#f0f5f7}
+.market-switch .aswitch.active{background:#dff4f1;color:#005f5b}
+.market-switch .aswitch.active:after{display:none}
+.market-switch .aswitch.active .badge{background:#fff}
+.market-switch .flag{width:17px;height:12px}
+.market-switch .badge{font-size:.74rem;padding:2px 5px}
+.market-switch .sort{padding:7px 0 0;flex-shrink:0}
+.asof .textlink{display:inline;color:var(--teal);font-size:inherit}
+.data .agencycell small{white-space:normal;overflow-wrap:anywhere;font-size:.72rem}
+.data .agencycell .agency{font-size:.82rem;gap:5px;white-space:normal}
+.daycell small{white-space:normal;display:block;font-size:.74rem;color:#62788a;margin-top:4px}
+.reasoncard .cmpname{flex-wrap:wrap}
+.covrow b{overflow-wrap:anywhere}
+@container(max-width:710px){.data .ca{width:19%}.data .agencycell .flag{display:none}.data .tag{font-size:.76rem;white-space:normal;overflow-wrap:anywhere}}
+@container(max-width:560px){.data .ca{width:22%}.data .agencycell small{font-size:.66rem}.data .agencycell .agency{font-size:.77rem}.data .smalldate{font-size:.7rem;line-height:1.3}}
+@media(max-width:830px){.market-switch{flex-wrap:wrap}.market-switch .sort{margin-left:auto}.market-switch .switches{gap:4px}.market-switch .aswitch{padding:5px 6px;font-size:.8rem}}
 /* Sign-in gate (public site only, gate.js) */
 .gate{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:20px;overflow-y:auto;background:#09203899;backdrop-filter:blur(3px)}
 .gatecard{width:min(470px,100%);background:#fff;border-radius:16px;padding:28px 28px 24px;box-shadow:0 17px 85px #0a253935;display:flex;flex-direction:column;gap:13px}
@@ -261,3 +285,25 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 
 .pc-rail .evtoggles{margin:0 0 0 auto}
 #pickev .evtoggles{margin:12px 0 6px;justify-content:flex-start;flex-wrap:wrap}
+
+/* Pilot access: the five newer agencies on the public site, and the offer (vault.js) */
+.market-switch .aswitch.locked{color:#5d7286}
+.market-switch .aswitch.locked .ico{opacity:.8}
+@media(max-width:600px){.market-switch .aswitch.locked .flag{display:inline-block}}
+@media(max-width:440px){.market-switch .aswitch.locked{font-size:.76rem;gap:4px}.market-switch .aswitch.locked .ico{width:13px;height:13px}}
+.pilot{display:grid;gap:17px}
+.pilotlead{color:var(--text)}
+.pilotlead .flag{display:inline-block;width:18px;height:13px;vertical-align:-1px;margin-right:6px}
+.pilotlist{list-style:none;margin:0;padding:0;display:grid;gap:13px}
+.pilotlist li{display:flex;gap:12px;align-items:flex-start}
+.pilotlist li>.ico{color:var(--teal);margin-top:1px;flex:none}
+.pilotlist b{display:block;font-weight:630;color:var(--ink);line-height:1.35}
+.pilotlist span{display:block;font-size:.875rem;color:var(--text);line-height:1.45;margin-top:2px}
+.pilotdemo{width:100%;justify-content:center;min-height:46px;font-size:.98rem}
+.pilotpass{text-align:center}.pilotpass>.textlink{display:inline-flex;font-size:.875rem}
+.pilotform{display:grid;gap:10px;text-align:left}
+.pilotform label{display:grid;gap:6px;font-size:.875rem;font-weight:520}
+.pilotform label.opt{display:flex;font-weight:440}
+.pilotform .btn{justify-self:start}
+.pilotdone{display:flex;gap:8px;align-items:flex-start;color:var(--dark);line-height:1.5}
+#piloterr,#demoerr{color:#b4233c;font-size:.85rem;min-height:1.1em;margin:0}

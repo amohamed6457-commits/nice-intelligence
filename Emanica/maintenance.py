@@ -6,9 +6,10 @@ PROTECTED = {'source_row','row_id','open_source','search_blob'}
 KEYS = {'agency','appraisal_id','institution','price_id'}
 HIDDEN = {'open_source','search_blob'}
 class Conflict(Exception):pass
-def tables(db):return list(dict.fromkeys(SHEETS.values()))+[r[0] for r in db.execute('SELECT table_name FROM section_map ORDER BY rowid')]
+def tables(db):return ['be_prices']+list(dict.fromkeys(SHEETS.values()))+[r[0] for r in db.execute('SELECT table_name FROM section_map ORDER BY rowid')]
 def constraints(table):
     return ['appraisal_id','agency','drug_name'] if table=='appraisals' else {
+        'be_prices':'appraisal_id chapter paragraph inami_code brand_name delivery_code source_url'.split(),
         'documents':['institution','appraisal_id','source_url','document_type'],
         'has_price_links':['price_id','appraisal_id'],'has_public_prices':['price_id','medicine_name'],
         'economic_findings':['appraisal_id','institution','finding_type'],
@@ -19,6 +20,7 @@ def schema(db,tab):
     if tab not in tables(db):raise ValueError('Unknown table')
     return {r[1]:r[2] for r in db.execute('pragma table_info('+qi(tab)+')')}
 def cols_for(db,agency):
+    if agency in MARKETS:return MARKET_COLUMNS
     sheet=next((k for k,v in AGENCIES.items() if agency==v),None)
     if not sheet:raise ValueError('Unknown agency')
     return ['agency']+[slug(k) for k in json.loads(db.execute('SELECT headers FROM import_log WHERE sheet=?',(sheet,)).fetchone()[0])]
@@ -30,7 +32,9 @@ def metadata(db):
         full[tab]={'count':db.execute('select count(*) from '+qi(tab)).fetchone()[0],'fields':c,
             'required':list(dict.fromkeys(constraints(tab)+[k for k in c if k in KEYS])),
             'fts':bool(db.execute("select 1 from sqlite_master where name=?",(tab+'_fts',)).fetchone())}
-    return dict(tables=full,agency={a:cols_for(db,a) for a in AGENCIES.values()},
+    return dict(tables=full,agency={a:cols_for(db,a) for a in [*AGENCIES.values(),*MARKETS]},
+        markets=MARKETS,markets_asof=db.execute("SELECT value FROM metadata WHERE key='markets_asof'").fetchone()[0],
+        kinds=[r[0] for r in db.execute("SELECT DISTINCT record_kind FROM search_catalog ORDER BY 1")],
         counts=[dict(r) for r in db.execute('SELECT * FROM coverage_by_agency')],
         asof=db.execute("SELECT value FROM metadata WHERE key='asof'").fetchone()[0],
         changes=db.execute('SELECT count(*) FROM changes').fetchone()[0],
@@ -49,6 +53,7 @@ def item(db,table,rid):
     counts={}
     if table=='appraisals':
         for t in tables(db):
+            if t=='be_prices' and agency!='INAMI-RIZIV': continue
             if t=='appraisals' or 'appraisal_id' not in schema(db,t): continue
             if t.startswith('gba_') and agency!='G-BA' or t.startswith('has_') and agency!='HAS':continue
             n=db.execute('SELECT count(*) FROM '+qi(t)+' WHERE appraisal_id=?',(ref,)).fetchone()[0]
@@ -61,23 +66,24 @@ def browse(db,q):
     where=[];bind=[];limit=25
     if table=='appraisals':
         source='search_catalog'
-        selected='row_id,agency,appraisal_id,medicine,generic_name,indication,decision_simple,decision_date,decision_year,detailed,documents'
+        selected='row_id,agency,appraisal_id,medicine,generic_name,indication,decision_simple,decision_date,decision_year,detailed,documents,record_date,date_basis,record_kind,assessment_type,source_locator'
         if q.get('agency'):
             where.append('agency=?');bind.append(q['agency'])
+        if q.get('kind'):where.append('record_kind=?');bind.append(q['kind'])
         if q.get('detailed')=='1':where.append('detailed=1')
         if q.get('year'):
-            where.append("(decision_year=? OR (instr(decision_date,char(10))>0 AND instr(decision_date,char(10)||?||'-')>0))");bind.extend((q['year'],q['year']))
+            where.append("(substr(record_date,1,4)=? OR (instr(decision_date,char(10))>0 AND instr(decision_date,char(10)||?||'-')>0))");bind.extend((q['year'],q['year']))
     else:
         source=qi(table)
         selected=','.join(qi(k) for k in fields if k not in {'source_row','open_source'})
     for key in ['appraisal_id','price_id']:
         if q.get(key) and key in fields:
             where.append(key+'=?');bind.append(q[key])
-    order="decision_year DESC,decision_date DESC,row_id DESC" if table=='appraisals' else 'row_id'
+    order="CASE WHEN record_kind='Reimbursement listing' THEN 1 ELSE 0 END,record_date DESC,row_id DESC" if table=='appraisals' else 'row_id'
     value=q.get('q','').strip()[:180]
     if re.fullmatch('CT-\\d+',value,re.I) and not db.execute('SELECT 1 FROM appraisal_refs WHERE appraisal_id=?',(value.upper(),)).fetchone():
         value='CT - '+value[3:]
-    if value and 'appraisal_id' in fields and re.fullmatch(r'(?:TA|HST|CT - |CT[-_]|HAS-|AP|D-|GBA-PROC-)\S+',value,re.I) and db.execute("SELECT 1 FROM appraisal_refs WHERE appraisal_id=? COLLATE NOCASE",(value,)).fetchone():
+    if value and 'appraisal_id' in fields and re.fullmatch(r'(?:TA|HST|CT - |CT[-_]|HAS-|AP|D-|GBA-PROC-|CIPM-|MOH-|AEMPS-|ZIN-|AIFA-|BE-)\S+',value,re.I) and db.execute("SELECT 1 FROM appraisal_refs WHERE appraisal_id=? COLLATE NOCASE",(value,)).fetchone():
         where.append("appraisal_id=? COLLATE NOCASE");bind.append(value)
     elif value and db.execute("SELECT 1 FROM sqlite_master WHERE name=?",(table+'_fts',)).fetchone():
         terms=search_terms(value)
@@ -109,7 +115,7 @@ def clean_value(k,v,t):
     if (k.endswith('_url') or k=='url') and val:
         parsed=urllib.parse.urlparse(val)
         if parsed.scheme not in {'http','https'} or not parsed.hostname:raise ValueError('Enter a complete web address for '+k)
-    if k in {'decision_date','publication_date','resolution_date','price_date','price_snapshot_date','opinion_date','expiry_date','economic_opinion_date','appraisal_date','procedure_start_date'} and val:
+    if k in {'decision_date','publication_date','resolution_date','price_date','price_snapshot_date','opinion_date','expiry_date','economic_opinion_date','appraisal_date','procedure_start_date','valid_until','admission_date'} and val:
         datetime.date.fromisoformat(val)
     if k=='appraisal_id' and not re.fullmatch(r'(?:[A-Za-z0-9_.-]{1,100}|CT - [0-9]+)',val):raise ValueError('Use a valid appraisal ID')
     return val or None
@@ -143,6 +149,8 @@ def save(db,payload):
     if 'hand' in changed and changed['hand'] not in (0,1,None):raise ValueError('Use 0 or 1 for hand-coded.')
     if table=='appraisals' and not rid:
         pattern={'NICE':r'(?:TA|HST)\d+','G-BA':r'(?:D-|GBA-PROC-)\d+(?:[A-Za-z_-]\w*)?','HAS':r'(?:CT[-_]|HAS-|AP|CT - )[A-Za-z0-9_.-]+'}
+        pattern.update({a:prefix+'[A-Za-z0-9_.-]+' for a,prefix in zip(
+            ['AEMPS','MoH-ES','AIFA','ZIN','INAMI-RIZIV'],['AEMPS-','(?:MOH|CIPM)-','AIFA-','ZIN-','BE-'])})
         if not re.fullmatch(pattern[agency],merged['appraisal_id']):raise ValueError('Check the appraisal ID and agency.')
         compact_id=merged['appraisal_id'].replace(' ','')
         if agency=='HAS' and db.execute("SELECT 1 FROM appraisal_refs WHERE replace(appraisal_id,' ','')=? COLLATE NOCASE",(compact_id,)).fetchone():
@@ -155,6 +163,17 @@ def save(db,payload):
         for prefix in ('has_detail_', 'gba_detail_'):
             if table.startswith(prefix) and table!=prefix+'header' and not db.execute('select 1 from '+qi(prefix+'header')+' where appraisal_id=?',(merged['appraisal_id'],)).fetchone():
                 raise ValueError('Add a detailed economics header for this record first.')
+    if table in ('appraisals','documents','be_prices'):
+        owner=merged.get('agency') if table=='appraisals' else parent[0]
+        if owner in MARKETS:
+            for k in ('official_source_url','resolution_source_url','source_url'):
+                if merged.get(k) and not market_url(owner,merged[k]):raise ValueError('Use an official HTTPS link for '+owner+'.')
+            if table=='appraisals':
+                if not merged.get('record_kind') or not merged.get('official_source_url'):raise ValueError('Provide the record type and the official source URL.')
+                if rid and previous['record_kind']=='Reimbursement listing' and merged['record_kind']!=previous['record_kind'] and db.execute("SELECT 1 FROM be_prices WHERE appraisal_id=?",(merged['appraisal_id'],)).fetchone():raise ValueError('This paragraph has linked prices.')
+                if merged.get('date_basis') not in (None,'Decision','Advice','Publication','Gazette','Meeting','Register date','Effective from','Innovation starts','Year'):
+                    raise ValueError('Choose a listed date basis.')
+            if table=='be_prices' and owner!='INAMI-RIZIV':raise ValueError('Choose a Belgian reimbursement paragraph.')
     for lo,hi in [('low','high'),('patients_low','patients_high'),('qty_low','qty_high'),('annual_cost_lower_eur','annual_cost_upper_eur'),('public_pack_price_min_eur','public_pack_price_max_eur'),('icer_lower','icer_upper')]:
         if not {lo,hi}.intersection(changed): continue
         if merged.get(lo) is not None and merged.get(hi) is not None and merged[lo]>merged[hi]:raise ValueError('The lower value exceeds the upper value.')

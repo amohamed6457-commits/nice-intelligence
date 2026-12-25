@@ -150,12 +150,16 @@ const picoSearch=(()=>{
  const covers=(cls,med)=>med.kind==='medicine'&&med.id.split(' ').some(w=>cls.words.some(x=>!x.startsWith('*')&&!x.includes(' ')&&stem(x)===stem(w)));
 
  // ── Index of every record, built once per page load ─────────────────────────────
- let index=null,building=null;
+ // reset() drops it when records join (pilot access unlocked); a build already under
+ // way is then discarded rather than kept.
+ let index=null,building=null,generation=0;
+ function reset(){index=null;building=null;generation++}
  function prepare(){
   meaningOn();   // the vectors (public site only) download while the visitor types
   if(index)return Promise.resolve(index);
   if(building)return building;
-  building=Promise.all([unpack('pico').catch(()=>({})),loadEnglishSummaries()]).then(([px,en])=>{
+  const g=generation;
+  const build=Promise.all([unpack('pico').catch(()=>({})),loadEnglishSummaries()]).then(([px,en])=>{
    const docs=[],drugs=new Set();
    for(const r of all){
     const p=px[r.id],g=p?p[2]:[];
@@ -173,9 +177,12 @@ const picoSearch=(()=>{
    for(const k of conditions.flatMap(c=>[...c.triggers,...c.c.words]))drugs.delete(k);
    for(const c of [...BIOMARKERS,...STAGES,...POPULATIONS,...CLASSES,...Object.values(LINES)])for(const w of c.words)for(const x of w.split(' '))if(!SUFFIX.test(x))drugs.delete(x);
    for(const w of [...drugs])if(/^(?:[a-z]+(?:ive|ion|ity|ent|ant|ous|ung|ique|ite|eur|ale|aux|ing|ness|ment|lich|isch)|severe|chronic|acute|negatif|positif)$/.test(w)&&!SUFFIX.test(w))drugs.delete(w);
-   return index={docs,avg,drugs,conditions,byLabel:new Map(conditions.map(c=>[c.label,c]))};
-  }).finally(()=>{building=null});
-  return building;
+   const made={docs,avg,drugs,conditions,byLabel:new Map(conditions.map(c=>[c.label,c]))};
+   if(g===generation)index=made;
+   return made;
+  }).finally(()=>{if(building===build)building=null});
+  building=build;
+  return build;
  }
 
  // ── Step 1: read the question into slots ──────────────────────────────────────────
@@ -547,9 +554,11 @@ const picoSearch=(()=>{
   const ranked=rank(q,index.docs,m);
   const {rows,relaxed}=levels(q,index.docs,ranked);
   for(const x of rows){x.why=reason(q,x);x.label=LEVELS[x.level]}
-  if(ask&&rows.length){
+  if(ask&&rows.some(x=>x.r.agency==='G-BA'||x.r.agency==='HAS')){
    progress('Claude is checking the top 30…');
-   const top=rows.slice(0,30);
+   // Only G-BA and HAS text from the public site goes to Claude: records unlocked with
+   // pilot access keep their places in rule order.
+   const top=rows.filter(x=>x.r.agency==='G-BA'||x.r.agency==='HAS').slice(0,30);
    try{
     const j=await post({mode:'rerank',question:question.slice(0,600),candidates:top.map(x=>({id:x.r.id,text:candidateText(x)}))},25000);
     const byId=new Map(top.map(x=>[x.r.id,x])),order=[];
@@ -564,8 +573,8 @@ const picoSearch=(()=>{
      order.push(x);
     }
     for(const x of top)if(!order.includes(x))order.push(x);
-    order.sort((a,b)=>a.level-b.level);
-    rows.splice(0,top.length,...order);
+    const seats=rows.map((x,i)=>top.includes(x)?i:-1).filter(i=>i>=0);
+    order.forEach((x,k)=>{rows[seats[k]]=x});
     rows.sort((a,b)=>a.level-b.level);
     q.reranked=order.filter(x=>x.claude).length;
    }catch(e){q.notes.push('Claude could not rerank the results ('+e.message+'); they stay in rule order.')}
@@ -643,5 +652,5 @@ const picoSearch=(()=>{
   progress(out.length,CHECK.length);
   return out;
  }
- return {run,parse:(t,f)=>prepare().then(()=>parse(t,f)),prepare,chips,LEVELS,aiOn,meaningOn,check};
+ return {run,parse:(t,f)=>prepare().then(()=>parse(t,f)),prepare,reset,chips,LEVELS,aiOn,meaningOn,check};
 })();
