@@ -23,17 +23,21 @@ function makeZip(files){
  return new Blob([...chunks,...center,new Uint8Array([80,75,5,6,0,0,0,0,...le(center.length,2),...le(center.length,2),...le(cdSize,4),...le(offset,4),0,0])]);
 }
 function xlsx(rows,name){
+ const sheets=Array.isArray(rows[0])?[{name:'Emanica',rows}]:rows;
  const x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships',pr='http://schemas.openxmlformats.org/package/2006/relationships';
+ const sheetName=n=>esc(String(n).replace(/[\\/?*[\]:]/g,' ').slice(0,31));
  const files={
-  '[Content_Types].xml':x+`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
+  '[Content_Types].xml':x+`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((s,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`,
   '_rels/.rels':x+`<Relationships xmlns="${pr}"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-  'xl/workbook.xml':x+`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets><sheet name="Emanica" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-  'xl/_rels/workbook.xml.rels':x+`<Relationships xmlns="${pr}"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
+  'xl/workbook.xml':x+`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets>${sheets.map((s,i)=>`<sheet name="${sheetName(s.name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`,
+  'xl/_rels/workbook.xml.rels':x+`<Relationships xmlns="${pr}">${sheets.map((s,i)=>`<Relationship Id="rId${i+1}" Type="${rel}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
   'xl/styles.xml':x+`<styleSheet xmlns="${ns}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0B625F"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf xfId="0" fontId="0" numFmtId="0" fillId="0" borderId="0" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf xfId="0" fontId="1" numFmtId="0" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`
  };
  const letters=n=>{let label='';for(;n>0;n=Math.floor((n-1)/26))label=String.fromCharCode(65+(n-1)%26)+label;return label};
+ sheets.forEach(({rows},k)=>{
  const range='A1:'+letters(rows[0].length)+rows.length;
- files['xl/worksheets/sheet1.xml']=x+`<worksheet xmlns="${ns}"><dimension ref="${range}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${rows[0].map((v,i)=>`<col min="${i+1}" max="${i+1}" width="${/Source|Evidence|Indication|Notes|Screening basis|omparator|Outcome|excerpt|Differences/.test(v)?45:Math.max(18,v.length+5)}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((row,i)=>`<row r="${i+1}" ht="${i?(rows[0].length>26?96:56):25}" customHeight="1">${row.map((v,j)=>typeof v==="number"&&Number.isFinite(v)?`<c r="${letters(j+1)}${i+1}" s="0" t="n"><v>${v}</v></c>`:`<c r="${letters(j+1)}${i+1}" s="${i?0:1}" t="inlineStr"><is><t xml:space="preserve">${esc(String(v??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').slice(0,32000))}</t></is></c>`).join('')}</row>`).join('')}</sheetData><autoFilter ref="${range}"/></worksheet>`;
+ files['xl/worksheets/sheet'+(k+1)+'.xml']=x+`<worksheet xmlns="${ns}"><dimension ref="${range}"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${rows[0].map((v,i)=>`<col min="${i+1}" max="${i+1}" width="${/Source|Evidence|Indication|Notes|Screening basis|omparator|Outcome|excerpt|Differences|Criteria|reason|flags|unit|Restriction|ndpoint|Value|regimen|status/.test(v)?45:Math.max(18,v.length+5)}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((row,i)=>`<row r="${i+1}" ht="${i?(rows[0].length>26?96:56):25}" customHeight="1">${row.map((v,j)=>typeof v==="number"&&Number.isFinite(v)?`<c r="${letters(j+1)}${i+1}" s="0" t="n"><v>${v}</v></c>`:`<c r="${letters(j+1)}${i+1}" s="${i?0:1}" t="inlineStr"><is><t xml:space="preserve">${esc(String(v??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').slice(0,32000))}</t></is></c>`).join('')}</row>`).join('')}</sheetData><autoFilter ref="${range}"/></worksheet>`;
+ });
  download(makeZip(files),name+'.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 function exportDialog(){
@@ -288,8 +292,10 @@ async function screen(data){
    const res=await picoSearch.run(p,{i,c,o},say);
    if(screen.job!==job)return;
    hits=res.rows.map(x=>x.r);
-   match=new Map(res.rows.map(x=>[x.r.id,{level:x.level,label:x.label,why:x.why,claude:x.claude||''}]));
-   read={banner:res.banner,chips:picoSearch.chips(res.q),notes:res.q.notes,claude:!!res.q.claude,reranked:res.q.reranked||0,meaning:!!res.q.meaning};
+   match=new Map(res.rows.map(x=>[x.r.id,{level:x.level,label:x.label,why:x.why,claude:x.claude||'',criteria:x.criteria||'',unit:x.unit||'',flags:x.flags||[],restrictions:x.restrictions||[],
+    regimen:x.regimen||'',inter:x.interStatus||'',cmp:x.agencyComparator||{text:'',role:'',reason:''},cmpStatus:x.cmpStatus||''}]));
+   read={banner:res.banner,chips:picoSearch.chips(res.q),notes:res.q.notes,claude:!!res.q.claude,adjudicated:res.q.adjudicated||0,meaning:!!res.q.meaning,ai:res.q.ai||{},count:res.count,
+    regimens:(res.q.regimens||[]).map(g=>g.label),when:new Date().toISOString(),ms:res.ms||0};
   }catch(e){console.error(e);if(screen.job===job)$('#reviews').innerHTML='';$('#picoerr').textContent='The search could not run. Reload the page and try again.';return}
  }
  pico={p,i,c,o,strict,list:rows.map(rowLine),rows,report,hits,match,read,level:'All',lookup:'All',page:1,decisions:{},econ:!!pico.econ,clin:!!pico.clin,
@@ -297,7 +303,7 @@ async function screen(data){
  drawReviews();$('#reviews').scrollIntoView({block:'start'});
 }
 // What the review list shows: review status, match level and the two evidence switches.
-const shownInReview=r=>(pico.lookup==='All'||(pico.decisions[r.id]||'Review')===pico.lookup)&&(!pico.match||pico.level==='All'||pico.match.get(r.id)?.label===pico.level)&&(!pico.econ||r.hasEcon)&&(!pico.clin||r.hasClin);
+const shownInReview=r=>(pico.lookup==='All'||(pico.decisions[r.id]||'Review')===pico.lookup)&&(!pico.match||pico.level==='Everything'||(pico.level==='All'?pico.match.get(r.id)?.level!==4:pico.match.get(r.id)?.label===pico.level))&&(!pico.econ||r.hasEcon)&&(!pico.clin||r.hasClin);
 function updateReviewCounts(){
  const shown=pico.hits.filter(shownInReview).length;
  if($('#reviewcount'))$('#reviewcount').textContent=(shown<pico.hits.length?shown+' of ':'')+pico.hits.length+(pico.hits.length===1?' candidate · ':' candidates · ')+pico.hits.filter(r=>pico.decisions[r.id]==='Include').length+' included · '+pico.hits.filter(r=>pico.decisions[r.id]==='Exclude').length+' excluded';
@@ -327,11 +333,14 @@ function listReportBlock(){
 function drawReviews(){
  if(!pico.hits||!$('#reviews'))return;
  const rows=pico.hits.filter(shownInReview);
- const m=r=>pico.match?.get(r.id),tone=['green','amber','grey'];
+ const m=r=>pico.match?.get(r.id),tone=['green','blue','amber','grey','rose'];
+ const ai=pico.read?.ai||{};
+ const aiLine=!pico.read?'':ai.status==='on'?'Claude: on'+(pico.read.adjudicated?', checked '+pico.read.adjudicated+' unresolved '+(pico.read.adjudicated===1?'record':'records'):'')+(ai.calls?' ('+ai.calls+(ai.calls===1?' call':' calls')+(ai.input_tokens?', '+num(ai.input_tokens+ai.output_tokens)+' tokens':'')+')':'')+(ai.errors?.length?'; errors: '+ai.errors.join('; '):'')+'.':'Claude: '+(ai.why||'off')+'.';
  const read=pico.read?`<div class="card picoread"><p class="picobanner">${esc(pico.read.banner)}</p>
-  ${pico.read.chips.length?`<div class="chips">${pico.read.chips.map(([k,v,w])=>`<span class="chip"${w?` title="Also searched as: ${esc(w)}"`:''}><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>`:''}
-  <small>${pico.read.claude?'Read by Claude, with the built-in rules'+(pico.read.meaning?' and meaning search':'')+(pico.read.reranked?'; Claude also checked the top '+pico.read.reranked+' results':''):'Read by the built-in rules'+(pico.read.meaning?', with meaning search':'')}.${pico.read.notes.map(n=>' '+esc(n)).join('')}</small></div>`:'';
- const levels=pico.match?`<select aria-label="Match level" id="levelfilter">${['All',...new Set([...pico.match.values()].map(x=>x.label))].map(s=>`<option value="${esc(s)}" ${pico.level===s?'selected':''}>${s==='All'?'All match levels':esc(s)}</option>`).join('')}</select>`:'';
+  ${pico.read.chips.length?`<div class="chips">${pico.read.chips.map(([k,v,w])=>`<span class="chip"${w?` title="${esc(/^every|^reported/.test(w)?w:'Also searched as: '+w)}"`:''}><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>`:''}
+  <small>${pico.read.claude?'Read by Claude, with the built-in rules':'Read by the built-in rules'}${pico.read.meaning?', with meaning search':''}. ${esc(aiLine)}${pico.read.notes.filter(n=>!n.startsWith('Claude: ')).map(n=>' '+esc(n)).join('')}</small></div>`:'';
+ const present=pico.match?[...new Set([...pico.match.values()].sort((a,b)=>a.level-b.level).map(x=>x.label))]:[];
+ const levels=pico.match?`<select aria-label="Match tier" id="levelfilter">${['All',...present,...(present.includes('Excluded')?['Everything']:[])].map(s=>`<option value="${esc(s)}" ${pico.level===s?'selected':''}>${s==='All'?'All tiers but excluded':s==='Everything'?'All tiers, with excluded':esc(s)}</option>`).join('')}</select>`:'';
  pico.page=Math.max(1,Math.min(pico.page,Math.ceil(rows.length/10)));
  const portion=rows.slice((pico.page-1)*10,pico.page*10);
  $('#reviews').innerHTML=read+`<div class="costbar"><b id="reviewcount"></b><div class="actions">${evToggles(pico,'picoev')}${levels}<select aria-label="Review status" id="reviewfilter">${['All','Include','Review','Exclude'].map(s=>`<option ${pico.lookup===s?'selected':''}>${s}</option>`).join('')}</select>${btn('picoexport','Download','Export','outline')}</div></div>
@@ -339,26 +348,74 @@ function drawReviews(){
  <div class="card">${portion.length?portion.map(r=>`<div class="reviewitem"><div>${m(r)?`<span class="tag ${tone[m(r).level]||'grey'} level">${esc(m(r).label)}</span>`:''}<button class="textlink" data-act="openrecord" data-val="${esc(r.id)}">${esc(shortBrand(r.brand))}</button><small>${r.agency} · ${esc(r.ref)}${r.international?' · '+esc(recordType(r)):''} · ${esc(dateLabel(r))}</small></div><p>Opening evidence…</p><select data-review="${esc(r.id)}" aria-label="Decision for ${esc(r.ref)}">${['Review','Include','Exclude'].map(s=>`<option ${s===(pico.decisions[r.id]||'Review')?'selected':''}>${s}</option>`).join('')}</select></div>`).join('')+pager(rows.length,pico.page,10,'picopage'):'<div class="loading">No candidates in this view.</div>'}</div>`;
  updateReviewCounts();
  const items=$$('.reviewitem p');
- const why=r=>m(r)?'<small class="why">'+esc(m(r).why)+'</small>'+(m(r).claude?'<small class="why claude">Claude: '+esc(m(r).claude)+'</small>':''):'';
- portion.forEach(async(r,i)=>{items[i].innerHTML='Opening evidence…'+why(r);try{let n=await reviewNote(r);items[i].innerHTML=excerpt(n.brief,135)+(m(r)?why(r)+(n.outcome?'<small>'+esc(n.outcome)+'</small>':''):'<small>'+esc(n.basis)+'</small>')}catch{items[i].innerHTML='Review the official source.'+why(r)}});
+ const why=r=>{
+  const x=m(r);if(!x)return '';
+  return '<small class="why">'+esc(x.why)+'</small>'+(x.flags?.length?'<small class="why flags">'+x.flags.map(f=>'<span class="tag grey">'+esc(f)+'</span>').join(' ')+'</small>':'')+
+   (x.unit?'<small class="why">'+esc(x.unit)+'</small>':'')+(x.claude?'<small class="why claude">Claude: '+esc(x.claude)+'</small>':'');
+ };
+ portion.forEach(async(r,i)=>{
+  items[i].innerHTML='Opening evidence…'+why(r);
+  try{
+   const n=await reviewNote(r);
+   let extra='';
+   if(m(r)){
+    const ev=await screening.evidence(r),o=screening.outcomeStatus(ev,pico.o);
+    const c=m(r).cmp||{};
+    extra=(c.text?'<small>'+esc(c.role)+': '+esc(c.text.slice(0,160))+'</small>':'<small>'+esc(c.reason||'No agency comparator')+'</small>')+
+     (o?'<small>Outcome '+esc(pico.o)+': '+esc(o.status)+(o.matches?.length?' · '+esc(o.matches.slice(0,2).map(screening.endpointLine).join(' | ')):'')+'</small>':ev.status==='indexed'?'<small>'+num(ev.endpoints.length)+' endpoint rows indexed'+(ev.trial.length?' · trial control: '+esc(ev.trial.slice(0,2).map(t=>t.comparator+(t.study?' ('+t.study+')':'')).join('; ')):'')+'</small>':'');
+   }
+   items[i].innerHTML=excerpt(n.brief,135)+(m(r)?why(r)+extra:'<small>'+esc(n.basis)+'</small>');
+  }catch{items[i].innerHTML='Review the official source.'+why(r)}
+ });
 }
 async function picoExport(){
  const current=pico;
  if(!current.hits?.length&&!current.miss?.length){toast('Nothing to export');return}
- const rows=[['Review','Match level','Match reason','Claude reason','Appraisal ID','Agency','Medicine','Active substance','Indication','Comparator','Outcome','Screening basis','Source','PICO question','Intervention query','Comparator query','Outcome query','Record type','Record date','Date basis']];
+ // Every tier is exported, excluded records included: the review list hides those, the
+ // workbook keeps them with their reasons. Clinical endpoints, trial arms and the agency
+ // verdict stay in separate columns; outcomes are reported, never used to exclude.
+ const rows=[['Decision (yours)','Match tier','Tier reason','Criteria checked','Review flags','Restrictions in the record','Matched unit','Claude',
+  'Appraisal ID','Agency','Medicine','Active substance','Assessed regimen','Intervention status','Indication',
+  'Agency comparator','Agency comparator role','Comparator status','Missing comparator reason','CEESP economic comparator','Trial control arm(s)',
+  'Clinical endpoints indexed','Outcome query status','Matching endpoints (page)','Agency verdict','Source',
+  'PICO question','Intervention query','Comparator query','Outcome query','Record type','Record date','Date basis']];
  toast('Preparing the screening workbook…');
  // read in part order (each part file loads once), written in screening order
- const notes=new Map();
+ const notes=new Map(),evs=new Map();
  for(const r of [...current.hits].sort((a,b)=>a.part-b.part)){
   if(pico!==current)return;
   notes.set(r.id,await reviewNote(r).catch(()=>({brief:'Check original',comp:'',basis:'Source review required'})));
+  if(current.match)evs.set(r.id,await screening.evidence(r));
  }
  for(const r of current.hits){
-  const n=notes.get(r.id),m=current.match?.get(r.id);
-  rows.push([current.decisions[r.id]||'Review',m?.label||'',m?.why||'',m?.claude||'',r.ref,r.agency,r.brand,r.inn,n.brief,n.comp,r.outcome,m?[m.why,n.outcome].filter(Boolean).join(' · '):n.basis,r.url,current.p,current.i,current.c,current.o,recordType(r),r.day,r.dateBasis||'Decision']);
+  const n=notes.get(r.id),m=current.match?.get(r.id),ev=evs.get(r.id),o=ev?screening.outcomeStatus(ev,current.o):null,c=m?.cmp||{};
+  rows.push([current.decisions[r.id]||'Review',m?.label||'',m?.why||'',m?.criteria||'',(m?.flags||[]).join(' | '),(m?.restrictions||[]).join(' | '),m?.unit||'',m?.claude||'',
+   r.ref,r.agency,r.brand,r.inn,m?.regimen||'',m?.inter||'',n.brief,
+   c.text||'',c.role||'',m?.cmpStatus||'',c.text?'':(c.reason||''),c.economic?.text||'',ev?ev.trial.map(t=>t.comparator+(t.study?' ('+t.study+')':'')+(t.page!=null?' p. '+t.page:'')).join(' | '):'',
+   ev?(ev.status==='indexed'?ev.endpoints.length+' rows':'Not indexed'):'',o?o.status+(o.note?': '+o.note:''):'',o?.matches?.length?o.matches.slice(0,6).map(screening.endpointLine).join(' | '):'',
+   r.outcome,r.url,current.p,current.i,current.c,current.o,recordType(r),r.day,r.dateBasis||'Decision']);
  }
- for(const name of current.miss)rows.push(['Unmatched','','','','','',name,'','','','','No matching record under current criteria','',current.p,current.i,current.c,current.o,'','','']);
- xlsx(rows,'Emanica_screening_'+(marketsDate||asof));toast('Screening workbook exported');
+ for(const name of current.miss)rows.push(['Unmatched','','No matching record under current criteria','','','','','','','',name,'','','','','','','','','','','','','','','',current.p,current.i,current.c,current.o,'','','']);
+ const read=current.read,ai=read?.ai||{};
+ const about=[['Item','Value'],
+  ['PICO question',current.p],['Intervention query',current.i],['Comparator query',current.c],['Outcome query',current.o],
+  ...(read?[['Read as',read.chips.map(([k,v])=>k+': '+v).join(' · ')],['Intervention regimens',(read.regimens||[]).join(' or ')||'None named'],
+   ['Result',read.banner],['Tier counts',(read.count||[]).map((v,i)=>picoSearch.LEVELS[i]+': '+v).join(' · ')],
+   ['Claude',ai.status==='on'?'On'+(ai.model?' ('+ai.model+')':'')+'; '+(ai.calls||0)+' calls; '+(ai.input_tokens||0)+' input and '+(ai.output_tokens||0)+' output tokens'+(ai.cached?'; '+ai.cached+' answered from cache':'')+(ai.errors?.length?'; errors: '+ai.errors.join('; '):''):'Off: '+(ai.why||'not used')],
+   ['Meaning search',read.meaning?'On':'Off'],['Screening time',(read.ms||0)+' ms in the browser'],['Screened at',read.when||''],['Notes',read.notes.join(' ')]]:[]),
+  ['Engine',screening.VERSION],['Exported',new Date().toISOString()],
+  ['Tier: Exact match','Every criterion the question names is confirmed in one eligibility unit of the record (a G-BA patient subgroup, or one indication of a record that lists several).'],
+  ['Tier: Direct candidate','The same medicine, with a criterion not stated or different. Check the reasons.'],
+  ['Tier: Contextual','Another medicine for this population: a relevant alternative or comparator precedent.'],
+  ['Tier: Unresolved','Too little indexed text to tell (often renewals or listings without an indication). Claude may check up to 10 a search when it is set up.'],
+  ['Tier: Excluded','The record contradicts the question (for example HER2-positive when HER2-negative was asked, LVEF above the range, early when advanced disease was asked). Hidden in the review list, kept here.'],
+  ['Criteria symbols','✓ confirmed · ✗ contradicted · ≠ differs (narrower population or a candidate equivalent) · ? not stated · · assumed (adults when the record does not say)'],
+  ['Comparators','Agency comparator: G-BA appropriate comparator therapy per subgroup, or a HAS comparator where indexed. CEESP economic comparator: the comparator of the economic evaluation. Trial control arm: from the endpoint tables. They are kept apart.'],
+  ['Outcomes','Available: an indexed endpoint matches the outcome query. Not found: endpoint tables are indexed, none matches. Not indexed: no endpoint tables for this record. An appraisal is never excluded for a missing outcome.'],
+  ['Agency verdict','The agency’s own conclusion (column “Agency verdict”), kept apart from clinical endpoints.'],
+  ['Benchmarking','Mark each record Include or Exclude in “Decision (yours)” after checking it, list any eligible record the screening missed on the “Missed records” sheet, then score a folder of these workbooks with emanica/tools/score_pico_benchmark.py.']];
+ const missed=[['Appraisal ID the screening should have found','Why it is eligible (your note)'],['','']];
+ xlsx([{name:'Screening',rows},{name:'About this screening',rows:about},{name:'Missed records',rows:missed}],'Emanica_screening_'+(marketsDate||asof));toast('Screening workbook exported');
 }
 // The meaning-search check (#meaning-check): paraphrased questions, without and with
 // meaning search, against what their usual wording finds. Nothing here is saved.

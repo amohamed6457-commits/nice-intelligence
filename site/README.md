@@ -28,11 +28,11 @@ The numbers are at the top of `emanica/web/quota.js` (`FEATURES` and `HOURS`). T
 
 ## Claude in PICO screening (optional)
 
-PICO screening works without this: the Explorer reads the question, expands it into German and French, ranks and explains the results on its own. With a key, Claude also reads each question and checks the top 30 results, adding a one-line reason to each (`functions/api/pico.js`). Claude can lower a record's match level but never raise it, and if Claude is unavailable or over its limit, the Explorer's own result stands.
+PICO screening works without this: the Explorer reads the question, expands it into German and French, checks each record's eligibility and gives every tier on its own. With a key, Claude is asked only for what the rules cannot settle (`functions/api/pico.js`): it reads a question whose condition the rules cannot place, and it checks **unresolved** records only, at most 10 a search. It answers from the record text it is given, quoting that text; a quote not found in the text is dropped and the record stays unresolved, and Claude never rates a record Exact. The review list and the export say whether Claude is set up, what it did, any error, and the calls and tokens it used. If Claude is not set up, unavailable or over its limit, the rules' tiers stand and unresolved records stay unresolved.
 
 To switch it on: in the Pages project, **Settings > Variables and secrets > Add**, type **Secret**, name `ANTHROPIC_API_KEY`, value a new key from the Anthropic Console (not one that has been shared before). Redeploy. To switch it off, delete the secret and redeploy.
 
-Optional variables: `PICO_MODEL` (default `claude-haiku-5-5`), `PICO_AI_PER_DAY` (Claude calls a day for the whole site, default 400) and `PICO_AI_PER_IP` (a day from one address, default 40). A search makes two calls, of about 1,000 and 6,000 input tokens. Answers are cached for 30 days in the `VISITORS` namespace (keys `pico:`), with the daily counts (keys `ai:`), so a repeated question costs nothing. Only G-BA and HAS text from the public site is sent.
+Optional variables: `PICO_MODEL` (default `claude-haiku-5-5`), `PICO_AI_PER_DAY` (Claude calls a day for the whole site, default 400) and `PICO_AI_PER_IP` (a day from one address, default 40). Most searches make no Claude call; a search with unresolved records makes one, of a few thousand input tokens. Answers are cached for 30 days in the `VISITORS` namespace (keys `pico:`, with the prompt version, so a changed prompt is asked afresh), with the daily counts (keys `ai:`); a repeated question costs nothing. Only G-BA and HAS text from the public site is sent; pilot records never are.
 
 ## Pilot access: Spain, Italy, the Netherlands and Belgium
 

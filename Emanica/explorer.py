@@ -365,13 +365,14 @@ def pico_index(db):
         return tidy(val)[:cap],tidy(translate(val) or '')[:cap]
     groups={}
     for g in records(db,'GBA_Subgroups'):
-        pop=pair(g.get('patient_subgroup'),320);cmp=pair(g.get('comparator_therapy') or g.get('benefit_comparator'),220)
+        # long enough for a subgroup's prior-treatment and monotherapy clauses (PICO eligibility)
+        pop=pair(g.get('patient_subgroup'),700);cmp=pair(g.get('comparator_therapy') or g.get('benefit_comparator'),400)
         if pop[0] or cmp[0]:groups.setdefault(tidy(g.get('appraisal_id')),[]).append([tidy(g.get('subgroup_id'))[:16],*pop,*cmp])
     out={};ids=Counter()
     for sheet in ('G-BA_Recent','HAS_Recent'):
         for r in records(db,sheet):
             a=r['appraisal_id'];ids[a]+=1
-            entry=[*pair(r.get('comparator_therapy') or r.get('comparator'),320),groups.get(tidy(a),[])[:12]]
+            entry=[*pair(r.get('comparator_therapy') or r.get('comparator'),500),groups.get(tidy(a),[])[:12]]
             if entry[0] or entry[2]:out[a if ids[a]==1 else a+'~'+str(ids[a])]=entry
     return out
 def dataset(db,name):

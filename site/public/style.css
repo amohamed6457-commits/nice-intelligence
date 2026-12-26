@@ -265,6 +265,7 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 .picoread .chip b{font-weight:620;color:var(--teal)}.picoread small{display:block;margin-top:10px;color:var(--muted)}
 .reviewitem .level{display:inline-block;margin-bottom:6px;padding:3px 7px;font-size:.74rem}
 .reviewitem small.why{color:#35506a}.reviewitem small.claude{color:#6a4fa3}
+.reviewitem small.flags{display:flex;flex-wrap:wrap;gap:4px}.reviewitem small.flags .tag{font-size:.72rem;padding:2px 6px;margin:0}
 @media (max-width:760px){.picofields{grid-template-columns:1fr}}
 .review .costbar .actions{flex-wrap:wrap}
 @media (max-width:760px){.review .costbar .actions{width:100%}.review .costbar .actions select{flex:1 1 140px;min-width:0}}

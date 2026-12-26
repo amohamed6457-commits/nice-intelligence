@@ -25,7 +25,7 @@ const picoSearch=(()=>{
  // ── Lexicon: everything here is matched on normalised text (lower case, no accents) ──
  const FIRST=['first line','1l','1st line','frontline','front line','previously untreated','not previously treated','treatment naive','therapy naive','untreated','no prior','erstlinie','nicht vorbehandelt','unbehandelt','therapienaiv','premiere ligne','1re ligne','1ere ligne','non pretraite','non traite','jamais traite','naive','naif','naifs'];
  const NEGATED=['not previously treated','nicht vorbehandelt','non pretraite','non pretraites','non traite','non traites','previously untreated','bisher unbehandelt'];
- const LATER=['second line','2l','2nd line','third line','3l','later line','subsequent line','previously treated','pretreated','pre treated','after failure','failure of','after progression','progressed','progression on','progression after','disease progression','after prior','prior therapy','prior treatment','at least one prior','refractory','relapsed','inadequate response','inadequately controlled','not adequately controlled','intolerant','zweitlinie','vorbehandelt','nach versagen','versagen','nach progress','nach vorheriger','nach mindestens','rezidiviert','refraktar','unzureichend','nicht ausreichend','deuxieme ligne','2e ligne','2eme ligne','troisieme ligne','pretraite','apres echec','echec','apres progression','apres au moins','en rechute','refractaire','reponse insuffisante','insuffisamment controle'];
+ const LATER=['second line','2l','2nd line','third line','3l','later line','subsequent line','previously treated','pretreated','pre treated','pretreatment','pre treatment','vorbehandlung','prealablement traite','after failure','failure of','after progression','progressed','progression on','progression after','disease progression','after prior','prior therapy','prior treatment','at least one prior','refractory','relapsed','inadequate response','inadequately controlled','not adequately controlled','intolerant','zweitlinie','vorbehandelt','nach versagen','versagen','nach progress','nach vorheriger','nach mindestens','rezidiviert','refraktar','unzureichend','nicht ausreichend','deuxieme ligne','2e ligne','2eme ligne','troisieme ligne','pretraite','apres echec','echec','apres progression','apres au moins','en rechute','refractaire','reponse insuffisante','insuffisamment controle'];
  const firstTests=FIRST.map(w=>compile(norm(w))),laterTests=LATER.map(w=>compile(norm(w)));
  const isFirst=t=>firstTests.some(f=>f(t));
  const isLater=t=>{for(const n of NEGATED)t=t.split(' '+n+' ').join(' erstlinie ');return laterTests.some(f=>f(t))};
@@ -39,7 +39,7 @@ const picoSearch=(()=>{
  const lex=(kind,rows)=>rows.map(([id,label,words])=>concept(kind,id,label,words));
  // 'ohne sensitivierende EGFR-Mutation', 'without EGFR or ALK', 'EGFR wild-type': a biomarker
  // counts only where it is not ruled out within the few words before or after it.
- const NEG_BEFORE=/ (?:ohne|without|no|not|non|sans|keine?n?|kein|absence|ausgenommen|except|excluding|ausser|hors|negative for|negativ fur|wild type) /;
+ const NEG_BEFORE=/ (?:ohne|without|no|not|non|sans|pas|nicht|keine?n?|kein|absence|ausgenommen|except|excluding|ausser|hors|negative for|negativ fur|wild type) /;
  const NEG_AFTER=/^ ?(?:\S+ ){0,2}(?:wild|wt|negativ|negati|neg|nicht nachgewiesen|not detected|absent)/;
  function affirmed(words,polar){
   const ws=words.map(w=>norm(w)).filter(Boolean);
@@ -56,12 +56,20 @@ const picoSearch=(()=>{
    return false;
   };
  }
+ function denied(words){
+  const ws=words.map(w=>norm(w)).filter(Boolean),yes=affirmed(words,false);
+  return t=>{
+   if(yes(t))return false;
+   for(const w of ws){let at=t.indexOf(' '+w);while(at>=0){const end=at+1+w.length;if((w.length>4||t[end]===' ')&&(NEG_BEFORE.test(t.slice(Math.max(0,at-48),at+1))||NEG_AFTER.test(t.slice(end,end+28))))return true;at=t.indexOf(' '+w,at+1)}}
+   return false;
+  };
+ }
  // Specific before general: 'HER2-positive' is read before 'HER2', 'KRAS G12C' before 'KRAS'.
  const BIOMARKERS=lex('biomarker',[
   ['HER2+','HER2-positive',['her2 positive','her2 positiv','her2 positif','her2+','her2 overexpress','her2 uberexprim','surexpression her2','her2 amplif']],
   ['HER2-','HER2-negative or HER2-low',['her2 negative','her2 negativ','her2 negatif','her2 low','her2 niedrig','her2 faible','her2 ultralow']],
   ['HER2','HER2',['her2','erbb2']],
-  ['HR+','hormone receptor-positive',['hormone receptor positive','hormonrezeptor positiv','hormonrezeptorpositiv','hr positive','hr+','recepteurs hormonaux positifs','rh+','estrogen receptor positive','oestrogen receptor positive','er+','ostrogenrezeptor positiv']],
+  ['HR+','hormone receptor-positive',['hormone receptor positive','hormonrezeptor positiv','hormonrezeptorpositiv','hr positive','hr+','recepteurs hormonaux positifs','rh+','rh positive','estrogen receptor positive','oestrogen receptor positive','er+','er positive','re positive','ro positive','ostrogenrezeptor positiv','recepteurs aux oestrogenes positifs']],
   ['TN','triple-negative',['triple negative','triple negativ','triple negatif','tnbc']],
   ['KRASG12C','KRAS G12C',['kras g12c','g12c']],
   ['KRAS','KRAS',['kras']],
@@ -79,11 +87,12 @@ const picoSearch=(()=>{
   ['FLT3','FLT3',['flt3']],['IDH1','IDH1',['idh1']],['IDH2','IDH2',['idh2']],['NTRK','NTRK fusion',['ntrk']],
   ['METEX14','MET exon 14',['met exon 14','metex14','exon 14 skipping']],
   ['RET','RET',['ret fusion','ret positive','ret positiv','ret mutated','ret mutiert','ret mutation','ret alteration','fusion du gene ret']],
-  ['PIK3CA','PIK3CA',['pik3ca']],['ESR1','ESR1',['esr1']],['FGFR','FGFR',['fgfr']],['BCMA','BCMA',['bcma']],
+  ['PIK3CA','PIK3CA',['pik3ca']],['ESR1','ESR1',['esr1']],
+  ['F508DEL','CFTR F508del',['f508del','f508 del','delta f508','df508']],['GATING','CFTR gating mutation',['gating mutation','gating mutations','gating mutationen','mutation de gating','mutations de gating','g551d']],['FGFR','FGFR',['fgfr']],['BCMA','BCMA',['bcma']],
   ['CLDN18','Claudin 18.2',['cldn18','claudin 18','claudine 18']],['CD19','CD19',['cd19']],['CD20','CD20',['cd20']],['CD30','CD30',['cd30']],['CD38','CD38',['cd38']],
   ['PH+','Philadelphia chromosome or BCR-ABL',['philadelphia','ph+','bcr abl']],
   ['TP53','del(17p) or TP53',['17p','tp53']]
- ]).map(c=>({...c,test:affirmed(c.words,['HER2-','TN','HR+','HER2+'].includes(c.id))}));
+ ]).map(c=>({...c,test:affirmed(c.words,['HER2-','TN','HR+','HER2+'].includes(c.id)),denied:denied(c.words)}));
  const STAGES=lex('stage',[
   ['MET','metastatic',['metastas','metastatic','metastatique']],
   ['LA','locally advanced',['locally advanced','lokal fortgeschritten','localement avance']],
@@ -117,6 +126,9 @@ const picoSearch=(()=>{
   ['SGLT2','SGLT2 inhibitor',['sglt2','sglt 2','*gliflozin']],
   ['GLP1','GLP-1 receptor agonist',['glp 1','glp1','*glutid']],
   ['TNF','TNF inhibitor',['tnf','anti tnf','adalimumab','etanercept','infliximab','certolizumab','golimumab']],
+  ['JAK','JAK inhibitor',['jak inhibitor','anti jak','jak hemmer','januskinase','inhibiteur de jak','inhibiteurs de jak','tofacitinib','baricitinib','upadacitinib','filgotinib']],
+  ['CDK46','CDK4/6 inhibitor',['cdk4 6','cdk 4 6','palbociclib','ribociclib','abemaciclib']],
+  ['CSDMARD','conventional DMARD',['csdmard','conventional dmard','conventional synthetic dmard','klassische dmard','klassischen dmard','dmard conventionnel','leflunomid','sulfasalazin','hydroxychloroquin']],
   ['MTX','methotrexate',['methotrexat']],
   ['STEROID','corticosteroids',['corticosteroid','kortikosteroid','corticoide','glucocorticoid','glukokortikoid','prednison','prednisolon','dexamethason']],
   ['STATIN','statins',['statin','*vastatin']],
@@ -136,7 +148,7 @@ const picoSearch=(()=>{
  const SHORT={'Non-small cell lung cancer':'NSCLC','Small cell lung cancer':'SCLC','Triple-negative breast cancer':'TNBC','Chronic lymphocytic leukaemia':'CLL',
   'Acute myeloid leukaemia':'AML','Chronic myeloid leukaemia':'CML','Acute lymphoblastic leukaemia':'ALL','Diffuse large B-cell lymphoma':'DLBCL'};
  const MARKER=/ (?:vs|versus|compared (?:with|to)|against|comparator|comparators|gegenuber|im vergleich (?:zu|mit)|vergleichstherapie|zvt|contre|par rapport (?:a|au|aux)|comparateur|comparateurs) /;
- const PRIOR=/ (?:after|following|post|failing|failure of|progression on|progressed on|controlled on|nach|apres|echec (?:de|du|des)) /g;
+ const PRIOR=/ (?:after|following|post|failing|failure of|progression on|progressed on|controlled on|inadequate response to|inadequately controlled on|intolerant to|intolerant of|intolerance to|refractory to|resistant to|previously treated with|pretreated with|exposed to|despite|nach|versagen|unzureichend|apres|echec (?:de|du|des)|reponse inadequate a) /g;
  const STOP=new Set(('a an and or the of in on with for to by at from as is are be was were who which that this these those than not no without into over under per '+
   'patient patients people adult adults treatment treated therapy therapies disease diseases line lines plus combination drug drugs medicine medicines appraisal appraisals precedent precedents '+
   'der die das und oder mit von zu im in den dem des ein eine einer eines bei fur auf als nach nicht ist sind wird werden patienten patientinnen behandlung therapie '+
@@ -163,11 +175,13 @@ const picoSearch=(()=>{
    const docs=[],drugs=new Set();
    for(const r of all){
     const p=px[r.id],g=p?p[2]:[];
-    const ind=pad(norm([r.summary,en?.[r.id]||summariesReady[r.id]||'',r.brief?.[0],r.terms,r.topic].join(' ')));
-    const sub=pad(norm(g.map(x=>x[1]+' '+x[2]).join(' ')));
-    const cmp=pad(norm(p?[p[0],p[1],...g.map(x=>x[3]+' '+x[4])].join(' '):''));
+    const pn=t=>pad(norm(screening.prenorm(t)));
+    const english=en?.[r.id]||summariesReady[r.id]||'';
+    const ind=pn([r.summary,english,r.brief?.[0],r.terms,r.topic].join(' '));
+    const sub=pn(g.map(x=>x[1]+' '+x[2]).join(' '));
+    const cmp=pn(p?[p[0],p[1],...g.map(x=>x[3]+' '+x[4])].join(' '):'');
     const toks=tokens((r.names+ind+sub+cmp).trim());
-    docs.push({r,ind,sub,cmp,nm:pad(r.names),toks,comparator:p?(p[1]||p[0]||g.map(x=>x[4]||x[3]).find(Boolean)||''):''});
+    docs.push({r,ind,sub,cmp,nm:pad(r.names),toks,px:p||null,en:english,comparator:p?(p[1]||p[0]||g.map(x=>x[4]||x[3]).find(Boolean)||''):''});
     for(const w of r.molecule.split(' '))if(w.length>=5&&!STOP.has(w)&&!GENERIC.has(w))drugs.add(w);
     if(r.product.length>=5&&!r.product.includes(' ')&&!GENERIC.has(r.product))drugs.add(r.product);
    }
@@ -188,7 +202,7 @@ const picoSearch=(()=>{
  // ── Step 1: read the question into slots ──────────────────────────────────────────
  function parse(question,fields={}){
   const q={question,indication:[],parent:[],biomarker:[],line:[],stage:[],population:[],intervention:[],comparator:[],prior:[],free:[],notes:[]};
-  let text=pad(norm(question));
+  let text=pad(norm(screening.prenorm(question)));
   const comp=pad(norm(fields.c||'')),inter=pad(norm(fields.i||''));
   // Medicines and classes after 'vs' are comparators; after 'after' or 'nach', prior treatment.
   let head=text,tail='';
@@ -196,6 +210,7 @@ const picoSearch=(()=>{
   if(m){head=text.slice(0,m.index)+' ';tail=' '+text.slice(m.index+m[0].length)}
   const priorSpans=[];for(const p of head.matchAll(PRIOR))priorSpans.push(p.index+p[0].length);
   const inPrior=pos=>priorSpans.some(s=>pos>=s-1&&pos-s<40);
+  let headNoPrior=head;for(const s of priorSpans)headNoPrior=headNoPrior.slice(0,s)+' '.repeat(Math.max(0,Math.min(40,headNoPrior.length-s)))+headNoPrior.slice(s+40);
   // Remove what a concept matched, as compile() matches it: words of four letters or fewer
   // whole, longer ones with whatever ends them ('child' takes 'children' too).
   const take=(t,re)=>{let out=t;for(const w of re){if(w.startsWith('re:')||w.startsWith('*'))continue;out=w.length<=4?out.split(' '+w+' ').join(' '):out.replace(new RegExp(' '+w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\S*','g'),' ')}return out};
@@ -261,6 +276,18 @@ const picoSearch=(()=>{
    for(const c of cls)if(!q.comparator.some(x=>x.id===c.id))q.comparator.push(c);
    if(!cls.length&&!q.comparator.some(x=>x.id===comp.trim()))q.comparator.push(medicine(comp.trim()));
   }
+  // the intervention as regimens of required and optional medicines (screening.js): the
+  // Intervention box first; medicines in the question's own words that it leaves out join it
+  const fromField=screening.regimens(fields.i||''),fromText=screening.regimens(headNoPrior);
+  let regs=fromField.length?fromField:fromText;
+  if(fromField.length&&fromText.length){
+   const keys=new Set(fromField.flatMap(g=>[...g.required,...g.optional].map(x=>x.key)));
+   const extra=fromText.flatMap(g=>g.required).filter(x=>!keys.has(x.key));
+   if(extra.length)regs=fromField.map(g=>{const req=[...g.required,...extra];return {...g,required:req,label:req.map(x=>x.label).join(' + ')+(g.optional.length?' ± '+g.optional.map(x=>x.label).join(' ± '):'')}});
+  }
+  q.regimens=regs;
+  q.interClass=!regs.length&&fields.i?CLASSES.filter(c=>c.test(pad(norm(fields.i)))):[];
+  q.comparatorLabel=(fields.c||'').trim()||labelOf(q.comparator);
   // what is left: words that still narrow the search (a rare disease, a trial name)
   const left=rest.split(' ').filter(w=>w.length>=3&&!STOP.has(w)&&!/^(?:vs|versus|compared|against|after|following|nach|apres|gegenuber|contre|mutated|mutation|mutations|mutiert|positive|negative|chemo|based|basiert|containing|haltig|inhibitor|inhibitors|naive|untreated|stage|setting)$/.test(w));
   q.free.push(...left);
@@ -270,7 +297,7 @@ const picoSearch=(()=>{
    q.indication.push(concept('indication','words',left.join(' '),left,t=>{let n=0;for(const w of ws)if(t.includes(' '+w))n++;return n>=need}));
    q.notes.push('“'+left.join(' ')+'” is not in the condition vocabulary, so it is matched word by word.');
   }
-  return q;
+  return screening.prepareQuestion(q,question,fields);
  }
 
  // ── Step 2: two tracks, merged by reciprocal rank fusion ─────────────────────────
@@ -342,86 +369,87 @@ const picoSearch=(()=>{
   return {rrf,bm:new Map(bm),concept:cscore,qt,near};
  }
 
- // ── Step 3: match levels, relaxing the question until something is found ─────────
- const LEVELS=['Exact PICO match','Partial match — comparator/line differed','Broader disease precedent'];
+ // ── Step 3: tiers, from each record's best eligibility unit (screening.js) ─────────
+ // Exact: every criterion confirmed. Direct: the same medicine, a criterion unknown or
+ // different. Contextual: another medicine for this population. Unresolved: too little
+ // text to tell. Excluded: the record contradicts the question; hidden by default and
+ // kept in the export.
+ const LEVELS=screening.TIERS;
+ const HER2POS=/ her2 (?:positiv|positif|overexpress|uberexprim|amplif)| surexpression her2 /,HER2NEG=/ her2 (?:negativ|negatif|low|niedrig|faible|ultralow)/;
+ const HRPOS=/ (?:hormone receptor positive|hormonrezeptor positiv|hormonrezeptorpositiv|hr positive|hr\+|rh positive|rh\+|er positive|er\+|recepteurs hormonaux positifs|estrogen receptor positive|oestrogen receptor positive)/;
+ const HRNEG=/ (?:hormone receptor negative|hormonrezeptor negativ|hr negative|rh negative|er negative|recepteurs hormonaux negatifs|estrogen receptor negative|oestrogen receptor negative)/,TNX=/ (?:triple negativ|triple negatif|tnbc)/;
+ function opposite(b,t){
+  if(b.id==='HER2-')return HER2POS.test(t)&&!HER2NEG.test(t)?'covers HER2-positive disease':'';
+  if(b.id==='HER2+')return (HER2NEG.test(t)||TNX.test(t))&&!HER2POS.test(t)?'covers HER2-negative disease':'';
+  if(b.id==='HR+')return (TNX.test(t)||HRNEG.test(t))&&!HRPOS.test(t)?'covers hormone receptor-negative disease':'';
+  if(b.id==='TN')return (HER2POS.test(t)||HRPOS.test(t))&&!TNX.test(t)?'covers receptor-positive disease':'';
+  return b.denied&&b.denied(t)?'states '+b.label+' negative or wild type':'';
+ }
+ function contextFor(q,anyInd){
+  const broader=q.indication.length>0&&!anyInd&&q.parent.length>0;
+  const disease=broader?q.parent:q.indication.length?q.indication:q.parent;
+  const related=new Set();
+  for(const c of disease){related.add(c.id);if(PARENT[c.id])related.add(PARENT[c.id]);for(const [k,v] of Object.entries(PARENT))if(v===c.id)related.add(k)}
+  return {disease,diseaseLabel:labelOf(disease),broader,related:[...related],conditions:index.conditions,isFirst,isLater,opposite};
+ }
  function levels(q,docs,ranked){
-  const out=[];let relaxed=[];
-  let needInter=q.intervention.length>0;
+  const out=[],relaxed=[];
   // A condition outside the vocabulary is matched word by word; records close to the
-  // question in meaning may come in beside those, but only ever as broader precedents.
+  // question in meaning may come in beside those, but only ever as unresolved.
   const unknown=q.indication.length>0&&q.indication.every(c=>c.id==='words');
-  const scan=()=>{
-   out.length=0;
-   for(const [i,score] of ranked.rrf){
-    const d=docs[i],s=slots(q,d);
-    let onTopic=q.indication.length?(s.ind||(!anyInd&&s.parent)):true;
-    if(!onTopic&&unknown&&ranked.near?.has(i)){onTopic=true;s.meaning=true}
-    if(!onTopic)continue;
-    const interOk=!needInter||s.inter;
-    const bioOk=s.bio!==false;
-    let level=null;
-    if(q.indication.length||q.parent.length){
-     if(s.meaning)level=2;
-     else if(s.ind&&bioOk&&interOk&&s.line!==false&&s.cmp!==false)level=0;
-     else if(s.ind&&bioOk&&interOk)level=1;
-     else level=2;
-    }else{
-     const asked=[s.bio,s.line,s.cmp,s.inter].filter(x=>x!==null);
-     if(!asked.length&&!ranked.bm.has(i))continue;
-     if(asked.length&&!asked.some(Boolean)&&!(ranked.bm.get(i)>0))continue;
-     level=asked.length&&asked.every(Boolean)?0:asked.some(Boolean)&&interOk?1:2;
-    }
-    out.push({r:d.r,d,s,level,score});
-   }
-  };
   const anyInd=q.indication.length?docs.some(d=>q.indication.some(c=>c.test(d.ind)||c.test(d.sub))):false;
   if(q.indication.length&&!anyInd&&q.parent.length)relaxed.push('No '+q.indication.map(c=>c.label).join(' or ')+' records — matched on '+q.parent.map(c=>c.label.toLowerCase()).join(' or ')+' instead.');
-  scan();
-  if(needInter&&!out.some(x=>x.s.inter)){
-   needInter=false;scan();
-   relaxed.push('No appraisal of '+q.intervention.map(c=>c.label).join(' or ')+' — matched on the rest of the question.');
+  const ctx=contextFor(q,anyInd);
+  const noDisease=!q.indication.length&&!q.parent.length;
+  for(const [i,score] of ranked.rrf){
+   const d=docs[i],s=slots(q,d);
+   let onTopic=q.indication.length?(s.ind||(!anyInd&&s.parent)):true,meaning=false;
+   if(!onTopic&&unknown&&ranked.near?.has(i)){onTopic=true;meaning=true}
+   if(!onTopic)continue;
+   if(noDisease){
+    const asked=[s.bio,s.line,s.cmp,s.inter].filter(x=>x!==null);
+    if(!asked.length&&!ranked.bm.has(i))continue;
+    if(asked.length&&!asked.some(Boolean)&&!(ranked.bm.get(i)>0))continue;
+   }
+   const a=screening.assess(q,d,ctx);
+   let level=a?a.tier:3;
+   if(level===9)continue;
+   if(meaning)level=3;
+   out.push({r:d.r,d,s,a,level,score,meaning});
   }
-  const close=out.filter(x=>x.s.meaning).length;
-  if(close)relaxed.push(close+(close===1?' record':' records')+' close in meaning to “'+labelOf(q.indication)+'” '+(close===1?'is':'are')+' shown as broader precedents: '+(close===1?'its':'their')+' wording differs, so check each indication.');
+  const asked=q.regimens.length?q.regimens.map(g=>g.label).join(' or '):q.intervention.filter(c=>c.kind==='medicine').map(c=>c.label).join(' or ');
+  if(asked&&!out.some(x=>x.a?.j?.inter?.status==='same'))relaxed.push('No appraisal of '+asked+' matched here — other medicines for this population are shown as contextual precedents.');
+  const close=out.filter(x=>x.meaning).length;
+  if(close)relaxed.push(close+(close===1?' record':' records')+' close in meaning to “'+labelOf(q.indication)+'” '+(close===1?'is':'are')+' shown as unresolved: '+(close===1?'its':'their')+' wording differs, so check each indication.');
   out.sort((a,b)=>a.level-b.level||b.score-a.score);
   return {rows:out,relaxed};
  }
 
- // ── Step 4: a one-line reason from the slots ─────────────────────────────────────
+ // ── Step 4: reasons from the criteria ──────────────────────────────────────────
  const cut=(t,n)=>{t=String(t||'').replace(/(^|\s)[•▪◦·–-]\s+/g,'$1').replace(/\s+/g,' ').trim();if(t.length<=n)return t;const s=t.slice(0,n);return s.slice(0,Math.max(s.lastIndexOf(' '),n-12)).replace(/[,;:(]$/,'')+'…'};
  const labelOf=list=>list.map(c=>c.label).join(' or ');
- function reason(q,x){
-  const {s,d}=x,got=[],miss=[];
-  if(s.ind)got.push(labelOf(q.indication.filter(c=>c.test(d.ind)||c.test(d.sub))));
-  else if(s.parent)got.push(labelOf(q.parent)+' (broader)');
-  if(s.bio)got.push(q.biomarker.map(c=>c.label).join(' + '));
-  if(s.line)got.push(labelOf(q.line.filter(l=>l.test(lineText(d))))||'after '+labelOf(q.prior));
-  if(s.prior&&q.line.some(l=>l.test(lineText(d))))got.push('after '+labelOf(q.prior));
-  if(s.inter)got.push(labelOf(q.intervention));
-  got.push(...s.stage.map(c=>c.label),...s.pop.map(c=>c.label));
-  if(s.cmp)got.push('comparator '+labelOf(q.comparator));
-  if(s.bio===false)miss.push('no '+q.biomarker.map(c=>c.label).join(' or ')+' in the wording');
-  if(s.line===false){
-   const t=lineText(d),other=Object.values(LINES).filter(l=>!q.line.includes(l)&&l.test(t));
-   miss.push(other.length?'covers '+other.map(l=>l.label).join(' and ')+' instead':'line of therapy not stated');
-  }
-  if(s.inter===false)miss.push('a different medicine');
-  if(s.cmp===false)miss.push(s.known?'comparator was '+cut(d.comparator,80)+' rather than '+labelOf(q.comparator):'comparator not recorded');
-  if(s.meaning)return 'Close in meaning to the question'+(got.length?', and matches '+got.filter(Boolean).join(' + '):'')+'; the wording differs, so check the indication';
-  return (got.length?'Matches '+got.filter(Boolean).join(' + '):'Matches words of the question')+(miss.length?'; '+miss.join('; '):'');
- }
+ function reason(q,x){return screening.why(q,x.a,x.meaning)}
 
- // ── Claude (optional, public site only): reading the question and reranking ──────
+ // ── Claude (optional, public site only) ─────────────────────────────────────────
+ // The rules always decide first. Claude reads a question only when the rules cannot
+ // place its condition, and adjudicates only unresolved candidates, at most AI_CAP a
+ // search, from the record text given; it never raises a record to Exact. Its
+ // set-up, errors, calls and tokens are reported with the results and in the export.
+ const AI_CAP=10;
  let ai=null;
- const aiOn=()=>{
-  if(!STATIC)return Promise.resolve(false);
-  if(!ai)ai=fetch('/api/pico',{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():{}).then(j=>!!j.ai).catch(()=>false);
+ const aiStatus=()=>{
+  if(!STATIC)return Promise.resolve({ai:false,why:'Claude is only available on the public site'});
+  if(!ai)ai=fetch('/api/pico',{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():{ai:false,why:'the site did not answer ('+r.status+')'})
+   .then(j=>({...j,ai:!!j.ai,why:j.ai?'':j.why||'not set up on this site (no ANTHROPIC_API_KEY secret)'}))
+   .catch(e=>({ai:false,why:'the site could not be reached ('+e.message+')'}));
   return ai;
  };
+ const aiOn=()=>aiStatus().then(j=>j.ai);
  const post=(body,ms)=>{
   const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),ms);
   return fetch('/api/pico',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:ctl.signal})
-   .then(r=>r.ok?r.json():Promise.reject(Error(r.status===429?'the daily limit for Claude is reached':'Claude unavailable, '+r.status))).finally(()=>clearTimeout(t));
+   .then(r=>r.ok?r.json():r.json().catch(()=>({})).then(j=>Promise.reject(Error(r.status===429?'the daily limit for Claude is reached':j.error?j.error+' ('+r.status+')':'Claude unavailable ('+r.status+')'))))
+   .finally(()=>clearTimeout(t));
  };
  function addClaude(q,slots){
   const words=v=>(Array.isArray(v)?v:[]).filter(x=>typeof x==='string'&&x.trim()).slice(0,12);
@@ -445,6 +473,7 @@ const picoSearch=(()=>{
   if(q.line.includes(LINES['1L'])&&q.line.includes(LINES['2L'])&&!q.prior.length&&!words(slots.line_of_therapy).some(l=>isLater(pad(norm(l)))&&!isFirst(pad(norm(l)))))q.line=q.line.filter(l=>l.id!=='2L');
   if(!q.comparator.length)add('comparator',slots.comparator,'class');
   if(!q.intervention.length)add('intervention',slots.intervention,'medicine');
+  if(!q.regimens.length&&words(slots.intervention).length)q.regimens=screening.regimens(words(slots.intervention)[0]);
   q.claude=true;
   return q;
  }
@@ -518,32 +547,65 @@ const picoSearch=(()=>{
    return {data,vector,condition:c};
   }catch(e){return {off:'Meaning search did not answer ('+(e.name==='AbortError'?'timed out':e.message)+'), so this question was matched by keywords and concepts.'}}
  }
+ // The text Claude sees for one candidate: its own indication, the unit the rules
+ // judged, the agency comparator and the criteria the rules could not settle.
  function candidateText(x){
-  const r=x.r,en=summariesReady[r.id];
-  return [r.agency+' '+r.ref+' · '+r.brand+' ('+r.inn+') · '+(r.day||''),'Indication: '+cut(en||r.brief?.[0]||r.summary,420),x.d.comparator?'Comparator: '+cut(x.d.comparator,200):'',r.outcome?'Outcome: '+r.outcome:''].filter(Boolean).join('\n');
+  const r=x.r,en=summariesReady[r.id],a=x.a;
+  const open=a?.j?.crit?.filter(c=>c.status!=='match').map(c=>c.label+(c.note?' ('+c.note+')':'')).join('; ');
+  return [r.agency+' '+r.ref+' · '+r.brand+' ('+r.inn+') · '+(r.day||''),
+   'Indication: '+cut(en||r.brief?.[0]||r.summary,420),
+   a?.u&&a.u.kind==='subgroup'?'Patient subgroup '+(a.u.id||'')+': '+cut(a.u.raw,300):'',
+   x.d.comparator?'Agency comparator: '+cut(x.d.comparator,200):'',
+   (a?.restrictions||[]).length?'Restriction: '+cut(a.restrictions[0],220):'',
+   open?'Not settled by the rules: '+open:''].filter(Boolean).join('\n');
+ }
+ // Each row carries what the export and the review list show.
+ function annotate(q,x){
+  const a=x.a;
+  x.label=LEVELS[x.level];x.tier=x.label;
+  x.why=reason(q,x);
+  x.criteria=screening.criteriaLine(a);
+  x.unit=screening.unitLabel(a,x.r);
+  x.flags=[...(a?.flags||[])];
+  x.restrictions=a?.restrictions||[];
+  x.regimen=a?.assessed?.length?a.assessed.map(k=>k.charAt(0).toUpperCase()+k.slice(1)).join(' + ')+(a.partners?.length?' (partners named: '+a.partners.join(', ')+')':''):'';
+  x.interStatus=a?.j?.inter?({same:'Same regimen',regimen:'Same medicine, regimen differs',class:'Same class, other medicine',partner:'Asked medicine only as a partner',different:'Other medicine'})[a.j.inter.status]+(a.j.inter.note?': '+a.j.inter.note:''):'';
+  x.agencyComparator=screening.agencyComparator(a,x.d);
+  x.cmpStatus=a?.j?.cmp?({match:'Matches',mismatch:'Differs',differs:'Candidate, verify',unknown:'Not recorded'})[a.j.cmp.status]+(a.j.cmp.note?': '+a.j.cmp.note:''):'';
+  if(!x.agencyComparator.text)x.flags.push('Agency comparator missing: '+x.agencyComparator.reason);
+  if(a?.j?.crit?.some(c=>c.key.startsWith('restrict:')))x.flags.push('Narrower population than the question');
+  if(x.meaning)x.flags.push('Found by meaning only');
+  return x;
  }
 
  // ── The whole pipeline ──────────────────────────────────────────────────────────
  // opts.claude=false or opts.meaning=false leave that step out (the meaning check uses both).
  async function run(question,fields={},progress=()=>{},opts={}){
+  const t0=performance.now();
   await prepare();
   const id=key(question);
   if(/^(?:ct(?:ap|eval)?|d|has)\w*\d/.test(id)){
    const hits=index.docs.filter(d=>d.r.code===id||d.r.ref.split(/[&,/]/).some(a=>key(a)===id));
    if(hits.length){
-    const q={question,indication:[],parent:[],biomarker:[],line:[],stage:[],population:[],intervention:[],comparator:[],prior:[],free:[],notes:[]};
-    const rows=hits.map(d=>({r:d.r,d,s:{},level:0,score:1,label:'Appraisal ID',why:'Matches the appraisal ID'}));
-    return {q,rows,count:[rows.length,0,0],relaxed:[],banner:rows.length+(rows.length===1?' record':' records')+' with this appraisal ID.'};
+    const q=screening.prepareQuestion({question,indication:[],parent:[],biomarker:[],line:[],stage:[],population:[],intervention:[],comparator:[],prior:[],free:[],notes:[],regimens:[]},question,fields);
+    const rows=hits.map(d=>annotate(q,{r:d.r,d,s:{},a:null,level:0,score:1}));
+    for(const x of rows){x.label='Appraisal ID';x.why='Matches the appraisal ID'}
+    q.ai={status:'not used',calls:0};
+    return {q,rows,count:[rows.length,0,0,0,0],relaxed:[],banner:rows.length+(rows.length===1?' record':' records')+' with this appraisal ID.'};
    }
   }
   let q=parse(question,fields);
-  // the question's vector is fetched while Claude reads the question
+  q.ai={status:'off',calls:0,input_tokens:0,output_tokens:0,cached:0,errors:[]};
+  // the question's vector is fetched while the rules (and, when needed, Claude) read it
   const meant=opts.meaning===false?Promise.resolve(null):meaningFor([question,fields.i,fields.c].filter(Boolean).join(' '),q.indication.length&&q.indication.every(c=>c.id==='words')?labelOf(q.indication):'');
-  const ask=opts.claude!==false&&(question.trim().length>=8||fields.c||fields.i)&&await aiOn();
-  if(ask){
+  const info=opts.claude===false?{ai:false,why:'left out for this search'}:await aiStatus();
+  q.ai.status=info.ai?'on':'off';q.ai.why=info.why||'';q.ai.model=info.model||'';
+  const usage=j=>{if(j?.usage){q.ai.input_tokens+=j.usage.input_tokens||0;q.ai.output_tokens+=j.usage.output_tokens||0}if(j?.cached)q.ai.cached++};
+  const unplaced=!q.indication.length||q.indication.every(c=>c.id==='words');
+  if(info.ai&&unplaced&&(question.trim().length>=8||fields.c||fields.i)){
    progress('Claude is reading the question…');
-   try{const j=await post({mode:'parse',question:question.slice(0,600),fields:{i:fields.i||'',c:fields.c||'',o:fields.o||''}},15000);if(j.slots)q=addClaude(q,j.slots)}
-   catch(e){q.notes.push('Claude could not read the question ('+e.message+'); the rules read it instead.')}
+   try{const j=await post({mode:'parse',question:question.slice(0,600),fields:{i:fields.i||'',c:fields.c||'',o:fields.o||''}},15000);q.ai.calls++;usage(j);if(j.slots){q=addClaude(q,j.slots);screening.prepareQuestion(q,question,fields)}}
+   catch(e){q.ai.errors.push('parse: '+e.message);q.notes.push('Claude could not read the question ('+e.message+'); the rules read it instead.')}
   }
   const m=await meant;
   if(m?.off)q.notes.push(m.off);
@@ -553,49 +615,49 @@ const picoSearch=(()=>{
   }
   const ranked=rank(q,index.docs,m);
   const {rows,relaxed}=levels(q,index.docs,ranked);
-  for(const x of rows){x.why=reason(q,x);x.label=LEVELS[x.level]}
-  if(ask&&rows.some(x=>x.r.agency==='G-BA'||x.r.agency==='HAS')){
-   progress('Claude is checking the top 30…');
-   // Only G-BA and HAS text from the public site goes to Claude: records unlocked with
-   // pilot access keep their places in rule order.
-   const top=rows.filter(x=>x.r.agency==='G-BA'||x.r.agency==='HAS').slice(0,30);
+  for(const x of rows)annotate(q,x);
+  // Claude adjudicates unresolved G-BA and HAS candidates only (pilot records never leave
+  // the browser), at most AI_CAP a search; past the cap, they stay unresolved.
+  const open=rows.filter(x=>x.level===3&&(x.r.agency==='G-BA'||x.r.agency==='HAS'));
+  if(info.ai&&open.length){
+   const batch=open.slice(0,AI_CAP);
+   progress('Claude is checking '+batch.length+' unresolved '+(batch.length===1?'record':'records')+'…');
    try{
-    const j=await post({mode:'rerank',question:question.slice(0,600),candidates:top.map(x=>({id:x.r.id,text:candidateText(x)}))},25000);
-    const byId=new Map(top.map(x=>[x.r.id,x])),order=[];
-    for(const v of Array.isArray(j.ranked)?j.ranked:[]){
-     const x=byId.get(v.id);if(!x||order.includes(x))continue;
-     // Claude may lower a level but not raise it: the level shown is one the rules can
-     // account for. When Claude rates a record higher, its reason says so.
-     const lv={Exact:0,Partial:1,Broad:2}[v.tier];
-     const higher=lv!==undefined&&lv<x.level;
-     if(lv!==undefined&&lv>x.level){x.level=lv;x.label=LEVELS[lv]}
-     if(typeof v.reason==='string'&&v.reason.trim())x.claude=(higher?'rates it '+v.tier+'. ':'')+cut(v.reason,240);
-     order.push(x);
+    const j=await post({mode:'adjudicate',question:[question,fields.i&&'Intervention: '+fields.i,fields.c&&'Comparator: '+fields.c].filter(Boolean).join(' · ').slice(0,600),
+     candidates:batch.map(x=>({id:x.r.id,same:x.a?.j?.inter?.status==='same'||x.a?.j?.inter?.status==='regimen',text:candidateText(x)}))},25000);
+    q.ai.calls++;usage(j);
+    const byId=new Map(batch.map(x=>[x.r.id,x]));
+    for(const v of Array.isArray(j.judged)?j.judged:[]){
+     const x=byId.get(v.id);if(!x)continue;
+     const lv={Direct:1,Contextual:2,Unresolved:3,Excluded:4}[v.tier];
+     // the medicine decides between direct and contextual, as for the rules
+     const same=x.a?.j?.inter?.status==='same'||x.a?.j?.inter?.status==='regimen';
+     let level=lv===1&&!same&&q.regimens.length?2:lv===2&&same?1:lv;
+     if(level!==undefined){x.level=level;x.label=LEVELS[level];x.tier=x.label}
+     if(typeof v.reason==='string'&&v.reason.trim())x.claude=cut(v.reason,240)+(v.quote?' — “'+cut(v.quote,160)+'”':'');
     }
-    for(const x of top)if(!order.includes(x))order.push(x);
-    const seats=rows.map((x,i)=>top.includes(x)?i:-1).filter(i=>i>=0);
-    order.forEach((x,k)=>{rows[seats[k]]=x});
-    rows.sort((a,b)=>a.level-b.level);
-    q.reranked=order.filter(x=>x.claude).length;
-   }catch(e){q.notes.push('Claude could not rerank the results ('+e.message+'); they stay in rule order.')}
-  }
-  const count=[0,1,2].map(l=>rows.filter(x=>x.level===l).length);
-  return {q,rows,count,relaxed,banner:banner(q,count,relaxed)};
+    q.adjudicated=batch.filter(x=>x.claude).length;
+   }catch(e){q.ai.errors.push('adjudicate: '+e.message);q.notes.push('Claude could not check the unresolved records ('+e.message+'); they stay unresolved.')}
+   if(open.length>AI_CAP)q.notes.push((open.length-AI_CAP)+' more unresolved '+(open.length-AI_CAP===1?'record was':'records were')+' left unresolved: Claude checks at most '+AI_CAP+' a search.');
+   rows.sort((a,b)=>a.level-b.level||b.score-a.score);
+  }else if(!info.ai&&opts.claude!==false)q.notes.push('Claude: '+(q.ai.why||'off')+'. The rules decided every tier; unresolved records stay unresolved.');
+  const count=[0,1,2,3,4].map(l=>rows.filter(x=>x.level===l).length);
+  return {q,rows,count,relaxed,banner:banner(q,count,relaxed),ms:Math.round(performance.now()-t0)};
  }
  function describe(q){
-  return [labelOf(q.line.filter(l=>l.id!=='2L'||!q.prior.length)),q.biomarker.map(c=>c.label).join(' '),labelOf(q.indication),q.prior.length?'after '+labelOf(q.prior):'',q.comparator.length?'vs '+labelOf(q.comparator):''].filter(Boolean).join(' ').trim();
+  const ef=q.ef?.length?'LVEF '+q.ef.map(([a,b])=>a<=0?'≤ '+b+'%':b>=100?'≥ '+a+'%':a+'–'+b+'%').join(' or '):'';
+  const prior=q.priors?.length?'after '+q.priors.map(id=>screening.PRIORS.find(p=>p.id===id).label).join(' and '):q.prior.length?'after '+labelOf(q.prior):'';
+  return [q.regimens?.length?q.regimens.map(g=>g.label).join(' or ')+' ·':'',labelOf(q.line.filter(l=>l.id!=='2L'||!(q.prior.length||q.priors?.length))),q.biomarker.map(c=>c.label).join(' '),labelOf(q.indication),ef,prior,q.comparatorLabel?'vs '+q.comparatorLabel:''].filter(Boolean).join(' ').trim();
  }
  function banner(q,count,relaxed){
   const what=describe(q)||'question';
-  const broad=labelOf(q.indication)||'related';
-  const parts=[];
-  if(count[0])parts.push(count[0]+(count[0]===1?' exact PICO match':' exact PICO matches'));
-  if(count[1])parts.push(count[1]+' partial');
-  if(count[2])parts.push(count[2]+' broader '+broad+(count[2]===1?' precedent':' precedents'));
+  const names=[['exact match','exact matches'],['direct candidate','direct candidates'],['contextual precedent','contextual precedents'],['unresolved','unresolved']];
+  const parts=names.map((n,i)=>count[i]?count[i]+' '+n[count[i]===1?0:1]:'').filter(Boolean);
   let text;
-  if(!count[0]&&!count[1]&&!count[2])text='No precedents found for this '+what+'. Try fewer details, or another wording.';
-  else if(!count[0])text='No exact '+what+' match found — showing '+parts.join(' and ')+'.';
+  if(!parts.length)text='No precedents found for this '+what+'. Try fewer details, or another wording.';
+  else if(!count[0])text='No exact '+what+' match — '+parts.join(' · ')+'.';
   else text=parts.join(' · ')+'.';
+  if(count[4])text+=' '+count[4]+' excluded '+(count[4]===1?'record contradicts':'records contradict')+' the question (hidden; in the export).';
   return [text,...relaxed].join(' ');
  }
  // The question as read, for the chips above the results.
@@ -607,11 +669,16 @@ const picoSearch=(()=>{
   if(q.parent.length)show('Broader',q.parent);
   show('Biomarker',q.biomarker);
   show('Line',q.line);
-  show('Prior treatment',q.prior);
+  if(!q.priors?.length)show('Prior treatment',q.prior);
   show('Stage',q.stage);
   show('Population',q.population);
-  show('Intervention',q.intervention);
-  show('Comparator',q.comparator,lang);
+  if(q.regimens?.length)out.push(['Intervention',q.regimens.map(g=>g.label).join(' or '),q.regimens.some(g=>g.required.length>1)?'every medicine in a regimen is required; ± marks an optional one':''])
+  else show('Intervention',q.intervention);
+  if(q.ef?.length)out.push(['LVEF',q.ef.map(([a,b])=>a<=0?'≤ '+b+'%':b>=100?'≥ '+a+'%':a+'–'+b+'%').join(' or '),'']);
+  if(q.priors?.length)out.push(['Prior treatment',q.priors.map(id=>screening.PRIORS.find(p=>p.id===id).label).join(' · '),'']);
+  if(q.naive?.length)out.push(['No prior',q.naive.map(id=>screening.PRIORS.find(p=>p.id===id).label).join(' · '),'']);
+  if(q.comparatorLabel)out.push(['Comparator',q.comparatorLabel,lang(q.comparator)]);
+  if(q.outcomeText?.trim())out.push(['Outcome',cut(q.outcomeText.trim(),60),'reported as available, not found or not indexed; never used to exclude']);
   return out;
  }
  // ── Checking meaning search on the live site (open the Explorer at #meaning-check) ──
@@ -652,5 +719,5 @@ const picoSearch=(()=>{
   progress(out.length,CHECK.length);
   return out;
  }
- return {run,parse:(t,f)=>prepare().then(()=>parse(t,f)),prepare,reset,chips,LEVELS,aiOn,meaningOn,check};
+ return {run,parse:(t,f)=>prepare().then(()=>parse(t,f)),prepare,reset,chips,LEVELS,aiOn,aiStatus,meaningOn,check};
 })();
