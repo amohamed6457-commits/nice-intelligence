@@ -390,7 +390,7 @@ const picoSearch=(()=>{
   const disease=broader?q.parent:q.indication.length?q.indication:q.parent;
   const related=new Set();
   for(const c of disease){related.add(c.id);if(PARENT[c.id])related.add(PARENT[c.id]);for(const [k,v] of Object.entries(PARENT))if(v===c.id)related.add(k)}
-  return {disease,diseaseLabel:labelOf(disease),broader,related:[...related],conditions:index.conditions,isFirst,isLater,opposite};
+  return {disease,diseaseLabel:labelOf(disease),broader,related:[...related],conditions:index.conditions,isFirst,isLater,opposite,family:broader?null:q.family||null};
  }
  function levels(q,docs,ranked){
   const out=[],relaxed=[];
@@ -565,6 +565,8 @@ const picoSearch=(()=>{
   x.label=LEVELS[x.level];x.tier=x.label;
   x.why=reason(q,x);
   x.criteria=screening.criteriaLine(a);
+  x.rules=screening.ruleTrail(a);
+  x.population=screening.populationStatus(a);
   x.unit=screening.unitLabel(a,x.r);
   x.flags=[...(a?.flags||[])];
   x.restrictions=a?.restrictions||[];
@@ -573,6 +575,7 @@ const picoSearch=(()=>{
   x.agencyComparator=screening.agencyComparator(a,x.d);
   x.cmpStatus=a?.j?.cmp?({match:'Matches',mismatch:'Differs',differs:'Candidate, verify',unknown:'Not recorded'})[a.j.cmp.status]+(a.j.cmp.note?': '+a.j.cmp.note:''):'';
   if(!x.agencyComparator.text)x.flags.push('Agency comparator missing: '+x.agencyComparator.reason);
+  if(x.agencyComparator.candidates?.length)x.flags.push('Comparator passages to verify in the HAS reasoning');
   if(a?.j?.crit?.some(c=>c.key.startsWith('restrict:')))x.flags.push('Narrower population than the question');
   if(x.meaning)x.flags.push('Found by meaning only');
   return x;
@@ -647,7 +650,7 @@ const picoSearch=(()=>{
  function describe(q){
   const ef=q.ef?.length?'LVEF '+q.ef.map(([a,b])=>a<=0?'≤ '+b+'%':b>=100?'≥ '+a+'%':a+'–'+b+'%').join(' or '):'';
   const prior=q.priors?.length?'after '+q.priors.map(id=>screening.PRIORS.find(p=>p.id===id).label).join(' and '):q.prior.length?'after '+labelOf(q.prior):'';
-  return [q.regimens?.length?q.regimens.map(g=>g.label).join(' or ')+' ·':'',labelOf(q.line.filter(l=>l.id!=='2L'||!(q.prior.length||q.priors?.length))),q.biomarker.map(c=>c.label).join(' '),labelOf(q.indication),ef,prior,q.comparatorLabel?'vs '+q.comparatorLabel:''].filter(Boolean).join(' ').trim();
+  return [q.regimens?.length?q.regimens.map(g=>g.label).join(' or ')+' ·':'',labelOf(q.line.filter(l=>l.id!=='2L'||!(q.prior.length||q.priors?.length))),q.biomarker.map(c=>c.label).join(' '),(q.family&&q.leaves?.size?[...q.leaves].map(id=>q.family.byId[id].label).join(' or '):labelOf(q.indication)),ef,prior,q.comparatorLabel?'vs '+q.comparatorLabel:''].filter(Boolean).join(' ').trim();
  }
  function banner(q,count,relaxed){
   const what=describe(q)||'question';
@@ -665,20 +668,24 @@ const picoSearch=(()=>{
   const out=[];
   const show=(name,list,more)=>{if(list.length)out.push([name,list.map(c=>c.label).join(' · '),more?more(list):''])};
   const lang=list=>{const ws=list.flatMap(c=>c.words).filter(w=>!w.startsWith('re:')&&!w.startsWith('*'));return ws.slice(0,8).join(', ')+(ws.length>8?'…':'')};
-  show('Indication',q.indication,lang);
+  if(q.family&&(q.leaves?.size||q.leafGeneric))out.push(['Indication',q.leaves.size?[...q.leaves].map(id=>q.family.byId[id].label).join(' · '):q.family.genericLabel,'leaf of “'+q.family.label+'” ('+screening.LEAVES_VERSION+'): records naming another leaf are excluded']);
+  else show('Indication',q.indication,lang);
   if(q.parent.length)show('Broader',q.parent);
   show('Biomarker',q.biomarker);
   show('Line',q.line);
   if(!q.priors?.length)show('Prior treatment',q.prior);
-  show('Stage',q.stage);
-  show('Population',q.population);
+  show('Stage',q.stage.filter(s=>s.id!=='MODSEV'||!q.severity));
+  if(q.severity)out.push(['Severity',['mild','moderate','severe'][q.severity[0]-1]+(q.severity[1]!==q.severity[0]?' to '+['mild','moderate','severe'][q.severity[1]-1]:''),'a narrower severity is shown as differing, a disjoint one excludes']);
+  if(q.age?.length)out.push(['Age',q.ageLabel,'records whose age range does not overlap are excluded; an unstated age is never assumed']);
+  else show('Population',q.population);
+  if(q.systemic)out.push(['Systemic therapy','candidates','after failure of systemic therapy is shown as narrower']);
   if(q.regimens?.length)out.push(['Intervention',q.regimens.map(g=>g.label).join(' or '),q.regimens.some(g=>g.required.length>1)?'every medicine in a regimen is required; ± marks an optional one':''])
   else show('Intervention',q.intervention);
   if(q.ef?.length)out.push(['LVEF',q.ef.map(([a,b])=>a<=0?'≤ '+b+'%':b>=100?'≥ '+a+'%':a+'–'+b+'%').join(' or '),'']);
   if(q.priors?.length)out.push(['Prior treatment',q.priors.map(id=>screening.PRIORS.find(p=>p.id===id).label).join(' · '),'']);
   if(q.naive?.length)out.push(['No prior',q.naive.map(id=>screening.PRIORS.find(p=>p.id===id).label).join(' · '),'']);
   if(q.comparatorLabel)out.push(['Comparator',q.comparatorLabel,lang(q.comparator)]);
-  if(q.outcomeText?.trim())out.push(['Outcome',cut(q.outcomeText.trim(),60),'reported as available, not found or not indexed; never used to exclude']);
+  if(q.outcomeText?.trim())out.push(['Outcome',cut(q.outcomeText.trim(),60),'reported as matched, indexed with no match, or not indexed; never used to exclude']);
   return out;
  }
  // ── Checking meaning search on the live site (open the Explorer at #meaning-check) ──

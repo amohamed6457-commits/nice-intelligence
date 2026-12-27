@@ -356,24 +356,69 @@ def english_summaries(db):
             t=translate(r.get('indication'))
             if t:out[a if ids[a]==1 else a+'~'+str(ids[a])]=tidy(t)[:720]
     return out
+# The Transparency Committee's ASMR conclusion names the comparator of its rating
+# ('n'apporte pas d'ASMR (V) par rapport à COSENTYX'); other 'par rapport à' clauses in
+# the reasoning (trial results, 'supériorité par rapport à l'adalimumab') are kept apart
+# as passages to verify, never as the agency comparator.
+ASMR_CMP=re.compile(r"(?:service m[ée]dical rendu|\bASMR\b|\bniveau\s+[IV]+\b)[^.;]{0,90}?\bpar rapport (?:à|au|aux|a)\s+(?P<c>[^.;\n]{2,240})",re.I)
+ANY_CMP=re.compile(r"\bpar rapport (?:à|au|aux|a)\s+(?P<c>[^.;\n]{2,240})",re.I)
+STRATEGY=re.compile(r"(?:service m[ée]dical rendu|\bASMR\b)[^.;]{0,90}?\bdans la strat[ée]gie",re.I)
+CLAUSE_END=re.compile(r"\s*,?\s+(?:chez|dans|pour|lorsqu\w*|en termes|en cas|en association|en ajout|en monoth\w*|qui|selon|avec|sur (?:le|la|les)|apr[èe]s|jusqu\w*|au cours|ainsi|compte tenu|notamment|mais|car|alors|du fait|en raison)\b|;|:|\.(?:\s|$)",re.I)
+def comparator_clause(text):
+    c=re.sub(r"\s+"," ",text).strip()
+    m=CLAUSE_END.search(c)
+    return (c[:m.start()] if m else c).strip(" ,.’'")[:160]
+def has_comparisons(db):
+    """{HAS record: {'asmr': [{r: rating, c: comparator clause, q: the sentence}], 'cand': [clauses]}}."""
+    out={}
+    try:rows=db.execute("SELECT appraisal_id,rating,reasoning FROM has_ratings WHERE rating_type='ASMR' ORDER BY row_id").fetchall()
+    except sqlite3.OperationalError:return {}       # a database without the HAS ratings table
+    for a,rating,text in rows:
+        t=re.sub(r"\s+"," ",str(text or ''));entry=out.setdefault(a,{'asmr':[],'cand':[]})
+        formal=[(m.start(),comparator_clause(m.group('c'))) for m in ASMR_CMP.finditer(t)]
+        for at,c in formal:
+            s0=t.rfind('. ',0,at)+1;s1=t.find('. ',at);snippet=t[s0:(s1+1 if s1>0 else len(t))].strip()
+            entry['asmr'].append({'r':str(rating or '').upper()[:4],'c':c,'q':(snippet if len(snippet)<=240 else '…'+t[max(0,at-70):at+160].strip()+'…')})
+        if not formal and STRATEGY.search(t):
+            m=STRATEGY.search(t);entry['asmr'].append({'r':str(rating or '').upper()[:4],'c':'dans la stratégie thérapeutique (no named comparator)','q':t[max(0,m.start()-40):m.start()+220].strip()})
+        taken={c for _,c in formal}
+        for m in ANY_CMP.finditer(t):
+            c=comparator_clause(m.group('c'))
+            if c and c not in taken and c not in entry['cand'] and len(entry['cand'])<3:entry['cand'].append(c)
+    return {a:e for a,e in out.items() if e['asmr'] or e['cand']}
 def pico_index(db):
     """{record: [comparator, English comparator, [[subgroup, population, English
-    population, comparator, English comparator], ...]]}: the wording PICO screening
-    matches besides the catalogue's indication. English only where a translation
-    passed reliable(); the original is always there."""
+    population, comparator, English comparator, resolution page], ...], extra]}: the
+    wording PICO screening matches besides the catalogue's indication. English only
+    where a translation passed reliable(); the original is always there. For HAS
+    records, extra holds the ASMR comparisons (has_comparisons)."""
     def pair(val,cap):
         return tidy(val)[:cap],tidy(translate(val) or '')[:cap]
+    # G-BA resolution pages per patient group, in the order of the groups ('a', 'b', ...)
+    pages={}
+    try:detail=db.execute("SELECT appraisal_id,page,comparator FROM gba_detail_populations ORDER BY appraisal_id,`group`,row_id").fetchall()
+    except sqlite3.OperationalError:detail=[]          # a database without the G-BA detail tables
+    for a,page,cmp_en in detail:
+        pages.setdefault(a,[]).append((page,tidy(cmp_en or '')[:400]))
     groups={}
     for g in records(db,'GBA_Subgroups'):
         # long enough for a subgroup's prior-treatment and monotherapy clauses (PICO eligibility)
         pop=pair(g.get('patient_subgroup'),700);cmp=pair(g.get('comparator_therapy') or g.get('benefit_comparator'),400)
         if pop[0] or cmp[0]:groups.setdefault(tidy(g.get('appraisal_id')),[]).append([tidy(g.get('subgroup_id'))[:16],*pop,*cmp])
+    for a,gs in groups.items():
+        ps=pages.get(a) or []
+        if len(ps)==len(gs):                 # one detail row per group: the order lines up
+            for g,(page,cmp_en) in zip(gs,ps):
+                if not g[4] and cmp_en:g[4]=cmp_en
+                g.append(page if isinstance(page,int) else None)
+    comparisons=has_comparisons(db)
     out={};ids=Counter()
     for sheet in ('G-BA_Recent','HAS_Recent'):
         for r in records(db,sheet):
             a=r['appraisal_id'];ids[a]+=1
             entry=[*pair(r.get('comparator_therapy') or r.get('comparator'),500),groups.get(tidy(a),[])[:12]]
-            if entry[0] or entry[2]:out[a if ids[a]==1 else a+'~'+str(ids[a])]=entry
+            if a in comparisons:entry.append(comparisons[a])
+            if entry[0] or entry[2] or len(entry)>3:out[a if ids[a]==1 else a+'~'+str(ids[a])]=entry
     return out
 def dataset(db,name):
     if name=='english':return english_summaries(db)

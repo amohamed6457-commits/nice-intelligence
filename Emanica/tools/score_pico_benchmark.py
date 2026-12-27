@@ -11,18 +11,28 @@ Put the workbooks in one folder and run:
 It reports, over every question and per question:
   exact-match precision     share of Exact matches you marked Include
   exact + direct precision  the same for Exact and Direct candidates together
-  recall                    share of your Include records (with the missed ones) that came
-                            out Exact or Direct
+  recall                    share of your eligible records that came out Exact or Direct.
+                            Eligible: an Include on an Exact, Direct, Unresolved or Excluded
+                            row, an Include on a Contextual row whose "Reviewer override
+                            (tier)" says Exact or Direct, and the records you listed as missed.
+                            An Include on a Contextual row without an override is a relevant
+                            alternative, not a missed direct precedent: it is reported as
+                            contextual relevance and kept out of recall.
+  exclusion precision       share of Excluded rows you did not mark Include (the hard gates
+                            must not remove eligible records)
+  contextual relevance      share of Contextual rows you marked Include
+  overrides                 the tiers you changed in "Reviewer override (tier)"
   false-positive categories the criteria behind Exact or Direct records you marked Exclude
   unresolved rate           share of candidates left Unresolved
-  citation availability     share of Exact and Direct records with an endpoint page
-  time and API use          screening time, Claude calls and tokens; cost when you give
-                            current prices (USD per million tokens) with --price-in/--price-out
+  citation availability     share of Exact and Direct records with indexed endpoints
+  time and API use          screening time, review time (from "Screened at" to "Exported"),
+                            Claude calls and tokens; cost when you give current prices
+                            (USD per million tokens) with --price-in/--price-out
 Rows still marked Review are left out of precision and recall, and counted.
 Agree your thresholds before you score. A benchmark scored this way is your own check of
 the screening, not an external validation.
 """
-import argparse, collections, pathlib, re, sys
+import argparse, collections, datetime, pathlib, re, sys
 
 try:
     from openpyxl import load_workbook
@@ -61,6 +71,18 @@ def numbers(text, name):
     return int(m.group(1)) if m else 0
 
 
+def stamp(text):
+    try:
+        return datetime.datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def tier_of(text):
+    t = str(text or "").strip().lower()
+    return next((x for x in TIERS if x.lower().startswith(t[:5])), "") if t else ""
+
+
 def share(a, b):
     return f"{a}/{b} ({a / b:.0%})" if b else "n/a"
 
@@ -76,20 +98,23 @@ def main():
         raise SystemExit(f"No screening workbooks in {a.folder}. Export them from the PICO screening page.")
     total = collections.Counter()
     fp = collections.Counter()
+    overrides = collections.Counter()
     per = []
     for b in books:
         recs = b["records"]
         c = collections.Counter()
         for r in recs:
             tier, dec = str(r["Match tier"] or ""), str(r["Decision (yours)"] or "Review")
+            override = tier_of(r.get("Reviewer override (tier)"))
             top = tier in ("Exact match", "Direct candidate")
             c["candidates"] += 1
             c["unresolved"] += tier == "Unresolved"
+            if override and override != tier:
+                overrides[(tier, override)] += 1
             if dec == "Review":
                 c["unchecked"] += 1
                 continue
             inc = dec == "Include"
-            c["include"] += inc
             if tier == "Exact match":
                 c["exact"] += 1; c["exact_ok"] += inc
             if top:
@@ -97,9 +122,17 @@ def main():
                 c["top_cited"] += bool(str(r["Matching endpoints (page)"] or "").strip()) or "rows" in str(r["Clinical endpoints indexed"] or "")
                 if not inc:
                     for part in str(r["Criteria checked"] or "").split("; "):
+                        part = re.sub(r"^R\d+\s+", "", part)
                         if part[:1] in "✗≠?":
                             fp[re.sub(r"\s*\(.*", "", part)] += 1
-            if inc and top:
+            if tier == "Excluded":
+                c["excluded"] += 1; c["excluded_ok"] += not inc
+            if tier == "Contextual":
+                c["contextual"] += 1; c["contextual_inc"] += inc
+            # eligible for recall: see the docstring
+            eligible = inc and (tier != "Contextual" or override in ("Exact match", "Direct candidate"))
+            c["include"] += eligible
+            if eligible and top:
                 c["found"] += 1
         found_ids = {str(r["Appraisal ID"]) for r in recs}
         c["missed"] = len([m for m in b["missed"] if m not in found_ids])
@@ -107,6 +140,9 @@ def main():
         ms = numbers(about.get("Screening time", ""), "ms")
         claude = about.get("Claude", "")
         c["ms"] = ms
+        t0, t1 = stamp(about.get("Screened at", "")), stamp(about.get("Exported", ""))
+        c["review_s"] = int((t1 - t0).total_seconds()) if t0 and t1 and t1 >= t0 else 0
+        c["timed"] = 1 if c["review_s"] else 0
         c["calls"] = numbers(claude, "calls")
         c["tok_in"] = numbers(claude, "input")
         c["tok_out"] = numbers(claude, "output")
@@ -121,13 +157,23 @@ def main():
     print("  Exact-match precision    ", share(total["exact_ok"], total["exact"]))
     print("  Exact + direct precision ", share(total["top_ok"], total["top"]))
     print("  Recall (exact + direct)  ", recall(total), f"  (includes {total['missed']} records you listed as missed)")
+    print("  Exclusion precision      ", share(total["excluded_ok"], total["excluded"]), "of checked Excluded rows you did not include")
+    print("  Contextual relevance     ", share(total["contextual_inc"], total["contextual"]), "of checked Contextual rows you included (kept out of recall)")
     print("  Unresolved rate          ", share(total["unresolved"], total["candidates"]))
     print("  Citation availability    ", share(total["top_cited"], total["top"]), "of exact and direct records have indexed endpoints")
     n = len(books)
     print(f"  Screening time           {total['ms'] / n:.0f} ms a question on average")
+    if total["timed"]:
+        avg = total['review_s'] / total['timed']
+        print(f"  Review time              {avg / 60:.1f} minutes a question on average (from screening to export)" if avg >= 120 else
+              f"  Review time              {avg:.0f} seconds a question on average (from screening to export)")
     print(f"  Claude                   {total['calls']} calls, {total['tok_in']} input and {total['tok_out']} output tokens"
           + (f"; about ${(total['tok_in'] * a.price_in + total['tok_out'] * a.price_out) / 1e6:.4f} in all, ${(total['tok_in'] * a.price_in + total['tok_out'] * a.price_out) / 1e6 / n:.4f} a question"
              if a.price_in is not None and a.price_out is not None else " (give --price-in and --price-out for a cost)"))
+    if overrides:
+        print("\n  Tiers you overrode:")
+        for (a_, b_), v in overrides.most_common():
+            print(f"    {v:4}  {a_} → {b_}")
     if fp:
         print("\n  Criteria behind exact or direct records you excluded:")
         for k, v in fp.most_common(10):

@@ -292,7 +292,7 @@ async function screen(data){
    const res=await picoSearch.run(p,{i,c,o},say);
    if(screen.job!==job)return;
    hits=res.rows.map(x=>x.r);
-   match=new Map(res.rows.map(x=>[x.r.id,{level:x.level,label:x.label,why:x.why,claude:x.claude||'',criteria:x.criteria||'',unit:x.unit||'',flags:x.flags||[],restrictions:x.restrictions||[],
+   match=new Map(res.rows.map(x=>[x.r.id,{level:x.level,label:x.label,why:x.why,claude:x.claude||'',criteria:x.criteria||'',rules:x.rules||'',population:x.population||'',unit:x.unit||'',flags:x.flags||[],restrictions:x.restrictions||[],
     regimen:x.regimen||'',inter:x.interStatus||'',cmp:x.agencyComparator||{text:'',role:'',reason:''},cmpStatus:x.cmpStatus||''}]));
    read={banner:res.banner,chips:picoSearch.chips(res.q),notes:res.q.notes,claude:!!res.q.claude,adjudicated:res.q.adjudicated||0,meaning:!!res.q.meaning,ai:res.q.ai||{},count:res.count,
     regimens:(res.q.regimens||[]).map(g=>g.label),when:new Date().toISOString(),ms:res.ms||0};
@@ -337,7 +337,7 @@ function drawReviews(){
  const ai=pico.read?.ai||{};
  const aiLine=!pico.read?'':ai.status==='on'?'Claude: on'+(pico.read.adjudicated?', checked '+pico.read.adjudicated+' unresolved '+(pico.read.adjudicated===1?'record':'records'):'')+(ai.calls?' ('+ai.calls+(ai.calls===1?' call':' calls')+(ai.input_tokens?', '+num(ai.input_tokens+ai.output_tokens)+' tokens':'')+')':'')+(ai.errors?.length?'; errors: '+ai.errors.join('; '):'')+'.':'Claude: '+(ai.why||'off')+'.';
  const read=pico.read?`<div class="card picoread"><p class="picobanner">${esc(pico.read.banner)}</p>
-  ${pico.read.chips.length?`<div class="chips">${pico.read.chips.map(([k,v,w])=>`<span class="chip"${w?` title="${esc(/^every|^reported/.test(w)?w:'Also searched as: '+w)}"`:''}><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>`:''}
+  ${pico.read.chips.length?`<div class="chips">${pico.read.chips.map(([k,v,w])=>`<span class="chip"${w?` title="${esc(/^every|^reported|^leaf of|^records whose|^a narrower|^after failure/.test(w)?w:'Also searched as: '+w)}"`:''}><b>${esc(k)}</b>${esc(v)}</span>`).join('')}</div>`:''}
   <small>${pico.read.claude?'Read by Claude, with the built-in rules':'Read by the built-in rules'}${pico.read.meaning?', with meaning search':''}. ${esc(aiLine)}${pico.read.notes.filter(n=>!n.startsWith('Claude: ')).map(n=>' '+esc(n)).join('')}</small></div>`:'';
  const present=pico.match?[...new Set([...pico.match.values()].sort((a,b)=>a.level-b.level).map(x=>x.label))]:[];
  const levels=pico.match?`<select aria-label="Match tier" id="levelfilter">${['All',...present,...(present.includes('Excluded')?['Everything']:[])].map(s=>`<option value="${esc(s)}" ${pico.level===s?'selected':''}>${s==='All'?'All tiers but excluded':s==='Everything'?'All tiers, with excluded':esc(s)}</option>`).join('')}</select>`:'';
@@ -350,7 +350,7 @@ function drawReviews(){
  const items=$$('.reviewitem p');
  const why=r=>{
   const x=m(r);if(!x)return '';
-  return '<small class="why">'+esc(x.why)+'</small>'+(x.flags?.length?'<small class="why flags">'+x.flags.map(f=>'<span class="tag grey">'+esc(f)+'</span>').join(' ')+'</small>':'')+
+  return '<small class="why">'+esc(x.why)+'</small>'+(x.population?'<small class="why">Population: '+esc(x.population)+'</small>':'')+(x.flags?.length?'<small class="why flags">'+x.flags.map(f=>'<span class="tag grey">'+esc(f)+'</span>').join(' ')+'</small>':'')+
    (x.unit?'<small class="why">'+esc(x.unit)+'</small>':'')+(x.claude?'<small class="why claude">Claude: '+esc(x.claude)+'</small>':'');
  };
  portion.forEach(async(r,i)=>{
@@ -362,7 +362,7 @@ function drawReviews(){
     const ev=await screening.evidence(r),o=screening.outcomeStatus(ev,pico.o);
     const c=m(r).cmp||{};
     extra=(c.text?'<small>'+esc(c.role)+': '+esc(c.text.slice(0,160))+'</small>':'<small>'+esc(c.reason||'No agency comparator')+'</small>')+
-     (o?'<small>Outcome '+esc(pico.o)+': '+esc(o.status)+(o.matches?.length?' · '+esc(o.matches.slice(0,2).map(screening.endpointLine).join(' | ')):'')+'</small>':ev.status==='indexed'?'<small>'+num(ev.endpoints.length)+' endpoint rows indexed'+(ev.trial.length?' · trial control: '+esc(ev.trial.slice(0,2).map(t=>t.comparator+(t.study?' ('+t.study+')':'')).join('; ')):'')+'</small>':'');
+     (o?'<small>Outcome '+esc(pico.o)+': '+esc(screening.endpointStatus(ev,o))+(o.matches?.length?' · '+esc(o.matches.slice(0,2).map(screening.endpointLine).join(' | ')):'')+'</small>':ev.status==='indexed'?'<small>'+num(ev.endpoints.length)+' endpoint rows indexed'+(ev.trial.length?' · trial control: '+esc(ev.trial.slice(0,2).map(t=>t.comparator+(t.study?' ('+t.study+')':'')).join('; ')):'')+'</small>':'<small>Endpoints: not indexed for this record</small>');
    }
    items[i].innerHTML=excerpt(n.brief,135)+(m(r)?why(r)+extra:'<small>'+esc(n.basis)+'</small>');
   }catch{items[i].innerHTML='Review the official source.'+why(r)}
@@ -374,10 +374,10 @@ async function picoExport(){
  // Every tier is exported, excluded records included: the review list hides those, the
  // workbook keeps them with their reasons. Clinical endpoints, trial arms and the agency
  // verdict stay in separate columns; outcomes are reported, never used to exclude.
- const rows=[['Decision (yours)','Match tier','Tier reason','Criteria checked','Review flags','Restrictions in the record','Matched unit','Claude',
+ const rows=[['Decision (yours)','Reviewer override (tier)','Override reason','Match tier','Tier reason','Population status','Criteria checked','Rule trail (rule · status · source words · page)','Review flags','Restrictions in the record','Matched unit','Claude',
   'Appraisal ID','Agency','Medicine','Active substance','Assessed regimen','Intervention status','Indication',
-  'Agency comparator','Agency comparator role','Comparator status','Missing comparator reason','CEESP economic comparator','Trial control arm(s)',
-  'Clinical endpoints indexed','Outcome query status','Matching endpoints (page)','Agency verdict','Source',
+  'Agency comparator','Agency comparator role','Agency comparator source words','Comparator status','Missing comparator reason','Comparator passages to verify','CEESP economic comparator','Trial control arm(s)',
+  'Endpoint status','Clinical endpoints indexed','Outcome query status','Matching endpoints (page)','Agency verdict','Source',
   'PICO question','Intervention query','Comparator query','Outcome query','Record type','Record date','Date basis']];
  toast('Preparing the screening workbook…');
  // read in part order (each part file loads once), written in screening order
@@ -389,13 +389,15 @@ async function picoExport(){
  }
  for(const r of current.hits){
   const n=notes.get(r.id),m=current.match?.get(r.id),ev=evs.get(r.id),o=ev?screening.outcomeStatus(ev,current.o):null,c=m?.cmp||{};
-  rows.push([current.decisions[r.id]||'Review',m?.label||'',m?.why||'',m?.criteria||'',(m?.flags||[]).join(' | '),(m?.restrictions||[]).join(' | '),m?.unit||'',m?.claude||'',
+  const flags=[...(m?.flags||[])];
+  if(m&&m.level<=1&&ev&&ev.status!=='indexed')flags.push('No endpoint tables indexed');
+  rows.push([current.decisions[r.id]||'Review','','',m?.label||'',m?.why||'',m?.population||'',m?.criteria||'',m?.rules||'',flags.join(' | '),(m?.restrictions||[]).join(' | '),m?.unit||'',m?.claude||'',
    r.ref,r.agency,r.brand,r.inn,m?.regimen||'',m?.inter||'',n.brief,
-   c.text||'',c.role||'',m?.cmpStatus||'',c.text?'':(c.reason||''),c.economic?.text||'',ev?ev.trial.map(t=>t.comparator+(t.study?' ('+t.study+')':'')+(t.page!=null?' p. '+t.page:'')).join(' | '):'',
-   ev?(ev.status==='indexed'?ev.endpoints.length+' rows':'Not indexed'):'',o?o.status+(o.note?': '+o.note:''):'',o?.matches?.length?o.matches.slice(0,6).map(screening.endpointLine).join(' | '):'',
-   r.outcome,r.url,current.p,current.i,current.c,current.o,recordType(r),r.day,r.dateBasis||'Decision']);
+   c.text||'',c.role||'',c.quote||'',m?.cmpStatus||'',c.text?'':(c.reason||''),(c.candidates||[]).join(' | '),c.economic?.text||'',ev?ev.trial.map(t=>t.comparator+(t.study?' ('+t.study+')':'')+(t.page!=null?' p. '+t.page:'')).join(' | '):'',
+   ev?screening.endpointStatus(ev,o):'',ev?(ev.status==='indexed'?ev.endpoints.length+' rows':'Not indexed'):'',o?o.status+(o.note?': '+o.note:''):'',o?.matches?.length?o.matches.slice(0,6).map(screening.endpointLine).join(' | '):'',
+   r.outcome,r.url,current.p,current.i,current.c,current.o,recordType(r)+(r.procedure&&r.procedure!==recordType(r)?' · '+r.procedure:''),r.day,r.dateBasis||'Decision']);
  }
- for(const name of current.miss)rows.push(['Unmatched','','No matching record under current criteria','','','','','','','',name,'','','','','','','','','','','','','','','',current.p,current.i,current.c,current.o,'','','']);
+ for(const name of current.miss){const blank=rows[0].map(()=>'');blank[0]='Unmatched';blank[4]='No matching record under current criteria';blank[14]=name;blank.splice(33,4,current.p,current.i,current.c,current.o);rows.push(blank)}
  const read=current.read,ai=read?.ai||{};
  const about=[['Item','Value'],
   ['PICO question',current.p],['Intervention query',current.i],['Comparator query',current.c],['Outcome query',current.o],
@@ -405,17 +407,31 @@ async function picoExport(){
    ['Meaning search',read.meaning?'On':'Off'],['Screening time',(read.ms||0)+' ms in the browser'],['Screened at',read.when||''],['Notes',read.notes.join(' ')]]:[]),
   ['Engine',screening.VERSION],['Exported',new Date().toISOString()],
   ['Tier: Exact match','Every criterion the question names is confirmed in one eligibility unit of the record (a G-BA patient subgroup, or one indication of a record that lists several).'],
-  ['Tier: Direct candidate','The same medicine, with a criterion not stated or different. Check the reasons.'],
-  ['Tier: Contextual','Another medicine for this population: a relevant alternative or comparator precedent.'],
-  ['Tier: Unresolved','Too little indexed text to tell (often renewals or listings without an indication). Claude may check up to 10 a search when it is set up.'],
-  ['Tier: Excluded','The record contradicts the question (for example HER2-positive when HER2-negative was asked, LVEF above the range, early when advanced disease was asked). Hidden in the review list, kept here.'],
-  ['Criteria symbols','✓ confirmed · ✗ contradicted · ≠ differs (narrower population or a candidate equivalent) · ? not stated · · assumed (adults when the record does not say)'],
-  ['Comparators','Agency comparator: G-BA appropriate comparator therapy per subgroup, or a HAS comparator where indexed. CEESP economic comparator: the comparator of the economic evaluation. Trial control arm: from the endpoint tables. They are kept apart.'],
+  ['Tier: Direct candidate','The same medicine, with a criterion not stated or narrower (never contradicted). Check the reasons.'],
+  ['Tier: Contextual','Another medicine for this population, with nothing contradicted: a relevant alternative or comparator precedent.'],
+  ['Tier: Unresolved','The indication is not stated in the indexed text (often renewals or listings). Claude may check up to 10 a search when it is set up.'],
+  ['Tier: Excluded','Every eligibility unit of the record contradicts the question: another indication leaf (psoriatic arthritis for plaque psoriasis), a disjoint age range (6 to under 18 for adults), HER2-positive when HER2-negative was asked, LVEF outside the range, early when advanced disease was asked. Whatever the medicine. Hidden in the review list, kept here with the reason.'],
+  ['Criteria symbols','✓ confirmed · ✗ contradicted · ≠ differs (narrower population or a candidate equivalent) · ? not stated (never assumed)'],
+  ['Rules','R1 indication (leaf) · R2 age interval · R3 severity · R4 LVEF · R5 biomarker · R6 line · R7 prior treatment · R8 restriction in the unit · R9 stage · R10 candidates for systemic therapy · R11 background therapy · R12 intervention · R13 comparator. R1, R2, R3, R4, R5, R6, R7, R8 and R9 exclude on a contradiction; R13 only keeps a record from Exact.'],
+  ['Indication leaves',screening.LEAVES_VERSION+': merged condition groups are split into leaves (for example plaque psoriasis, psoriatic arthritis, generalised pustular psoriasis). A generic mention (“psoriasis”) is not proof of a leaf: not stated, never confirmed.'],
+  ['Reviewer override','Write a tier in “Reviewer override (tier)” and why in “Override reason” where you disagree with the rules; score_pico_benchmark.py reads them.'],
+  ['Endpoint status','Matched: an indexed endpoint matches the outcome query. Indexed, no match: endpoint tables are indexed, none matches. Not indexed: no endpoint tables for this record. Never used to exclude.'],
+  ['Comparators','Agency comparator: the G-BA appropriate comparator therapy of the matched subgroup, or the comparison the HAS Transparency Committee rated the ASMR against (with its source words). Comparator passages to verify: other “par rapport à” passages of the HAS reasoning, often trial results, never used as the agency comparator. CEESP economic comparator: the comparator of the economic evaluation. Trial control arm: from the endpoint tables. They are kept apart.'],
   ['Outcomes','Available: an indexed endpoint matches the outcome query. Not found: endpoint tables are indexed, none matches. Not indexed: no endpoint tables for this record. An appraisal is never excluded for a missing outcome.'],
   ['Agency verdict','The agency’s own conclusion (column “Agency verdict”), kept apart from clinical endpoints.'],
   ['Benchmarking','Mark each record Include or Exclude in “Decision (yours)” after checking it, list any eligible record the screening missed on the “Missed records” sheet, then score a folder of these workbooks with emanica/tools/score_pico_benchmark.py.']];
  const missed=[['Appraisal ID the screening should have found','Why it is eligible (your note)'],['','']];
- xlsx([{name:'Screening',rows},{name:'About this screening',rows:about},{name:'Missed records',rows:missed}],'Emanica_screening_'+(marketsDate||asof));toast('Screening workbook exported');
+ // what each agency's records carry, so a gap shows as a gap rather than a guess (step 7)
+ const coverage=[['Agency','Records','Agency comparator','of which HAS ASMR comparison','No agency comparator: presentation change','No agency comparator: ASMR within the strategy','CEESP economic comparator','Comparator passages to verify','Trial control arm (endpoint tables)','Endpoint tables indexed','Outcome query matched']];
+ for(const ag of [...new Set(current.hits.map(r=>r.agency))]){
+  const rs=current.hits.filter(r=>r.agency===ag),M=r=>current.match?.get(r.id)?.cmp||{},E=r=>evs.get(r.id);
+  const pct=k=>k+' ('+(rs.length?Math.round(100*k/rs.length):0)+'%)';
+  coverage.push([ag,rs.length,pct(rs.filter(r=>M(r).text).length),pct(rs.filter(r=>/ASMR/.test(M(r).role||'')).length),
+   pct(rs.filter(r=>/presentation/.test(M(r).reason||'')).length),pct(rs.filter(r=>/within the treatment strategy/.test(M(r).reason||'')).length),
+   pct(rs.filter(r=>M(r).economic?.text).length),pct(rs.filter(r=>M(r).candidates?.length).length),pct(rs.filter(r=>E(r)?.trial?.length).length),
+   pct(rs.filter(r=>E(r)?.status==='indexed').length),current.o?pct(rs.filter(r=>{const e=E(r);return e&&screening.outcomeStatus(e,current.o)?.status==='available'}).length):'No outcome query']);
+ }
+ xlsx([{name:'Screening',rows},{name:'About this screening',rows:about},{name:'Coverage',rows:coverage},{name:'Missed records',rows:missed}],'Emanica_screening_'+(marketsDate||asof));toast('Screening workbook exported');
 }
 // The meaning-search check (#meaning-check): paraphrased questions, without and with
 // meaning search, against what their usual wording finds. Nothing here is saved.
