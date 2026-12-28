@@ -132,10 +132,12 @@ resetReasons();
 const topicNames=s=>themes.filter(t=>t[1].test(norm(s))).map(t=>t[0]);
 const clinicalSource=(r,d)=>reviewedReasons[r.id]?.url||d.docs?.find(x=>r.de?/tragende grunde/i.test(norm(x[0]))&&!/_en\.pdf/i.test(x[2]):/committee opinion/i.test(x[0])&&/avis/i.test(x[1]))?.[2]||r.url;
 function sourceSnippets(r,d){
- if(r.international)return d.decision_raw?[{text:d.decision_raw,type:'Source excerpt',url:r.url,page:d.source_excerpt_page||null,explain:'',checked:false,tags:topicNames(d.decision_raw),score:10}]:[];
+ if(r.international)return d.decision_raw?[{text:d.decision_raw,type:'Source excerpt',url:r.url,page:d.source_excerpt_page||null,explain:'',checked:false,tags:topicNames(d.decision_raw),score:10,agency:r.agency}]:[];
  const curated=reviewedReasons[r.id],items=[],seen=new Set(),o=d._original||d;
  const mt=(shown,original)=>d._english&&shown&&shown!==original?' · English machine translation':'';
- function push(text,type,url,page,rank,explain='',checked=false){
+ // cite: where the quote stands in the committee's own document (committeeCite), or a
+ // resolution passage's page; a quote is never sourced to the record page
+ function push(text,type,url,page,rank,explain='',checked=false,cite=null){
   const clean=(text||'').replace(/\s+/g,' ').trim(),s=norm(clean);
   const dedupe=type.startsWith('Group ')?type+' '+s:s;
   if(clean.length<18||seen.has(dedupe)||!/[a-z]/.test(s))return;
@@ -144,10 +146,10 @@ function sourceSnippets(r,d){
   if(!checked&&!signals&&tags.length===1&&tags.includes('Comparison method')&&/apporte pas d amelioration|ne presente pas d amelioration/.test(s))return;
   if(!checked&&/^(?:bei der vorliegenden bewertung|das hier bewertete anwendungsgebiet|die vorliegende nutzenbewertung|avis (?:de)?favorable au remboursement|l essentiel avis |als zweckmassige vergleichstherapie|g ba concluded|the resolution|the committee|this assessment|no structured|zusatznutzen des arzneimittels)/.test(s))return;
   if(!checked&&r.de&&/keine daten vorgelegt.*somit belegt/.test(s))return;
-  seen.add(dedupe);items.push({text:clean,type,url,page,explain,checked,tags,score:rank+Math.min(tags.length,4)*3+(signals?8:0)+(/gesamtbetrachtung|abwagungsentscheidung|compte tenu|prenant en compte|surcroit de toxicite|incertitude|aussagekraft|keine geeigneten daten/.test(s)?7:0)+(clean.length>60&&clean.length<560?3:0)});
+  seen.add(dedupe);items.push({text:clean,type,url,page,explain,checked,tags,cite,agency:r.agency,score:rank+(cite?.page||checked?6:0)+Math.min(tags.length,4)*3+(signals?8:0)+(/gesamtbetrachtung|abwagungsentscheidung|compte tenu|prenant en compte|surcroit de toxicite|incertitude|aussagekraft|keine geeigneten daten/.test(s)?7:0)+(clean.length>60&&clean.length<560?3:0)});
  }
  if(curated)curated.evidence.forEach(([pg,type,quote,explain],i)=>push(quote,type,curated.url,pg,200-i*25,explain,true));
- function passage(text,type,url,rank){
+ function passage(text,type,where,rank){
   if(!text)return;
   const chunks=String(text).replace(/\s+/g,' ').split(/(?<=[.!?])\s+(?=[A-ZÀ-Ý„«])|(?<=,)\s+(?=(?:de |du |des |d[’']|mais |en l[’']|le profil ).{65})/g);
   for(const sentence of chunks){
@@ -156,26 +158,30 @@ function sourceSnippets(r,d){
    const english=d._english&&englishProse.test(s);
    if(r.de&&!english&&!/\b(der|von|fur|die|dem|zu|auf|mit|ein|im|ist|des|keine|den|wurden|zeigt|vor|sind)\b/.test(s))continue;
    if(!r.de&&!english&&!/\b(le|la|de|du|des|pour|en|au|les|par|aux|dans|un|une|sur|au|absence|a)\b/.test(s))continue;
-   if(t.length<=720)push(t,type,url,null,rank);
-   else for(const sub of t.split(/\s+(?=[•➔‒–] )|(?<=;)\s+|(?<=,)\s+(?=(?:die |dass |insbesondere |eine |da |la |le |les |une |un |et |avec ))/g))if(sub.length>=42)push(sub,type,url,null,rank-1);
+   const cited=part=>{const c=committeeCite(d,where,text,part);return [c?.url||'',c?.page||null,c]};
+   if(t.length<=720){const c=cited(t);push(t,type,c[0],c[1],rank,'',false,c[2])}
+   else for(const sub of t.split(/\s+(?=[•➔‒–] )|(?<=;)\s+|(?<=,)\s+(?=(?:die |dass |insbesondere |eine |da |la |le |les |une |un |et |avec ))/g))if(sub.length>=42){const c=cited(sub);push(sub,type,c[0],c[1],rank-1,'',false,c[2])}
   }
  }
  if(r.de){
-  passage(d.decision_reasoning,'G-BA reasoning'+mt(d.decision_reasoning,o.decision_reasoning),clinicalSource(r,d),20);
+  passage(d.decision_reasoning,'G-BA reasoning'+mt(d.decision_reasoning,o.decision_reasoning),['f','decision_reasoning'],20);
   for(const [i,g] of (d.groups||[]).entries()){
    for(const [k,label] of Object.entries({mortality:'Mortality',morbidity:'Morbidity',quality_of_life:'Quality of life',adverse_events:'Safety'})){
     const t=g[k];if(!t||/^(?:-|k\. A\.|n\. ?a\.)$/i.test(t))continue;
     const pg=d.passages?.find(p=>p[0].startsWith('Decision')&&norm(p[2]).includes(norm(t))&&t.length>50);
-    push(t,'Group '+(i+1)+' · '+label+mt(t,(g._original||g)[k]),pg?.[3]||r.url,pg?.[1],4,translateFinding[t]||'');
+    // the German resolution (Beschlusstext) the finding is worded in; the English one otherwise
+    const res=(d.docs||[]).find(x=>/^beschlusstext/i.test(x[0]||'')&&!/_en\.pdf/i.test(x[2]||''))?.[2]||d.pdf||d.passages?.find(p=>p[3])?.[3]||'';
+    push(t,'Group '+(i+1)+' · '+label+mt(t,(g._original||g)[k]),pg?.[3]||'',pg?.[1],4,translateFinding[t]||'',false,
+     pg?{url:pg[3],page:pg[1],what:'Resolution'}:res?{doc:{url:res},what:'Resolution'}:null);
    }
   }
   // A decision passage can include multiple pages and endpoint tables. Only use short finding sentences.
   if(!items.length)for(const p of (d.passages||[]))if(p[0].startsWith('Decision'))for(const t of p[2].split(/\n|(?<=[.!?])\s+/)){
-   if(t.length<270&&/^(?:There (?:are|were) no |No (?:assessable|usable|suitable) data|Es liegen keine |Kein für die Nutzenbewertung)/i.test(t.trim()))push(t,'Decision finding',p[3],p[1],3);
+   if(t.length<270&&/^(?:There (?:are|were) no |No (?:assessable|usable|suitable) data|Es liegen keine |Kein für die Nutzenbewertung)/i.test(t.trim()))push(t,'Decision finding',p[3],p[1],3,'',false,{url:p[3],page:p[1],what:'Resolution'});
   }
  }else{
-  for(const z of d.ratings||[])passage(z.reasoning,z.rating_type+' · '+z.rating+mt(z.reasoning,(z._original||z).reasoning),r.url,z.rating_type==='ASMR'?20:14);
-  passage(d.decision_reasoning,'HAS committee findings'+mt(d.decision_reasoning,o.decision_reasoning),r.url,17);
+  for(const [i,z] of (d.ratings||[]).entries())passage(z.reasoning,z.rating_type+' · '+z.rating+mt(z.reasoning,(z._original||z).reasoning),['r',i],z.rating_type==='ASMR'?20:14);
+  passage(d.decision_reasoning,'HAS committee findings'+mt(d.decision_reasoning,o.decision_reasoning),['f','decision_reasoning'],17);
  }
  return items.sort((a,b)=>b.score-a.score);
 }
@@ -246,8 +252,20 @@ function sampleCompare(){
  return `<div class="comparestart"><div class="card launch"><div class="emptyicon">${ico('Columns2',26)}</div><h2>What drove the verdicts?</h2><p>Choose two to four appraisals to compare clinical evidence, populations, costs and the committees’ own words.</p>${btn('addrecord','Plus','Select appraisal','primary')}</div>
  ${choices.length?`<h3>Explore a comparison</h3><div class="examples">${choices.map(([name,a,b,why])=>`<button class="card" data-act="example" data-val="${a},${b}"><span class="lineinfo">${flag(byId.get(a).agency)} ${a} ${flag(byId.get(b).agency)} ${b}</span><strong>${esc(name)} ${ico('GitCompare',18)}</strong><p>${esc(why)}</p></button>`).join('')}</div>`:''}</div>`;
 }
+// The source beside a quote: a checked page, the committee document and page it was found
+// on, or that document alone when the page is not known. Never the record page.
+function quoteSource(x){
+ if(x.checked)return refLink(x.url,x.page);
+ if(x.cite)return x.cite.what?(x.cite.page?link(withPage(x.cite.url,x.cite.page),x.cite.what+', p. '+x.cite.page,'pagelink','FileText'):x.cite.doc?.url?link(x.cite.doc.url,x.cite.what+' PDF · page not located','pagelink','FileText'):''):citeLink(x.cite,x.agency);
+ if(x.page&&x.url)return link(withPage(x.url,x.page),x.page_end&&x.page_end!==x.page?'pp. '+x.page+'–'+x.page_end:'p. '+x.page,'pagelink','FileText');
+ if(x.unconfirmed)return '<small class="citation">Source document not confirmed</small>';
+ if(x.unlocated&&x.url)return link(x.url,'Opinion PDF · page not located','pagelink','FileText');
+ if(x.agency&&x.agency!=='HAS'&&x.agency!=='G-BA'&&x.url)return link(x.url,'Source document','pagelink','FileText');
+ if(x.url&&/\.pdf(?:$|#)/i.test(x.url))return link(x.url,'Source PDF · page not given','pagelink','FileText');
+ return citeLink(null,x.agency);
+}
 function quoted(x){
- return `<div class="evidenceQuote"><div class="lineinfo"><b>${esc(x.type)}</b>${x.checked?'<small>Page checked</small>':''}${x.page?refLink(x.url,x.page):link(x.url,'Agency record','pagelink')}</div>
+ return `<div class="evidenceQuote"><div class="lineinfo"><b>${esc(x.type)}</b>${x.checked?'<small>Page checked</small>':''}${quoteSource(x)}</div>
  ${x.explain?`<p>${esc(x.explain)}</p>`:''}<blockquote class="equote" dir="auto">${excerpt(x.text,390)}</blockquote></div>`;
 }
 function rankedExcerpts(o){
@@ -270,7 +288,7 @@ function reasonCard(o,index){
  ${folded('Population and comparator',field('Population',summary(r,d),'',350)+field('Clinical comparator',o.comparatorText||'No structured clinical comparator. Check the committee record.')+(r.de?(d.groups||[]).map((g,i)=>field('Group '+(i+1)+' · '+(g.benefit_extent||'No recorded rating'),g.patient_subgroup)).join(''):''))}
  </div><div class="quotearea"><div class="micro">${ico('BookOpen',15)} Evidence excerpts</div>
  <div data-excerpts="${index}">${evidenceQuotes(o)}</div>
- ${folded('Full recorded reasoning',field(r.international?'Record notes':'Committee findings',d.decision_reasoning||'No narrative captured.','',900)+(!r.de?(d.ratings||[]).map(x=>field(x.rating_type+' · '+x.rating,x.reasoning,'',670)).join(''):''))}
+ ${folded('Full recorded reasoning',field(r.international?'Record notes':'Committee findings',d.decision_reasoning||'No narrative captured.',r.international?'':citeAnchor(d,['f','decision_reasoning'],d.decision_reasoning,r.agency),900)+(!r.de?(d.ratings||[]).map((x,i)=>field(x.rating_type+' · '+x.rating,x.reasoning,citeAnchor(d,['r',i],x.reasoning,r.agency),670)).join(''):''))}
  </div><div class="footlinks">${link(doc,r.agency+' source','textlink','FileText')}${btn('openrecord','PanelRightOpen','Full appraisal','outline small',r.id)}</div></section>`;
 }
 function reasoningView(rows,ds){

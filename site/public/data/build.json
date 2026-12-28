@@ -1,5 +1,5 @@
 {
- "published": "2026-12-27T21:58:59+00:00",
+ "published": "2026-12-28T21:47:03+00:00",
  "snapshot": "2026-11-07",
  "agencies": [
   "G-BA",
@@ -87,7 +87,12 @@
  },
  "english": {
   "records": 11677,
-  "bytes": 5026564
+  "bytes": 5026720
+ },
+ "quote_pages": {
+  "sentences": 47,
+  "located": 46,
+  "records": 2
  },
  "meaning": null,
  "pilot": {
@@ -102,5 +107,5 @@
   "encrypted": 4489
  },
  "files": 509,
- "bytes": 24666050
+ "bytes": 24816946
 }

@@ -124,10 +124,59 @@ function translated(d,en){
  for(const [k,v] of Object.entries(en.f||{}))out[k]=v;
  if(en.g)out.groups=(d.groups||[]).map((g,i)=>en.g[i]?{...g,...en.g[i],_original:g}:g);
  if(en.r)out.ratings=(d.ratings||[]).map((o,i)=>en.r[i]?{...o,reasoning:en.r[i],_original:o}:o);
+ if(en.c)out.citeEn=en.c;
  const swap=(rows,i,at,text)=>{const y=[...rows[i]];y[at]=text;return y};
  if(en.e)out.econ=(d.econ||[]).map((x,i,all)=>en.e[i]?swap(all,i,5,en.e[i]):x);
  if(en.p)out.passages=(d.passages||[]).map((x,i,all)=>en.p[i]?swap(all,i,2,en.p[i]):x);
  return out;
+}
+// ── Where a committee quote stands in the committee's own document ─────────────────────
+// d.cite (from tools/locate_committee_quotes.py, through publish_site.py) maps each
+// sentence of the HAS reasoning and opinion summary, and of the G-BA grounds, to the
+// page of the opinion or the Tragende Gründe it was found on; d.citeEn does the same
+// for the English. where is ['r', index of the rating] or ['f', field name]; shown is
+// the text as displayed; part the quoted stretch of it (all of it when empty).
+// Returns {url, name, page, pageEnd, doc} when at least 90% of the stretch was found on
+// those pages, else {doc} (the document alone: its page is not known), or null when no
+// document is indexed. With whole (a full text, not one quoted sentence), half of it found
+// is enough, marked partial. A record page is never offered as the source of a quote.
+function committeeCite(d,where,shown,part,whole=false){
+ const c=d?.cite;if(!c||!c.d?.length)return null;
+ const [kind,at]=where;
+ const rating=kind==='r'?d.ratings?.[at]:null;
+ const original=kind==='r'?(rating?._original||rating)?.reasoning:(d._original||d)[at];
+ const maps=shown===original?c:d.citeEn;
+ const segs=kind==='r'?maps?.r?.[at]:maps?.f?.[at];
+ const own=c.o!=null?c.d[c.o]:null,doc=own?{url:own[0],name:own[1]}:null;
+ if(!segs?.length)return {doc};
+ const flat=String(shown||'').replace(/\s+/g,' '),piece=String(part||'').replace(/\s+/g,' ').trim();
+ const from=piece?flat.indexOf(piece):0;
+ if(from<0)return {doc};
+ const to=piece?from+piece.length:flat.length;
+ let lo=Infinity,hi=-Infinity,k=-1,covered=0;
+ for(let i=0;i+4<segs.length;i+=5){
+  const [s,e,p,q,di]=segs.slice(i,i+5);
+  if(s<to&&e>from){covered+=Math.min(e,to)-Math.max(s,from);lo=Math.min(lo,p);hi=Math.max(hi,q);if(k<0)k=di}
+ }
+ const share=covered/Math.max(1,to-from);
+ if(k<0||!c.d[k]||share<(whole?0.5:0.9))return {doc};
+ return {url:c.d[k][0],name:c.d[k][1],page:lo,pageEnd:hi,doc,partial:share<0.9};
+}
+// The link beside a quote: the document and page, the document alone, or a plain note.
+function citeLink(cite,agency){
+ const what=agency==='G-BA'?'Tragende Gründe':'Opinion';
+ if(cite?.page){
+  const pages=cite.pageEnd&&cite.pageEnd!==cite.page?'pp. '+cite.page+'–'+cite.pageEnd:'p. '+cite.page;
+  return `<span class="citation" title="${esc((cite.name||what)+' · '+pages+(cite.partial?' · part of this text was found on these pages, the rest was not located':' · the wording was found on '+(cite.pageEnd&&cite.pageEnd!==cite.page?'these pages':'this page')))}">${link(withPage(cite.url,cite.page),what+', '+pages+(cite.partial?' · part located':''),'pagelink','FileText')}</span>`;
+ }
+ if(cite?.doc)return `<span class="citation" title="${esc((cite.doc.name||what)+' · this wording was not found on a page of the document')}">${link(cite.doc.url,what+' PDF · page not located','pagelink','FileText')}</span>`;
+ return '<small class="citation">No source document indexed</small>';
+}
+// A citation beside a full committee text (a field title's anchor), or nothing.
+function citeAnchor(d,where,text,agency){
+ if(!text)return '';
+ const c=committeeCite(d,where,text,'',true);
+ return c?' '+citeLink(c,agency):'';
 }
 // What every view shows: the record in the reader's chosen language. If the English
 // cannot be loaded, the original is shown rather than nothing.

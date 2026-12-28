@@ -45,8 +45,43 @@ def dataset(db,name):
         scan_method(found[k],t,'Economic extract',u or urls.get(k),p)
     for ref,method,excerpt,kind,url,page in db.execute("SELECT * FROM clinical.method_mentions"):
         found[ref].setdefault(method,dict(text=excerpt,type=kind,url=url or urls.get(ref),page=page))
+    cite_methods(db,found,main)
     for ref,m in found.items():
         if m and ref in urls:signals[ref]['methods']=m
     pages=db.execute('SELECT appraisal_id,document_page,source_text,source_url FROM has_economic_pages')
     docs={k:u for k,u in db.execute('SELECT appraisal_id,url FROM has_detail_header') if k in urls}
     return merge(dict(signals),pages,docs)
+def cite_methods(db,found,main):
+    """Give each method excerpt taken from committee wording the page of the committee's
+    PDF it stands on (tools/locate_committee_quotes.py). An excerpt whose page is not known
+    links the opinion PDF, not the record page; one from a document that was never named
+    gets no link at all."""
+    import explorer, quotes
+    index=explorer.citation_index(db)
+    texts=defaultdict(list)
+    for k,t in db.execute("SELECT appraisal_id,reasoning FROM has_ratings ORDER BY row_id"):texts[k].append(t)
+    decided={ref:t for ref,url,a,b,t in main}
+    agency=dict(db.execute("SELECT appraisal_id,agency FROM appraisal_refs WHERE agency IN ('HAS','G-BA')"))
+    for ref,m in found.items():
+        got=index.get(ref) or {}
+        urls=list(dict.fromkeys(v[2] for v in got.values()))
+        own=None
+        for name,x in m.items():
+            if x.get('page'):continue
+            kind=str(x.get('type') or '')
+            if kind.startswith('HAS · '):fulls=texts.get(ref,[])
+            elif kind=='Indexed decision text':fulls=[decided.get(ref)]
+            elif kind.startswith('Document extract'):fulls=[x['text']]
+            else:continue
+            hit=next((h for full in fulls if full and (h:=quotes.cite_part(full,x['text'],got,urls))),None) if urls else None
+            if hit:
+                x['url'],x['page']=hit[0],hit[1]
+                if hit[2]!=hit[1]:x['page_end']=hit[2]
+                if kind.startswith('Document extract'):x['type']='Document extract'
+                continue
+            if kind.startswith('Document extract'):
+                x['url']='';x['unconfirmed']=True
+            elif kind.startswith('HAS · '):
+                if own is None:
+                    own=next((u for u,n in quotes.candidates(db,ref,agency.get(ref,'HAS')) if not re.search(r'ceesp|economique|efficience',n,re.I)),'')
+                x['url']=own;x['unlocated']=True

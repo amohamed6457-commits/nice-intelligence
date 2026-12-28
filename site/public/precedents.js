@@ -196,7 +196,7 @@ const precedents=(()=>{
   const seen=new Set();
   const html=keys.map(k=>{
    const x=s.methods[k];if(seen.has(x.text))return '';seen.add(x.text);
-   if(x.type==='Indexed decision text')return `<p class="pc-note">Index summary · ${link(x.url,'Check agency wording')}</p><p>${esc(x.text)}</p>`;
+   if(x.type==='Indexed decision text'&&!x.page)return `<p class="pc-note">Index summary · ${link(x.url,'Check agency wording')}</p><p>${esc(x.text)}</p>`;
    return quoted({...x,type:k+' · '+x.type});
   }).filter(Boolean);
   return `<div class="pc-itc"><h3>${keys.map(esc).join(' · ')}</h3>${html[0]}${!short&&html.length>1?'<details><summary>More method excerpts</summary>'+html.slice(1).join('')+'</details>':''}</div>`;
@@ -208,17 +208,17 @@ const precedents=(()=>{
   }
   const finding=d.ratings?.find(t=>t.reasoning&&t.rating_type==='ASMR')||d.ratings?.find(t=>t.reasoning);
   const machine=' · English machine translation';
-  if(finding)return quoted({text:finding.reasoning,type:'HAS · '+finding.rating_type+(finding._original?machine:''),url:r.url});
+  if(finding)return quoted({text:finding.reasoning,type:'HAS · '+finding.rating_type+(finding._original?machine:''),agency:r.agency,cite:committeeCite(d,['r',d.ratings.indexOf(finding)],finding.reasoning,'',true)});
   const original=(d._original||d).decision_reasoning;
   if(!r.de&&original&&/\b(avis|favorable au|commission|service m.dical|traitement)\b/i.test(original))
-   return quoted({text:d.decision_reasoning,type:'HAS · published decision'+(d.decision_reasoning!==original?machine:''),url:r.url});
+   return quoted({text:d.decision_reasoning,type:'HAS · published decision'+(d.decision_reasoning!==original?machine:''),agency:r.agency,cite:committeeCite(d,['f','decision_reasoning'],d.decision_reasoning,'',true)});
   if(r.de){
    const p=d.passages?.find(p=>p[0].startsWith('Decision')&&p[2]);
    if(p){
     const raw=p[2].replace(/\s+/g,' ').trim(),m=raw.search(/(?:Anhaltspunkt|Hinweis|Beleg|Ein Zusatznutzen|Kein Zusatznutzen|(?:a |an )?(?:hint|indication|proof) of|an additional benefit|additional benefit (?:is|has)|no additional benefit)/i);
     const start=Math.max(0,m-90);
     const shown=p[2]!==(d._original?.passages||[])[d.passages.indexOf(p)]?.[2];
-    if(m>=0)return quoted({text:(start?'…':'')+raw.slice(start,start+460)+(raw.length>start+460?'…':''),type:'Resolution · passage starts on p. '+p[1]+(d._original&&shown?' · English machine translation':''),url:p[3],page:p[1]});
+    if(m>=0)return quoted({text:(start?'…':'')+raw.slice(start,start+460)+(raw.length>start+460?'…':''),type:'Resolution · passage starts on p. '+p[1]+(d._original&&shown?' · English machine translation':''),url:p[3],page:p[1],agency:r.agency,cite:{url:p[3],page:p[1],what:'Resolution'}});
    }
   }
   return `<p class="pc-note">No attributable committee wording indexed. ${link(o.doc,'Check source')}</p>`;

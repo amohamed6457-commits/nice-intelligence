@@ -4,6 +4,7 @@ from collections import defaultdict, Counter
 from pathlib import Path
 from urllib.parse import urlparse
 from store import records, sheet_select, qi, MARKETS, MARKET_COLUMNS, market_url
+import quotes
 def tidy(val):
     return re.sub(r'\s+',' ',str(val if val is not None else '')).strip()
 
@@ -186,8 +187,57 @@ def detail(db,ref):
     if has_price:detail.update(get(r,'public_pack_price_min_EUR public_pack_price_max_EUR priced_presentation_count'))
     detail.update(links)
     detail.update(warning=warning,pdf=url(r.get('resolution_source_url')))
-
+    cite=citations(db,ref,'G-BA' if de else 'HAS',detail)
+    if cite:detail['cite']=cite
     return detail
+
+# ── Where each quoted committee sentence stands in the committee's own PDF ───────────────
+# tools/locate_committee_quotes.py fills quote_pages; this turns it into a map per text
+# (quotes.page_map) so the browser cites "Opinion, p. 12" rather than the record page.
+_citation_cache={}
+def citation_index(db):
+    """{appraisal: {segment key: (page, page_end, document url)}}; empty before the
+    locator has run. Cached per database file and modification time."""
+    try:name=db.execute('PRAGMA database_list').fetchone()[2] or ''
+    except sqlite3.Error:name=''
+    try:stamp=os.stat(name).st_mtime if name else None
+    except OSError:stamp=None
+    hit=_citation_cache.get(name)
+    if hit and hit[0]==stamp and name:return hit[1]
+    found=defaultdict(dict);dead=set()
+    try:
+        for a,h,p,q,u in db.execute('SELECT appraisal_id,segment_hash,page,page_end,document_url FROM quote_pages WHERE page IS NOT NULL'):
+            found[a][h]=(p,q or p,u)
+        # documents the agency no longer serves: never offered as a source
+        dead={u for (u,) in db.execute("SELECT DISTINCT document_url FROM quote_documents WHERE status LIKE 'HTTP 4%'")}
+    except sqlite3.OperationalError:pass
+    found['']={'dead':dead}
+    _citation_cache[name]=(stamp,found)
+    return found
+def citations(db,ref,agency,detail):
+    """{'d': [[url, file], ...], 'o': index of the opinion itself, 'r': [page map of each
+    rating's reasoning], 'f': {'decision_reasoning': page map}} or None. 'o' is offered
+    as "page not located" when a sentence was not found; there is no other fallback."""
+    index=citation_index(db)
+    dead=index.get('',{}).get('dead',set())
+    cands=[c for c in quotes.candidates(db,ref,agency) if c[0] not in dead]
+    if not cands:return None
+    got=index.get(ref,{})
+    used={v[2] for v in got.values()}
+    docs=[(u,n) for u,n in cands if u in used] or []
+    # the committee's own document, offered when a sentence's page is not known: never the
+    # CEESP economic opinion, which is only searched for excerpts of its own
+    own=next((c for c in cands if not re.search(r'ceesp|economique|efficience',c[1],re.I)),None)
+    if own and own[0] not in {u for u,_ in docs}:docs.append(own)
+    if not docs:return None
+    urls=[u for u,_ in docs]
+    out={'d':[[u,n] for u,n in docs]}
+    if own:out['o']=urls.index(own[0])
+    r=[quotes.page_map(x.get('reasoning'),got,urls) for x in detail.get('ratings',[])]
+    if any(r):out['r']=r
+    m=quotes.page_map(detail.get('decision_reasoning'),got,urls)
+    if m:out['f']={'decision_reasoning':m}
+    return out
 def market_detail(db,agency,ref):
     record=dict(db.execute('SELECT * FROM appraisals WHERE appraisal_id=?',(ref,)).fetchone())
     result={k:record[k] for k in MARKET_COLUMNS if record[k] is not None}
@@ -329,6 +379,11 @@ def english(db,ref,d=None):
     if any(e):out['e']=e
     p=[translate(x[2]) for x in d.get('passages',[])]
     if any(p):out['p']=p
+    # the pages of the English, read off the original's (quotes.align)
+    c=d.get('cite') or {}
+    cr=[quotes.align(x.get('reasoning'),r[i],(c.get('r') or [])[i]) if i<len(c.get('r') or []) and r[i] else [] for i,x in enumerate(d.get('ratings',[]))]
+    cf={k:m for k in ('decision_reasoning',) if f.get(k) and (m:=quotes.align(d.get(k),f[k],(c.get('f') or {}).get(k)))}
+    if any(cr) or cf:out['c']={'r':cr,'f':cf}
     return out
 def clinical_counts(db):
     """{appraisal: endpoint tables} from the clinical supplement; empty when it is not attached."""

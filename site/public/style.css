@@ -308,3 +308,6 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 .pilotform .btn{justify-self:start}
 .pilotdone{display:flex;gap:8px;align-items:flex-start;color:var(--dark);line-height:1.5}
 #piloterr,#demoerr{color:#b4233c;font-size:.85rem;min-height:1.1em;margin:0}
+/* the page of the committee document a quote was found on */
+.citation{display:inline-flex;align-items:center;margin-left:auto}.fieldtitle .citation{margin-left:10px;font-weight:400}
+small.citation{color:var(--muted,#667);font-size:.78rem}

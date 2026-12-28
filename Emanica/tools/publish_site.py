@@ -14,7 +14,7 @@ access password exists (tools/site_access.py). Without one, they are left out.
 
 Then commit site/public and push; Cloudflare Pages deploys it.
 """
-import argparse, contextlib, datetime, gzip, io, json, os, pathlib, re, shutil, stat, sys, tempfile, time
+import argparse, contextlib, datetime, gzip, io, json, os, pathlib, re, shutil, sqlite3, stat, sys, tempfile, time
 
 HERE = pathlib.Path(__file__).resolve()
 EMANICA = HERE.parents[1]
@@ -270,6 +270,10 @@ def main():
             locked, markets_asof = pilot_counts(db)
             sync = db.execute("SELECT value FROM metadata WHERE key='has_econ_sync'").fetchone()
             coverage = [dict(r) for r in db.execute("SELECT * FROM coverage_by_agency WHERE agency IN ('G-BA','HAS')")]
+            try:    # tools/locate_committee_quotes.py: the pages quotes cite
+                quoted = db.execute("SELECT count(*),sum(page IS NOT NULL),count(DISTINCT CASE WHEN page IS NOT NULL THEN appraisal_id END) FROM quote_pages").fetchone()
+            except sqlite3.OperationalError:
+                quoted = None
         catalog, agencies = audit(draft / "data")
         check_pilot(draft / "data")
         copy_site(draft)
@@ -284,6 +288,7 @@ def main():
                  "snapshot": catalog["asof"], "agencies": agencies, "records": len(catalog["rows"]),
                  "coverage": coverage, "has_econ_sync": json.loads(sync[0]) if sync else None,
                  "english": {"records": english_records, "bytes": english_bytes},
+                 "quote_pages": {"sentences": quoted[0], "located": quoted[1] or 0, "records": quoted[2]} if quoted else None,
                  "meaning": {"records": vectors, "missing": len(texts) - vectors, "model": meaning.MODEL} if before else None,
                  "pilot": {"sources": locked, "compiled": markets_asof, "encrypted": pilot} if locked else None,
                  "files": len(files), "bytes": sum(f.stat().st_size for f in files)}
@@ -321,6 +326,12 @@ def main():
     for c in coverage:
         print(f"  {c['agency']}: {c['rows']:,} records, {c['detailed_rows']} with detailed economics")
     print(f"English (machine translation) for {english_records:,} records, {english_bytes / 1e6:.1f} MB loaded only on request.")
+    if quoted and quoted[0]:
+        print(f"Committee quotes: {quoted[1] or 0:,} of {quoted[0]:,} sentences cite the page of the opinion or Tragende Gründe "
+              f"they were found on ({quoted[2]:,} records); the rest link the document with 'page not located'.")
+    else:
+        print("Committee quotes: no pages located yet, so quotes link the opinion or Tragende Gründe PDF without a page. "
+              "Run tools/locate_committee_quotes.py, then publish again.")
     if build["meaning"] and build["meaning"]["missing"]:
         print(f"Meaning search: {build['meaning']['records']:,} records kept their vectors; {build['meaning']['missing']:,} new or changed "
               "records have none until you run tools/build_vectors.py.")

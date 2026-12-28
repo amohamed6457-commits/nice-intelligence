@@ -287,13 +287,13 @@ function clinical(r,d){
     Object.entries(titles).map(([k,l])=>field(l,translateFinding[s[k]]||s[k])).join('')+
     folded('Original wording',(s._original?field('Patient subgroup',o.patient_subgroup)+field('Comparator',o.benefit_comparator||o.comparator_therapy)+(o.benefit_comparator&&o.comparator_therapy?field('Specified comparator therapy',o.comparator_therapy):''):'')+field('Conclusion',o.benefit_conclusion)+Object.entries(titles).map(([k,l])=>field(l,o[k])).join('')),i===0);
   }).join(''):info('No structured subgroup findings are available for this record. Check the source documents.')}
-  ${field('Committee reasoning',d.decision_reasoning,'',320)}`;
+  ${field('Committee reasoning',d.decision_reasoning,citeAnchor(d,['f','decision_reasoning'],d.decision_reasoning,r.agency),320)}`;
  }
  const ratings=d.ratings||[];
  return `<h3>Clinical benefit</h3>
  ${info('SMR describes clinical benefit. ASMR describes improvement over the relevant comparator. A lower ASMR number indicates greater improvement.')}
- ${ratings.length?ratings.map((o,i)=>folded(esc(o.rating_type)+' · '+esc(o.rating),field('Committee reasoning',o.reasoning||'See the original opinion.','',440),i<2)).join(''):field('Committee findings',d.decision_reasoning||d.indication||'No structured rating in this snapshot.')}
- ${link(r.url,'Read the HAS opinion')}`;
+ ${ratings.length?ratings.map((o,i)=>folded(esc(o.rating_type)+' · '+esc(o.rating),field('Committee reasoning',o.reasoning||'See the original opinion.',o.reasoning?citeAnchor(d,['r',i],o.reasoning,r.agency):'',440),i<2)).join(''):field('Committee findings',d.decision_reasoning||d.indication||'No structured rating in this snapshot.',d.decision_reasoning?citeAnchor(d,['f','decision_reasoning'],d.decision_reasoning,r.agency):'')}
+ ${d.cite?.o!=null?link(d.cite.d[d.cite.o][0],'Read the Transparency Committee opinion (PDF)','textlink','FileText'):link(r.url,'HAS record page')}`;
 }
 function economics(r,d){
  if(r.international)return marketEconomics(r,d);
@@ -382,7 +382,7 @@ async function renderCompare(version){
  ${cmpRow('Record date',r=>esc(dateLabel(r)))}
  ${cmpRow('Outcome',r=>tag(r))}
  ${compareFocus==='Overview'?cmpRow('Procedure',r=>esc(r.procedure))+cmpRow('Indication',(r,d)=>excerpt(summary(r,d)))+cmpRow('Comparator',(r,d)=>excerpt(reviewedReasons[r.id]?.comparator||comparator(r,d)))+cmpRow('Findings',(r,d)=>excerpt(verdict(r,d))):''}
- ${compareFocus==='Clinical'?cmpRow('Population',(r,d)=>excerpt(d.patient_population||summary(r,d)))+cmpRow('Comparator',(r,d)=>excerpt(reviewedReasons[r.id]?.comparator||d.comparator_therapy||d.comparator))+cmpRow('Assessment',(r,d)=>r.international?excerpt(d.decision_raw||d.decision_reasoning||d.methodology_note):r.de?(d.groups||[]).map((g,i)=>folded('Group '+(i+1)+' · '+esc(g.benefit_extent||'See record'),field('Population',g.patient_subgroup)+field('Comparator',g.comparator_therapy)+field('Mortality',g.mortality)+field('Morbidity',g.morbidity)+field('Quality of life',g.quality_of_life)+field('Adverse events',g.adverse_events)+field('Certainty',g.certainty_raw))).join(''):(d.ratings||[]).map(x=>folded(esc(x.rating_type+' · '+x.rating),excerpt(x.reasoning))).join('')):''}
+ ${compareFocus==='Clinical'?cmpRow('Population',(r,d)=>excerpt(d.patient_population||summary(r,d)))+cmpRow('Comparator',(r,d)=>excerpt(reviewedReasons[r.id]?.comparator||d.comparator_therapy||d.comparator))+cmpRow('Assessment',(r,d)=>r.international?excerpt(d.decision_raw||d.decision_reasoning||d.methodology_note):r.de?(d.groups||[]).map((g,i)=>folded('Group '+(i+1)+' · '+esc(g.benefit_extent||'See record'),field('Population',g.patient_subgroup)+field('Comparator',g.comparator_therapy)+field('Mortality',g.mortality)+field('Morbidity',g.morbidity)+field('Quality of life',g.quality_of_life)+field('Adverse events',g.adverse_events)+field('Certainty',g.certainty_raw))).join(''):(d.ratings||[]).map((x,i)=>folded(esc(x.rating_type+' · '+x.rating),excerpt(x.reasoning)+'<div class="lineinfo">'+citeAnchor(d,['r',i],x.reasoning,r.agency)+'</div>')).join('')):''}
  ${compareFocus==='Economics'?cmpRow('Annual costs',(r,d)=>r.de?(d.costs||[]).filter(v=>v[1]==='Assessed medicine').slice(0,3).map(v=>`<div class="entry">${esc(v[0])} · ${euro(v[2],2)}${v[3]!=null&&v[2]!==v[3]?' – '+euro(v[3],2):''} ${pageLink(v[9],v[4])}</div>`).join(''):'')+cmpRow('ICER',(r,d)=>ceesp[r.id]?link(econSource(ceesp[r.id]),euro(ceesp[r.id][0])+' per QALY'):(r.icer?'See economic passages':''))+cmpRow('ICER comparator',r=>esc(econ.opinions[r.id]?.base?.comparator))+cmpRow('Cost evidence',r=>econJump(r)+((r.cost||r.econ||r.price||econ.opinions[r.id])?btn('openecon','ReceiptEuro','View economics','outline small',r.id):'')):''}
  ${cmpRow('Source',r=>link(r.url,'Agency record'))}
  </tbody></table></div>

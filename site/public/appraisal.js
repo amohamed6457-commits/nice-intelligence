@@ -110,7 +110,7 @@ const appraisal=(()=>{
    <tbody>${x.rows.map(row=>'<tr>'+row.map(y=>'<td>'+esc(y)+'</td>').join('')+'</tr>').join('')}</tbody></table></div>
    ${x.notes?.length?'<p class="pc-note">'+esc(Array.isArray(x.notes)?x.notes.join(' '):x.notes)+'</p>':''}</details>`).join('');
  }
- function clinicalFindings(r,ratings){
+ function clinicalFindings(r,d,ratings){
   const patterns=[
    ['Progression-free survival',/survie sans progression|\bSSP\b/i],['Overall survival',/survie globale|\bSG\b/i],
    ['Event-free survival',/survie sans [ée]v[ée]nement|\bEFS\b/i],['Disease-free survival',/survie sans maladie|\bDFS\b/i],
@@ -126,16 +126,17 @@ const appraisal=(()=>{
     const label=found.join(' · ');
     if(!label||seen.has(label))continue;
     seen.add(label);
-    lines.push(`<tr><th scope="row">${esc(label)}<small>ASMR ${esc(String(x.rating).toUpperCase())}</small></th><td>${excerpt(value.trim(),620)}</td></tr>`);
+    const cite=committeeCite(d,['r',d.ratings.indexOf(x)],x.reasoning,value.trim());
+    lines.push(`<tr><th scope="row">${esc(label)}<small>ASMR ${esc(String(x.rating).toUpperCase())}</small></th><td>${excerpt(value.trim(),620)}<div class="lineinfo">${citeLink(cite,r.agency)}</div></td></tr>`);
    }
   }
   if(!lines.length)return '';
-  return `<p class="pc-note">Clinical findings grouped by endpoint from the original HAS rating text. ${link(r.url,'HAS record')}</p>
+  return `<p class="pc-note">Clinical findings grouped by endpoint from the original HAS rating text. Each row links the page of the Transparency Committee opinion it was found on.</p>
    <div class="ap-scroll" tabindex="0"><table class="ap-results ap-finding"><thead><tr><th>Topic</th><th>Committee wording</th></tr></thead><tbody>${lines.join('')}</tbody></table></div>`;
  }
  function endpoints({r,d,s,ev,failed}){
   const outcomes=r.de?[]:(d.ratings||[]).filter(t=>t.rating_type==='ASMR'&&t.reasoning&&/survie|patients|étude|efficacit|qualité de vie|mortalit|comparaison|critère|tolérance/i.test(t.reasoning));
-  const findings=clinicalFindings(r,outcomes)||outcomes.slice(0,3).map(t=>`<div class="ap-outcome">${quoted({text:t.reasoning,type:'ASMR '+String(t.rating).toUpperCase()+' · clinical findings',url:r.url})}</div>`).join('');
+  const findings=clinicalFindings(r,d,outcomes)||outcomes.slice(0,3).map(t=>`<div class="ap-outcome">${quoted({text:t.reasoning,type:'ASMR '+String(t.rating).toUpperCase()+' · clinical findings',agency:r.agency,cite:committeeCite(d,['r',d.ratings.indexOf(t)],t.reasoning,'',true)})}</div>`).join('');
   return `<div class="ap-head"><h2>${ico('HeartPulse',21)}Endpoint findings</h2>${link(clinicalUrl(r,d)||r.url,'Clinical source')}</div>
    ${failed?'<p class="pc-note">The endpoint index could not load. '+btn('compareload','RotateCcw','Retry','ghost small')+'</p>':''}
    ${findings}
@@ -185,7 +186,7 @@ const appraisal=(()=>{
    <nav class="ap-nav" aria-label="Record sections">${nav.map(([id,n])=>`<button data-act="apjump" data-val="${id}">${n}</button>`).join('')}</nav>
    <section class="card ap-verdict" id="ap-verdict"><div class="ap-head"><h2>${ico('Landmark',21)}${esc(r.fullName)} · ${esc(r.kind)}</h2>${link(r.url,'Official source')}</div>
     <div class="ap-verdictline">${tag(r)}<span>${esc(r.procedure)}</span></div>
-    ${d.decision_reasoning?'<p>'+esc(d.decision_reasoning)+'</p>':''}
+    ${d.decision_reasoning?'<p>'+esc(d.decision_reasoning)+'</p>'+(r.international?'':'<div class="lineinfo">'+citeAnchor(d,['f','decision_reasoning'],d.decision_reasoning,r.agency)+'</div>'):''}
    </section>
    <section class="card" id="ap-evidence">${marketEvidence(r,d)}</section>
    ${prices?`<section class="card" id="ap-pricing">${marketEconomics(r,d)}</section>`:''}
