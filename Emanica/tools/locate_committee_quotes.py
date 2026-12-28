@@ -21,7 +21,7 @@ the PDFs themselves are deleted after reading unless you pass --keep-pdfs.
 Install PyMuPDF for speed (py -3 -m pip install pymupdf); pypdf or pdfplumber also work."""
 import argparse, csv, datetime, hashlib, http.client, json, os, pathlib, re, socket, sqlite3, ssl, sys, time
 import urllib.error, urllib.request
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse, urlsplit, urlunsplit
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -36,9 +36,19 @@ CREATE TABLE IF NOT EXISTS quote_documents(
 CREATE TABLE IF NOT EXISTS quote_pages(
   appraisal_id TEXT NOT NULL, agency TEXT, segment_hash TEXT NOT NULL, field TEXT,
   page INTEGER, page_end INTEGER, quality TEXT, document_url TEXT, also_pages TEXT,
-  sentence TEXT, checked_at TEXT,
+  sentence TEXT, checked_at TEXT, near_page INTEGER, near_share REAL, near_document TEXT,
   PRIMARY KEY(appraisal_id, segment_hash));
 """
+PAGE_COLUMNS = ('appraisal_id,agency,segment_hash,field,page,page_end,quality,document_url,also_pages,'
+                'sentence,checked_at,near_page,near_share,near_document')
+
+
+def upgrade(db):
+    """Tables made by the first version lack the nearest-page columns."""
+    have = {r[1] for r in db.execute('PRAGMA table_info(quote_pages)')}
+    for col, kind in (('near_page', 'INTEGER'), ('near_share', 'REAL'), ('near_document', 'TEXT')):
+        if col not in have:
+            db.execute(f'ALTER TABLE quote_pages ADD COLUMN {col} {kind}')
 UA = 'Mozilla/5.0 (compatible; emanica-citation-check/1.1; research use, one request at a time)'
 HEADERS = {'User-Agent': UA, 'Accept': 'application/pdf,*/*;q=0.8', 'Accept-Language': 'fr,de;q=0.9,en;q=0.8'}
 MAX_BYTES = 80 * 1024 * 1024
@@ -83,6 +93,30 @@ def sentences_of(db, ref, agency):
 
 
 # ── Getting a document's page text ────────────────────────────────────────────────────
+SAFE = "/:@!$&'()*+,;=-._~%"
+
+
+def addresses(url):
+    """The address as a browser sends it (accents and spaces percent-encoded as UTF-8),
+    then, for a name with accents, the older Latin-1 form some servers still use."""
+    s = urlsplit(url.strip())
+    out = []
+    for enc in ('utf-8', 'latin-1'):
+        try:
+            path = quote(s.path, safe=SAFE, encoding=enc, errors='strict')
+            query = quote(s.query, safe=SAFE + '?', encoding=enc, errors='strict')
+        except UnicodeError:
+            continue
+        address = urlunsplit((s.scheme, s.netloc, path, query, ''))
+        if address not in out:
+            out.append(address)
+        if url.isascii():
+            break
+    if not out:
+        raise ValueError('address cannot be encoded')
+    return out
+
+
 def reason(exc):
     """A short, plain reason a download failed."""
     r = getattr(exc, 'reason', exc)
@@ -138,7 +172,12 @@ class Fetcher:
                 hit.unlink(missing_ok=True)
         pdf = self.cache / (hashlib.sha1(url.encode('utf-8')).hexdigest()[:20] + '.pdf')
         if not (pdf.exists() and pdf.stat().st_size > 2000):
-            status = self.download(url, agency, pdf)
+            try:
+                status = self.download(url, agency, pdf)
+            except (SystemExit, KeyboardInterrupt):
+                raise
+            except Exception as exc:                     # anything unforeseen: this document only
+                status = f'download failed ({type(exc).__name__}: {str(exc)[:80]})'
             if status != 'ok':
                 return None, status
         try:
@@ -154,6 +193,18 @@ class Fetcher:
     def download(self, url, agency, path):
         if not quotes.allowed(url, agency):
             return 'not an agency address'
+        try:
+            tries = addresses(url)
+        except ValueError:
+            return 'bad address'
+        status = 'bad address'
+        for address in tries:
+            status = self.get(address, agency, path)
+            if status not in ('HTTP 404', 'HTTP 410'):
+                break
+        return status
+
+    def get(self, address, agency, path):
         wait = self.pause - (time.time() - self.last)
         if wait > 0:
             time.sleep(wait)
@@ -162,7 +213,7 @@ class Fetcher:
             self.last = time.time()
             pause = 5 * (attempt + 1)
             try:
-                req = urllib.request.Request(url, headers=HEADERS)
+                req = urllib.request.Request(address, headers=HEADERS)
                 with urllib.request.urlopen(req, timeout=120, context=self.context) as res:
                     if not quotes.allowed(res.geturl(), agency):
                         return 'redirected away from the agency'
@@ -184,6 +235,8 @@ class Fetcher:
                 why = f'HTTP {exc.code}'
                 if exc.code in (403, 429):
                     pause = 20 * (attempt + 1)
+            except (ValueError, http.client.InvalidURL) as exc:
+                return f'bad address ({type(exc).__name__})'  # not the site's doing: no retry
             except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
                 why = reason(exc)
                 if why.startswith('certificate check failed') and self.context is None:
@@ -227,6 +280,8 @@ def main():
     ap.add_argument('--recheck', action='store_true', help='locate again records already done')
     ap.add_argument('--keep-pdfs', action='store_true', help='keep the downloaded PDFs in the cache folder')
     ap.add_argument('--dry-run', action='store_true', help='count what would be read, download nothing')
+    ap.add_argument('--sample', type=int, metavar='N', help='write N random matches made across a page break or with '
+                    'wording differences to quote_check_sample.csv, with the page text around each, and stop (no downloads)')
     args = ap.parse_args()
     if not args.db:
         sys.exit('Pass --db with the path of your Emanica database (or set EMANICA_DB).')
@@ -256,89 +311,98 @@ def main():
             break
     if not args.dry_run:
         db.executescript(SCHEMA)
+        upgrade(db)
+    if args.sample:
+        try:
+            sample(db, path, cache, args.sample)
+        finally:
+            db.close()
+        return
     records = plan(db, args)
     fetch = Fetcher(cache, args.keep_pdfs, args.pause)
-    tally = dict(records=0, skipped=0, sentences=0, exact=0, split=0, close=0, missing=0, nodoc=0, failed=0)
-    report, started, failures = [], time.time(), {}
+    tally = dict(records=0, skipped=0, sentences=0, exact=0, split=0, close=0, missing=0, nodoc=0, failed=0, errors=0)
+    started, failures, in_a_row = time.time(), {}, 0
+    put = f'INSERT OR REPLACE INTO quote_pages({PAGE_COLUMNS}) VALUES ({",".join("?" * 14)})'
     try:
         for n, (ref, agency) in enumerate(records, 1):
             if args.limit and tally['records'] >= args.limit:
                 break
-            want = sentences_of(db, ref, agency)
-            if not want:
-                continue
-            if not args.recheck and not args.dry_run:
-                rows = db.execute('SELECT segment_hash,page FROM quote_pages WHERE appraisal_id=?', (ref,)).fetchall()
-                # a download that failed is tried again; a page that was searched is not
-                retry = db.execute("SELECT 1 FROM quote_documents WHERE appraisal_id=? AND status LIKE 'download failed%' LIMIT 1", (ref,)).fetchone()
-                done = {h for h, page in rows if page is not None or not retry}
-                if set(want) <= done:
-                    tally['skipped'] += 1
+            try:
+                want = sentences_of(db, ref, agency)
+                if not want:
                     continue
-                want = {h: v for h, v in want.items() if h not in done}
-            docs = quotes.candidates(db, ref, agency)[:args.max_docs]
-            tally['records'] += 1
-            tally['sentences'] += len(want)
-            if args.dry_run:
-                tally['nodoc'] += not docs
-                continue
-            if args.recheck:
-                db.execute('DELETE FROM quote_pages WHERE appraisal_id=?', (ref,))
-            if not docs:
-                tally['nodoc'] += 1
-                tally['missing'] += len(want)
-                if len(report) < 5000:
-                    report.append([ref, agency, 'all', 'no opinion or Tragende Gründe PDF indexed', '', '', ''])
-                continue
-            left, tried, near, notes = dict(want), [], {}, []
-            for url, name in docs:
-                if not left:
-                    break
-                pages, status = fetch.pages(db, ref, agency, url)
-                tried.append(url)
-                got = 0
-                if pages:
-                    for h, (field, sentence, lt) in list(left.items()):
-                        hit = quotes.locate(lt, pages)
-                        if not hit:
-                            # for the report only: the page holding most of it, if any
-                            page, share = quotes.nearest(lt, pages)
-                            if page and share > near.get(h, (0,))[0]:
-                                near[h] = (share, page, len(tried))
-                            continue
-                        page, end, quality, every = hit
-                        db.execute('INSERT OR REPLACE INTO quote_pages VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                                   (ref, agency, h, field, page, end, quality, url,
-                                    json.dumps(every[1:6]) if len(every) > 1 else None, sentence[:400], now()))
-                        tally[quality] += 1
-                        got += 1
-                        del left[h]
-                    size = sum(map(len, pages))
-                    notes.append(f'{name}: {got} placed ({len(pages)} pages, {size // 1000:,}k letters'
-                                 + ('' if status == 'read' else f', {status}') + ')')
-                else:
-                    tally['failed'] += 1
-                    failures[status] = failures.get(status, 0) + 1
-                    notes.append(f'{name}: {status}')
-                    if tally['failed'] <= 10:
-                        print(f'  {ref}: could not read {name} ({status})', flush=True)
-                    if len(report) < 5000:
-                        report.append([ref, agency, 'document could not be read', url, '', '', status])
-                db.execute('INSERT OR REPLACE INTO quote_documents VALUES (?,?,?,?,?,?,?,?,?)',
-                           (ref, agency, url, name, len(pages) if pages else None, status, got, len(want), now()))
-            for h, (field, sentence, lt) in left.items():
-                db.execute('INSERT OR REPLACE INTO quote_pages VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-                           (ref, agency, h, field, None, None, 'not found', tried[0] if tried else None, None, sentence[:400], now()))
-                tally['missing'] += 1
-                if len(report) < 5000:
-                    share, page, doc = near.get(h, (0, None, 0))
-                    where = '' if not page else (f'{page}' if len(tried) == 1 else f'{page} (document {doc})')
-                    report.append([ref, agency, field, ' | '.join(tried), where, f'{share:.0%}' if page else '', sentence])
-            if len(records) <= 20:
-                print(f'  {ref} ({agency}): {len(want) - len(left)} of {len(want)} sentences placed · ' + '; '.join(notes), flush=True)
-            if tally['records'] % 20 == 0:
-                db.commit()
-            if tally['records'] % 25 == 0:
+                if not args.recheck and not args.dry_run:
+                    rows = db.execute('SELECT segment_hash,page FROM quote_pages WHERE appraisal_id=?', (ref,)).fetchall()
+                    # a download that failed is tried again; a page that was searched is not
+                    retry = db.execute("SELECT 1 FROM quote_documents WHERE appraisal_id=? AND status LIKE 'download failed%' LIMIT 1", (ref,)).fetchone()
+                    done = {h for h, page in rows if page is not None or not retry}
+                    if set(want) <= done:
+                        tally['skipped'] += 1
+                        continue
+                    want = {h: v for h, v in want.items() if h not in done}
+                docs = quotes.candidates(db, ref, agency)[:args.max_docs]
+                tally['records'] += 1
+                tally['sentences'] += len(want)
+                if args.dry_run:
+                    tally['nodoc'] += not docs
+                    continue
+                if args.recheck:
+                    db.execute('DELETE FROM quote_pages WHERE appraisal_id=?', (ref,))
+                    db.execute('DELETE FROM quote_documents WHERE appraisal_id=?', (ref,))
+                left, tried, near, notes = dict(want), [], {}, []
+                if not docs:
+                    tally['nodoc'] += 1
+                for url, name in docs:
+                    if not left:
+                        break
+                    pages, status = fetch.pages(db, ref, agency, url)
+                    tried.append(url)
+                    got = 0
+                    if pages:
+                        for h, (field, sentence, lt) in list(left.items()):
+                            hit = quotes.locate(lt, pages)
+                            if not hit:
+                                # for the report only: the page holding most of it, if any
+                                page, share = quotes.nearest(lt, pages)
+                                if page and share > near.get(h, (0,))[0]:
+                                    near[h] = (share, page, url)
+                                continue
+                            page, end, quality, every = hit
+                            db.execute(put, (ref, agency, h, field, page, end, quality, url,
+                                             json.dumps(every[1:6]) if len(every) > 1 else None, sentence[:400], now(),
+                                             None, None, None))
+                            tally[quality] += 1
+                            got += 1
+                            del left[h]
+                        size = sum(map(len, pages))
+                        notes.append(f'{name}: {got} placed ({len(pages)} pages, {size // 1000:,}k letters'
+                                     + ('' if status == 'read' else f', {status}') + ')')
+                    else:
+                        tally['failed'] += 1
+                        failures[status] = failures.get(status, 0) + 1
+                        notes.append(f'{name}: {status}')
+                        if tally['failed'] <= 10:
+                            print(f'  {ref}: could not read {name} ({status})', flush=True)
+                    db.execute('INSERT OR REPLACE INTO quote_documents VALUES (?,?,?,?,?,?,?,?,?)',
+                               (ref, agency, url, name, len(pages) if pages else None, status, got, len(want), now()))
+                for h, (field, sentence, lt) in left.items():
+                    share, page, doc = near.get(h, (None, None, None))
+                    db.execute(put, (ref, agency, h, field, None, None, 'not found', tried[0] if tried else None, None,
+                                     sentence[:400], now(), page, round(share, 3) if share else None, doc))
+                    tally['missing'] += 1
+                if len(records) <= 20:
+                    print(f'  {ref} ({agency}): {len(want) - len(left)} of {len(want)} sentences placed · '
+                          + ('; '.join(notes) or 'no opinion or Tragende Gründe PDF indexed'), flush=True)
+                db.commit()                   # each record is saved as soon as it is done
+                in_a_row = 0
+            except Exception as exc:          # one record's trouble never ends the run
+                db.rollback()
+                tally['errors'] += 1
+                in_a_row += 1
+                print(f'  {ref}: skipped after an error ({type(exc).__name__}: {str(exc)[:120]}); it is tried again next run', flush=True)
+                if in_a_row >= 10:
+                    raise
+            if tally['records'] % 25 == 0 and tally['records'] and not args.dry_run:
                 found = tally['exact'] + tally['split'] + tally['close']
                 rate = (time.time() - started) / max(1, tally['records'])
                 left_n = (min(len(records), args.limit or len(records)) - n) * rate
@@ -348,32 +412,98 @@ def main():
     except KeyboardInterrupt:
         print('\nStopped. What was found so far is saved; run the same command to carry on.')
     finally:
-        if not args.dry_run:
+        if args.dry_run:
+            db.close()
+        else:
             db.commit()
-        db.close()
-
-    found = tally['exact'] + tally['split'] + tally['close']
+            try:
+                summary(db, path, tally, failures)
+            finally:
+                db.close()
     if args.dry_run:
         print(f'{tally["records"]:,} records with {tally["sentences"]:,} sentences to locate;'
               f' {tally["nodoc"]:,} have no opinion or Tragende Gründe PDF indexed.')
-        return
+
+
+def around(seg, text, size=12):
+    """(letters of the page around a sentence, share of its 12-letter pieces on the page):
+    the densest stretch holding its pieces, for a person to compare by eye."""
+    starts = list(range(0, max(1, len(seg) - size + 1), size))
+    pos = sorted(k for k in (text.find(seg[j:j + size]) for j in starts) if k >= 0)
+    if not pos:
+        return '', 0.0
+    span = int(1.5 * len(seg)) + 40
+    best = max(pos, key=lambda p: sum(1 for q in pos if p <= q <= p + span))
+    return text[max(0, best - 60):best + span + 60], len(pos) / len(starts)
+
+
+def sample(db, path, cache, n):
+    """quote_check_sample.csv: random placements made across a page break or with small
+    wording differences, each with the page text around it, to check they are right."""
+    fetch = Fetcher(cache, False, 0)
+    rows = db.execute("SELECT appraisal_id, agency, field, quality, page, page_end, document_url, sentence FROM quote_pages "
+                      "WHERE quality IN ('close','split') ORDER BY random() LIMIT ?", (n,)).fetchall()
+    out = []
+    for ref, agency, field, quality, page, end, url, sentence in rows:
+        hit = fetch.cached(url)
+        if not hit.exists():
+            continue
+        pages = quotes.load_pages(hit)
+        if not 1 <= page <= len(pages):
+            continue
+        text = pages[page - 1] + (pages[end - 1] if end and end != page and end <= len(pages) else '')
+        window, share = around(quotes.letters(sentence), text)
+        out.append([ref, agency, field, 'across a page break or footnote' if quality == 'split' else 'small wording differences',
+                    f'{page}' + (f'-{end}' if end and end != page else ''), url.rsplit('/', 1)[-1], sentence,
+                    f'{share:.0%}', window])
+    target = path.parent / 'quote_check_sample.csv'
+    with open(target, 'w', newline='', encoding='utf-8-sig') as fh:
+        w = csv.writer(fh)
+        w.writerow(['Appraisal', 'Agency', 'Field', 'Match', 'Page', 'Document', 'Sentence',
+                    'Share of the sentence on the page', 'Page text around it (letters only)'])
+        w.writerows(out)
+    print(f'{len(out):,} placements to check are in {target}')
+
+
+def summary(db, path, tally, failures):
+    """What this run did, and a report of everything still not placed, from every run."""
     def count(n, word):
         return f'{n:,} {word}' + ('' if n == 1 else 's')
+    found = tally['exact'] + tally['split'] + tally['close']
     print(f'\n{count(tally["records"], "record")} read ({tally["skipped"]:,} already done).'
           f'\n{found:,} of {count(tally["sentences"], "sentence")} placed on a page'
           f' ({100 * found / max(1, tally["sentences"]):.0f}%): {tally["exact"]:,} word for word,'
           f' {tally["split"]:,} across a page break or footnote, {tally["close"]:,} with small wording differences.'
           f'\n{tally["missing"]:,} not found; {count(tally["nodoc"], "record")} with no PDF indexed;'
           f' {count(tally["failed"], "document")} could not be read'
-          + (': ' + '; '.join(k + (f' ×{v}' if v > 1 else '') for k, v in sorted(failures.items(), key=lambda x: -x[1])) if failures else '') + '.')
-    if report:
-        out = path.parent / 'quote_locator_report.csv'
+          + (': ' + '; '.join(k + (f' ×{v}' if v > 1 else '') for k, v in sorted(failures.items(), key=lambda x: -x[1])) if failures else '') + '.'
+          + (f'\n{count(tally["errors"], "record")} skipped after an error (tried again next run).' if tally['errors'] else ''))
+    total, placed = db.execute('SELECT count(*), sum(page IS NOT NULL) FROM quote_pages').fetchone()
+    if total:
+        print(f'In the database so far: {placed or 0:,} of {total:,} sentences placed ({100 * (placed or 0) / total:.0f}%).')
+    docs = {}
+    for ref, url, status in db.execute('SELECT appraisal_id, document_url, status FROM quote_documents ORDER BY rowid'):
+        docs.setdefault(ref, []).append((url, status))
+    rows = []
+    for ref, agency, field, sentence, near_page, near_share, near_doc in db.execute(
+            'SELECT appraisal_id, agency, field, sentence, near_page, near_share, near_document FROM quote_pages '
+            'WHERE page IS NULL ORDER BY appraisal_id, field LIMIT 50000'):
+        mine = docs.get(ref, [])
+        read = [u for u, st in mine if st == 'read' or str(st).startswith('no text')]
+        why = ('no opinion or Tragende Gründe PDF indexed' if not mine else
+               'not found on any page' if read else
+               'document could not be read: ' + '; '.join(sorted({st for _, st in mine})))
+        rows.append([ref, agency, field, why, ' | '.join(u for u, _ in mine),
+                     near_page or '', f'{near_share:.0%}' if near_share else '',
+                     (near_doc or '').rsplit('/', 1)[-1], sentence])
+    out = path.parent / 'quote_locator_report.csv'
+    if rows:
         with open(out, 'w', newline='', encoding='utf-8-sig') as fh:
             w = csv.writer(fh)
-            w.writerow(['Appraisal', 'Agency', 'Field', 'Documents searched', 'Nearest page',
-                        'Share of the sentence on that page', 'Sentence not found, or why a document could not be read'])
-            w.writerows(report)
-        print(f'Sentences not found, and documents that could not be read, are listed in {out}')
+            w.writerow(['Appraisal', 'Agency', 'Field', 'Why', 'Documents searched', 'Nearest page',
+                        'Share of the sentence on that page', 'Nearest document', 'Sentence not found'])
+            w.writerows(rows)
+        print(f'Every sentence still not placed ({len(rows):,}), with the reason, is listed in {out}')
     print('Next: py -3 Emanica\\tools\\publish_site.py, so the pages appear beside the quotes.')
 
 
