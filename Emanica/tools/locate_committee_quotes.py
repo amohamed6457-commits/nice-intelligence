@@ -15,8 +15,11 @@ It only downloads from has-sante.fr and g-ba.de, one file at a time with a pause
 an IQWiG report, a transcript, a summary or an English version. It can be stopped at any
 point (Ctrl+C) and run again: finished records are skipped. Every page is read from the
 document at the address the Explorer links, never from an older copy. The page text it keeps
-(letters only, a few kilobytes a document) goes beside the database in quote_cache;
-the PDFs themselves are deleted after reading unless you pass --keep-pdfs.
+(letters, and the signs letters leave out: < ≤ > ≥ before a number, + or − after a marker
+such as HER2; a few kilobytes a document) goes beside the database in quote_cache; the
+PDFs themselves are deleted after reading unless you pass --keep-pdfs. Page text kept by
+an earlier version has no signs: a document is read again when a quote with a sign stands
+on more than one of its pages.
 
 Install PyMuPDF for speed (py -3 -m pip install pymupdf); pypdf or pdfplumber also work."""
 import argparse, csv, datetime, hashlib, http.client, json, os, pathlib, re, socket, sqlite3, ssl, sys, time
@@ -80,14 +83,15 @@ def texts(db, ref, agency):
 
 
 def sentences_of(db, ref, agency):
-    """{segment key: (field, sentence, letters)} for one record, longest stretches only."""
+    """{segment key: (field, sentence, letters to look for)} for one record. Headings and
+    notes the agency's web page adds are left out: they are not the committee's words."""
     found = {}
     for field, text in texts(db, ref, agency):
         t, spans = quotes.segments(text)
         for s, e in spans:
             sentence = t[s:e].strip()
-            lt = quotes.letters(sentence)
-            if len(lt) >= quotes.MIN_LETTERS:
+            lt = quotes.core(quotes.letters(sentence))
+            if lt:
                 found.setdefault(quotes.key(sentence), (field, sentence, lt))
     return found
 
@@ -161,10 +165,12 @@ class Fetcher:
         # 'pages-2': text read from the live document, never from an older copy
         return self.cache / (hashlib.sha1(('pages-2 ' + url).encode('utf-8')).hexdigest()[:20] + '.json.gz')
 
-    def pages(self, db, ref, agency, url):
-        """(letters of each page, status) for the document at this address."""
+    def pages(self, db, ref, agency, url, again=False):
+        """(letters and signs of each page, status) for the document at this address.
+        again: read the document again, though its letters are kept (kept by a version
+        that did not keep its signs); the letters kept stay if it cannot be read."""
         hit = self.cached(url)
-        if hit.exists():
+        if hit.exists() and not again:
             try:
                 pages = quotes.load_pages(hit)
                 return pages, 'read' if any(len(p) > 200 for p in pages) else 'no text layer (scanned)'
@@ -184,10 +190,9 @@ class Fetcher:
             raw = quotes.pdf_pages(pdf)
         except Exception as exc:
             return None, f'unreadable PDF ({type(exc).__name__})'
-        quotes.save_pages(hit, raw)
+        pages = quotes.save_pages(hit, raw)
         if not self.keep:
             pdf.unlink(missing_ok=True)
-        pages = [quotes.letters(p) for p in raw]
         return pages, 'read' if any(len(p) > 200 for p in pages) else 'no text layer (scanned)'
 
     def download(self, url, agency, path):
@@ -252,6 +257,22 @@ class Fetcher:
 
 
 # ── The run ───────────────────────────────────────────────────────────────────────────
+def match(pages, left):
+    """({segment key: (page, page_end, quality, all_pages)}, unsure) for the sentences
+    still to place, on one document's pages; unsure: the keys of those not placed because
+    they stand on more than one page and no page shows their sign (≥ or <, + or −)."""
+    hits, unsure = {}, set()
+    for h, (field, sentence, lt) in left.items():
+        report = {}
+        hit = quotes.locate(lt, pages, quotes.key_tokens(sentence, lt), lead_in=sentence.rstrip().endswith(':'),
+                            rules=quotes.checks(sentence, lt), report=report)
+        if hit:
+            hits[h] = hit
+        elif report:
+            unsure.add(h)
+    return hits, unsure
+
+
 def plan(db, args):
     sql = """SELECT a.appraisal_id,a.agency,COALESCE(NULLIF(a.decision_date,''),NULLIF(a.publication_date,''),'') d
              FROM appraisals a WHERE a.agency IN ('HAS','G-BA')"""
@@ -320,7 +341,8 @@ def main():
         return
     records = plan(db, args)
     fetch = Fetcher(cache, args.keep_pdfs, args.pause)
-    tally = dict(records=0, skipped=0, sentences=0, exact=0, split=0, close=0, missing=0, nodoc=0, failed=0, errors=0)
+    tally = dict(records=0, skipped=0, sentences=0, exact=0, split=0, close=0, missing=0, nodoc=0, failed=0, errors=0,
+                 reread=0, unsure=0)
     started, failures, in_a_row = time.time(), {}, 0
     put = f'INSERT OR REPLACE INTO quote_pages({PAGE_COLUMNS}) VALUES ({",".join("?" * 14)})'
     try:
@@ -349,7 +371,7 @@ def main():
                 if args.recheck:
                     db.execute('DELETE FROM quote_pages WHERE appraisal_id=?', (ref,))
                     db.execute('DELETE FROM quote_documents WHERE appraisal_id=?', (ref,))
-                left, tried, near, notes = dict(want), [], {}, []
+                left, tried, near, notes, unsure_all = dict(want), [], {}, [], set()
                 if not docs:
                     tally['nodoc'] += 1
                 for url, name in docs:
@@ -359,8 +381,20 @@ def main():
                     tried.append(url)
                     got = 0
                     if pages:
+                        hits, unsure = match(pages, left)
+                        if unsure and pages[0].signs is None:
+                            # a quote with a sign (TPS < 50 %) stands on more than one page,
+                            # and this document's signs were not kept: read it again
+                            again, why = fetch.pages(db, ref, agency, url, again=True)
+                            if again:
+                                pages, status = again, why
+                                hits, unsure = match(pages, left)
+                                tally['reread'] += 1
+                            elif tally['failed'] <= 10:
+                                print(f'  {ref}: could not read {name} again for its signs ({why})', flush=True)
+                        unsure_all |= unsure
                         for h, (field, sentence, lt) in list(left.items()):
-                            hit = quotes.locate(lt, pages)
+                            hit = hits.get(h)
                             if not hit:
                                 # for the report only: the page holding most of it, if any
                                 page, share = quotes.nearest(lt, pages)
@@ -385,6 +419,7 @@ def main():
                             print(f'  {ref}: could not read {name} ({status})', flush=True)
                     db.execute('INSERT OR REPLACE INTO quote_documents VALUES (?,?,?,?,?,?,?,?,?)',
                                (ref, agency, url, name, len(pages) if pages else None, status, got, len(want), now()))
+                tally['unsure'] += len(unsure_all & set(left))
                 for h, (field, sentence, lt) in left.items():
                     share, page, doc = near.get(h, (None, None, None))
                     db.execute(put, (ref, agency, h, field, None, None, 'not found', tried[0] if tried else None, None,
@@ -426,15 +461,15 @@ def main():
 
 
 def around(seg, text, size=12):
-    """(letters of the page around a sentence, share of its 12-letter pieces on the page):
-    the densest stretch holding its pieces, for a person to compare by eye."""
+    """(letters of the page around a sentence, with its signs, share of its 12-letter
+    pieces on the page): the densest stretch holding its pieces, to compare by eye."""
     starts = list(range(0, max(1, len(seg) - size + 1), size))
     pos = sorted(k for k in (text.find(seg[j:j + size]) for j in starts) if k >= 0)
     if not pos:
         return '', 0.0
     span = int(1.5 * len(seg)) + 40
     best = max(pos, key=lambda p: sum(1 for q in pos if p <= q <= p + span))
-    return text[max(0, best - 60):best + span + 60], len(pos) / len(starts)
+    return quotes.shown(text, best - 60, best + span + 60), len(pos) / len(starts)
 
 
 def sample(db, path, cache, n):
@@ -451,7 +486,7 @@ def sample(db, path, cache, n):
         pages = quotes.load_pages(hit)
         if not 1 <= page <= len(pages):
             continue
-        text = pages[page - 1] + (pages[end - 1] if end and end != page and end <= len(pages) else '')
+        text = quotes._join(pages[page - 1], pages[end - 1]) if end and end != page and end <= len(pages) else pages[page - 1]
         window, share = around(quotes.letters(sentence), text)
         out.append([ref, agency, field, 'across a page break or footnote' if quality == 'split' else 'small wording differences',
                     f'{page}' + (f'-{end}' if end and end != page else ''), url.rsplit('/', 1)[-1], sentence,
@@ -460,7 +495,7 @@ def sample(db, path, cache, n):
     with open(target, 'w', newline='', encoding='utf-8-sig') as fh:
         w = csv.writer(fh)
         w.writerow(['Appraisal', 'Agency', 'Field', 'Match', 'Page', 'Document', 'Sentence',
-                    'Share of the sentence on the page', 'Page text around it (letters only)'])
+                    'Share of the sentence on the page', 'Page text around it (letters and signs only)'])
         w.writerows(out)
     print(f'{len(out):,} placements to check are in {target}')
 
@@ -477,7 +512,11 @@ def summary(db, path, tally, failures):
           f'\n{tally["missing"]:,} not found; {count(tally["nodoc"], "record")} with no PDF indexed;'
           f' {count(tally["failed"], "document")} could not be read'
           + (': ' + '; '.join(k + (f' ×{v}' if v > 1 else '') for k, v in sorted(failures.items(), key=lambda x: -x[1])) if failures else '') + '.'
-          + (f'\n{count(tally["errors"], "record")} skipped after an error (tried again next run).' if tally['errors'] else ''))
+          + (f'\n{count(tally["errors"], "record")} skipped after an error (tried again next run).' if tally['errors'] else '')
+          + (f'\n{count(tally["reread"], "document")} read again for the signs its letters leave out (≥ < + −).'
+             if tally['reread'] else '')
+          + (f'\n{count(tally["unsure"], "sentence")} with such a sign left without a page: each stands on more than one'
+             ' page, and none shows its sign.' if tally['unsure'] else ''))
     total, placed = db.execute('SELECT count(*), sum(page IS NOT NULL) FROM quote_pages').fetchone()
     if total:
         print(f'In the database so far: {placed or 0:,} of {total:,} sentences placed ({100 * (placed or 0) / total:.0f}%).')

@@ -126,6 +126,9 @@ const reasonCues=/gesamtbetrachtung|gesamtschau|abwagungsentscheidung|abw[a]gung
 // In English (a machine translation, d._english) the same evidence is found with English cues.
 const englishCues=/overall assessment|in summary|on balance|weigh|taking into account|in view of|in the light of|on the basis of|due to|owing to|because of|in the absence of|absence of|lack of|advantage|disadvantage|no (?:suitable |usable |assessable |relevant )?data|is derived|considering|demonstrat|superiority|uncertain|modest|small (?:effect|magnitude)|does not allow|not established|insufficien|no (?:statistically significant )?differences?|justif|excess (?:toxicity|adverse)/;
 const englishProse=/\b(?:the|of|and|was|were|is|are|with|for|in|to|no|not|than|this)\b/;
+// Headings and notes HAS's web page adds to its summary (and their machine translation):
+// not the committee's words, so never shown as a quote.
+const webOnly=/^(?:l essentiel )?(?:quel progres|quelle place dans la strategie therapeutique|what progress|what (?:is the )?place in the (?:therapeutic|treatment) strategy|which place in the (?:therapeutic|treatment) strategy)$|^(?:accedez a la notice|pour en savoir plus|telechargez la synthese|ce medicament n entre plus dans le dispositif|ce medicament a une amm dans cette indication et fait toujours|ce medicament a fait l objet d un renouvellement tacite|access the (?:package )?(?:leaflet|notice)|to (?:find out|learn) more|download the summary|this (?:medicine|medicinal product|drug) (?:is )?no longer (?:part of|included in|in) the early access|this (?:medicine|medicinal product|drug) has (?:a|an) (?:ma|marketing authori[sz]ation) (?:in|for) this indication and is still|this (?:medicine|medicinal product|drug) has (?:been )?(?:the subject of |subject to )?(?:a )?tacit renewal)/;
 const reasonsState={data:[]};
 function resetReasons(){Object.assign(reasonsState,{text:'',topic:'All evidence',i:0,j:1})}
 resetReasons();
@@ -154,7 +157,7 @@ function sourceSnippets(r,d){
   const chunks=String(text).replace(/\s+/g,' ').split(/(?<=[.!?])\s+(?=[A-ZÀ-Ý„«])|(?<=,)\s+(?=(?:de |du |des |d[’']|mais |en l[’']|le profil ).{65})/g);
   for(const sentence of chunks){
    const t=sentence.trim(),s=norm(t);
-   if(t.length<32||/^(\d+ ){3,}|^seite \d|^copyright|^courtesy|^table /.test(s))continue;
+   if(t.length<32||webOnly.test(s)||/^(\d+ ){3,}|^seite \d|^copyright|^courtesy|^table /.test(s))continue;
    const english=d._english&&englishProse.test(s);
    if(r.de&&!english&&!/\b(der|von|fur|die|dem|zu|auf|mit|ein|im|ist|des|keine|den|wurden|zeigt|vor|sind)\b/.test(s))continue;
    if(!r.de&&!english&&!/\b(le|la|de|du|des|pour|en|au|les|par|aux|dans|un|une|sur|au|absence|a)\b/.test(s))continue;
