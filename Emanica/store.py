@@ -24,9 +24,9 @@ def connect(path=None,write=False):
     path=pathlib.Path(path or DB).resolve()
     db=sqlite3.connect(path.as_uri()+('?mode=rw' if write else '?mode=ro'),uri=True,timeout=8)
     db.execute('PRAGMA foreign_keys=ON')
-    if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2):
+    if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2,3):
         db.close()
-        raise RuntimeError('Expected Emanica database version 1 or 2')
+        raise RuntimeError('Expected Emanica database version 1, 2 or 3')
     if not write: db.execute('PRAGMA query_only=ON')
     db.row_factory=sqlite3.Row
     return db
@@ -65,6 +65,10 @@ MARKETS = {
     'AIFA': ('Italy', 'AIFA', 'AIFA-'),
     'ZIN': ('Netherlands', 'Zorginstituut Nederland', 'ZIN-'),
     'INAMI-RIZIV': ('Belgium', 'INAMI-RIZIV', 'BE-'),
+    # added in database version 3 (Emanica-Europe tools/add_three_markets.py)
+    'AOTMiT': ('Poland', 'AOTMiT', 'PL-'),
+    'INFARMED': ('Portugal', 'INFARMED', 'PT-'),
+    'Medicinrådet': ('Denmark', 'Medicinrådet', 'DK-'),
 }
 MARKET_COLUMNS = """agency appraisal_id drug_name brand_name generic_name record_kind
  assessment_type indication decision_simple decision_date publication_date procedure_start_date
@@ -74,6 +78,9 @@ MARKET_COLUMNS = """agency appraisal_id drug_name brand_name generic_name record
  evidence_grade price_snapshot_date price_basis priced_presentation_count
  resolution_source_url source_title source_detail_status methodology_note data_quality_note""".split()
 MARKET_HOSTS = {
+    'AOTMiT': ('bip.aotm.gov.pl','www.bip.aotm.gov.pl'),
+    'INFARMED': ('www.infarmed.pt',),
+    'Medicinrådet': ('medicinraadet.dk','www.medicinraadet.dk','filer.medicinraadet.dk'),
     'AEMPS': ('www.aemps.gob.es','aemps.gob.es'),
     'MoH-ES': ('www.sanidad.gob.es','sanidad.gob.es','dana.sanidad.gob.es'),
     'AIFA': ('www.aifa.gov.it','aifa.gov.it'),

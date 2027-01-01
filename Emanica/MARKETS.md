@@ -1,7 +1,7 @@
 # European source guide
 
 > From the Emanica-Europe package (compiled 23 December 2026). In this repository you upgrade your own
-> database instead of using the package's: see README.md, "The five new sources". Counts below are the
+> database instead of using the package's: see README.md, "The pilot sources" (Poland, Portugal and Denmark: the package's NEW-MARKETS.md). Counts below are the
 > package's and can differ slightly from an upgraded copy of your own database.
 
 This release was compiled on 23 December 2026. Search the supplied `emanica.db` immediately after extraction. The original NICE, G-BA and HAS data retain the 7 November 2026 snapshot date.

@@ -170,11 +170,11 @@ const appraisal=(()=>{
    <div class="ap-bar">${btn('apback','ChevronLeft','Back to results','ghost small')}${btn('aptop','ChevronUp','Back to top','outline small')}</div>
   </article>`;
  }
- // The five sources of database version 2: status, evidence, prices and sources only.
+ // The sources of database versions 2 and 3: status, evidence from the documents, prices or economics, sources.
  function marketLayout(t){
-  const {r,d}=t,prices=d.prices?.length;
+  const {r,d}=t,prices=d.prices?.length,econ=evItems(d,EV_ECONOMIC).length;
   const meta=[r.ref,recordType(r),dateLabel(r)].filter(Boolean).map(esc).join(' · ');
-  const nav=[['verdict','Status'],['evidence','Evidence'],...(prices?[['pricing','Prices']]:[]),['sources','Sources']];
+  const nav=[['verdict','Status'],['evidence','Evidence'],...(prices||econ?[['pricing',prices?'Prices':'Economics']]:[]),['sources','Sources']];
   return `<article class="ap">
    <div class="ap-bar"><button class="textlink" data-act="apback">${ico('ChevronLeft',17)}Back to ${esc(prev?pages[prev.view].toLowerCase():'explorer')}</button>
    <div>${mark(r)}${btn('compareone',check.includes(r.id)?'Check':'Plus',check.includes(r.id)?'In comparison':'Compare',check.includes(r.id)?'included':'primary',r.id)}</div></div>
@@ -187,9 +187,10 @@ const appraisal=(()=>{
    <section class="card ap-verdict" id="ap-verdict"><div class="ap-head"><h2>${ico('Landmark',21)}${esc(r.fullName)} · ${esc(r.kind)}</h2>${link(r.url,'Official source')}</div>
     <div class="ap-verdictline">${tag(r)}<span>${esc(r.procedure)}</span></div>
     ${d.decision_reasoning?'<p>'+esc(d.decision_reasoning)+'</p>'+(r.international?'':'<div class="lineinfo">'+citeAnchor(d,['f','decision_reasoning'],d.decision_reasoning,r.agency)+'</div>'):''}
+    ${evDecision(r,d)}
    </section>
-   <section class="card" id="ap-evidence">${marketEvidence(r,d)}</section>
-   ${prices?`<section class="card" id="ap-pricing">${marketEconomics(r,d)}</section>`:''}
+   <section class="card" id="ap-evidence">${marketEvidenceFull(r,d)}</section>
+   ${prices||econ?`<section class="card" id="ap-pricing">${marketEconomics(r,d)}</section>`:''}
    <section class="card ap-clinical" id="ap-sources">${folded('Sources · '+(d.docs||[]).length+' documents',sources(r,d),true)}</section>
    <div class="ap-bar">${btn('apback','ChevronLeft','Back to results','ghost small')}${btn('aptop','ChevronUp','Back to top','outline small')}</div>
   </article>`;

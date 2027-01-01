@@ -3,8 +3,8 @@ const $=(sel,ctx=document)=>ctx.querySelector(sel);
 const $$=(sel,ctx=document)=>Array.from(ctx.querySelectorAll(sel));
 const esc=s=>String(s??'').replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
 const ico=(n,s=18,fill=false)=>`<svg aria-hidden="true" class="ico" width="${s}" height="${s}" viewBox="0 0 24 24" fill="${fill?'currentColor':'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${glyphs[n]||''}</svg>`;
-const countries={'G-BA':['de','Germany','G-BA'],HAS:['fr','France','HAS'],AEMPS:['es','Spain','AEMPS'],'MoH-ES':['es','Spain','Ministry of Health'],AIFA:['it','Italy','AIFA'],ZIN:['nl','Netherlands','Zorginstituut Nederland'],'INAMI-RIZIV':['be','Belgium','INAMI-RIZIV'],NICE:['uk','England','NICE']};
-// The agencies with records here, in order; on the public site the five newer ones stay
+const countries={'G-BA':['de','Germany','G-BA'],HAS:['fr','France','HAS'],AEMPS:['es','Spain','AEMPS'],'MoH-ES':['es','Spain','Ministry of Health'],AIFA:['it','Italy','AIFA'],ZIN:['nl','Netherlands','Zorginstituut Nederland'],'INAMI-RIZIV':['be','Belgium','INAMI-RIZIV'],AOTMiT:['pl','Poland','AOTMiT'],INFARMED:['pt','Portugal','INFARMED'],'Medicinrådet':['dk','Denmark','Medicinrådet'],NICE:['uk','England','NICE']};
+// The agencies with records here, in order; on the public site the newer ones stay
 // locked (vault.js) until pilot access is unlocked in this browser.
 const agencyList=()=>Object.keys(countries).filter(a=>a!=='NICE'&&(meta[a]||vault.counts[a]));
 const shortName=a=>a==='MoH-ES'?'Ministry ES':a;
@@ -15,7 +15,7 @@ const agency=r=>`<span class="agency" title="${esc(countries[r.agency]?.[2])} ·
 const tag=(r,short=false)=>`<span class="tag ${tone(r.outcome)}" title="${esc(r.outcome)}">${esc(short?shortOutcome(r.outcome):r.outcome)}</span>`;
 const nbtn=(act,icon,label,value='',cls='',size=18)=>`<button type="button" class="iconbtn ${cls}" data-act="${act}" data-val="${esc(value)}" title="${esc(label)}" aria-label="${esc(label)}">${ico(icon,size,cls==='marked')}</button>`;
 const btn=(act,icon,label,cls='outline',val='')=>`<button type="button" class="btn ${cls}" aria-label="${esc(label)}" title="${esc(label)}" data-act="${act}" data-val="${esc(val)}">${icon?ico(icon,17):''}${esc(label)}</button>`;
-const safeLink=u=>/^https:\/\/(www\.)?(g-ba\.de|has-sante\.fr|aemps\.gob\.es|sanidad\.gob\.es|dana\.sanidad\.gob\.es|aifa\.gov\.it|zorginstituutnederland\.nl|inami\.fgov\.be|riziv\.fgov\.be|webappsa\.riziv-inami\.fgov\.be)\//i.test(u||'')?esc(u):'';
+const safeLink=u=>/^https:\/\/(www\.)?(bip\.aotm\.gov\.pl|infarmed\.pt|medicinraadet\.dk|filer\.medicinraadet\.dk|g-ba\.de|has-sante\.fr|aemps\.gob\.es|sanidad\.gob\.es|dana\.sanidad\.gob\.es|aifa\.gov\.it|zorginstituutnederland\.nl|inami\.fgov\.be|riziv\.fgov\.be|webappsa\.riziv-inami\.fgov\.be)\//i.test(u||'')?esc(u):'';
 const link=(u,label,cls='textlink',icon='ExternalLink')=>safeLink(u)?`<a class="${cls}" href="${safeLink(u)}" target="_blank" rel="noopener noreferrer">${icon?ico(icon,16):''}${esc(label)}</a>`:'';
 const pageLink=(u,page,label)=>link(u&&page?u.split('#')[0]+'#page='+Number(page):u, label||(page?'p. '+page:'Open source'),'pagelink','FileText');
 const read=(k,v)=>{try{return JSON.parse(localStorage.getItem('emanica.'+k))??v}catch{return v}};
@@ -203,7 +203,7 @@ function showPanel(r){
    <div>${wide?mark(r):nbtn('expand','PanelRightOpen','Expand preview','','',17)}${wide?btn('apopen','Maximize2','Full page','ghost small',r.id):nbtn('apopen','Maximize2','Open full page',r.id,'',17)}${nbtn('closedetail','X','Close appraisal','','',20)}</div></div>
    <div class="detailname"><h2 title="${esc(r.brand)}">${esc(shortBrand(r.brand))}</h2><div>${esc(innLabel(r.inn)&&r.inn!==r.brand?innLabel(r.inn):r.procedure)}</div></div>
    <div class="detailstamp">${ico('CalendarDays',15)} ${r.international?esc(recordType(r)+' · '+dateLabel(r)):r.day?(!r.de&&r.detailed?'Clinical opinion · ':'Decided ')+fmtDate(r.day):'Decision date unavailable'}</div></div>
- <div class="detailtabs">${['Overview','Clinical','Economics','Sources'].map(n=>`<button class="${n===section?'active':''}" data-act="section" data-val="${n}" aria-pressed="${n===section}">${n==='Overview'?'Summary':r.international&&n==='Clinical'?'Evidence':r.international&&n==='Economics'?(r.price?'Prices':'Funding'):n}</button>`).join('')}</div>
+ <div class="detailtabs">${['Overview','Clinical','Economics','Sources'].map(n=>`<button class="${n===section?'active':''}" data-act="section" data-val="${n}" aria-pressed="${n===section}">${n==='Overview'?'Summary':r.international&&n==='Clinical'?'Evidence':r.international&&n==='Economics'?(r.price?'Prices':r.econ?'Economics':'Funding'):n}</button>`).join('')}</div>
  <div class="detailbody"><div class="loading">Opening record…</div></div>
  <div class="detailfoot">${link(r.url,'Official source','btn outline','ExternalLink')}<button class="btn ${check.includes(r.id)?'included':'primary'}" data-act="compareone" data-val="${esc(r.id)}">${ico(check.includes(r.id)?'Check':'Plus',16)}${check.includes(r.id)?'In comparison':'Compare'}</button></div>`;
 }
@@ -239,8 +239,8 @@ function info(text){return `<div class="info">${ico('Info',16)}<span>${esc(text)
 function folded(label,inside,open=false){
  return `<details ${open?'open':''}><summary>${label}${ico('ChevronDown',17)}</summary><div class="foldcontent">${inside}</div></details>`;
 }
-// The five sources of database version 2: their own fields, no G-BA or HAS structure.
-function marketEvidence(r,d){
+// The sources added in database versions 2 and 3: their own fields, no G-BA or HAS structure.
+function marketRecord(r,d){
  return '<h3>'+esc(r.fullName)+' · '+esc(r.kind)+'</h3>'+info(d.methodology_note||'Check the original source for details.')+
   field('Indication or scope',summary(r,d),'',530)+field('Population',d.patient_population)+field('Comparator',d.comparator)+
   field('Assessment',d.decision_reasoning)+field('Therapeutic need',d.therapeutic_need)+field('Added therapeutic value',d.added_benefit_assessment)+field('Quality of evidence',d.evidence_grade)+
@@ -248,16 +248,77 @@ function marketEvidence(r,d){
   field('Report title',d.source_title)+field('Reference',r.locator)+field('ATC',d.atc_codes)+field('Manufacturer',d.manufacturer)+
   link(r.url,'Open official record');
 }
+// Evidence read from the record's own PDFs (tools/import_evidence.py, d.evidence): each item
+// quotes the page it came from, in the document's language, beside a short English rendering.
+// s is how it was checked: v, the quote was found on that page with every figure in it;
+// a, a check flagged it and a second, AI review kept it; c, that review corrected it.
+const EV_LABELS={decision:'Decision',indication:'Indication',population:'Population',comparator:'Comparator',trial:'Trials',efficacy:'Efficacy',
+ safety:'Safety',quality_of_life:'Quality of life',benefit_rating:'Benefit rating',evidence_quality:'Quality of evidence',icer:'Cost-effectiveness',
+ threshold:'Threshold',budget_impact:'Budget impact',price:'Price',treatment_cost:'Treatment cost',risk_sharing:'Agreements and risk sharing',
+ condition:'Conditions',uncertainty:'Uncertainties',other:'Other findings'};
+const EV_CLINICAL=['indication','population','comparator','trial','efficacy','safety','quality_of_life','benefit_rating','evidence_quality'];
+const EV_ECONOMIC=['icer','threshold','budget_impact','price','treatment_cost','risk_sharing'];
+const EV_NOTES=['condition','uncertainty','other'];
+const EV_LANG={AEMPS:'es','MoH-ES':'es',AIFA:'it',ZIN:'nl',AOTMiT:'pl',INFARMED:'pt','Medicinrådet':'da'};
+const evItems=(d,fields)=>(d.evidence?.items||[]).filter(v=>fields.includes(v.f));
+const evSource=(d,v)=>d.evidence?.docs?.[v.d]||[];
+const evFigure=v=>[[v.v,v.u].filter(Boolean).join(' '),v.c&&'('+v.c+')'].filter(Boolean).join(' ');
+const evCheck=v=>v.s==='c'?'Corrected in review':v.s==='a'?'Kept after review':'';
+// What the item says in English; for a corrected item, the reviewer's note, since its quote
+// is the one first read and may not support the corrected value.
+const evSays=v=>v.s==='c'?v.r||'':v.e||'';
+function evItem(r,d,v){
+ const [url,type]=evSource(d,v),fig=evFigure(v),check=evCheck(v),fixed=v.s==='c',says=evSays(v);
+ const arm=v.a&&v.m?v.a+' vs '+v.m:v.a||(v.m?'vs '+v.m:'');
+ const meta=[v.p,arm,v.t,v.w==='applicant'?'Applicant’s figure':v.w==='other'?'Other source':''].filter(Boolean);
+ return `<div class="costitem evitem">${meta.length?`<small>${meta.map(esc).join(' · ')}</small>`:''}<b>${esc(v.n||EV_LABELS[v.f]||'Finding')}</b>${fig?`<strong>${esc(fig)}</strong>`:''}${says?`<p>${esc(says)}</p>`:''}
+ <div class="evsource">${pageLink(url,v.g,v.g?(type?type+' · p. '+v.g:'p. '+v.g):type||'Source document')}${check?`<span class="evcheck${fixed?' fixed':''}">${esc(check)}</span>`:''}</div>
+ ${v.q?`<details class="evquote"><summary>${fixed?'Wording first quoted':'Original wording'}</summary>${fixed&&v.e?`<p class="muted">${esc(v.e)}</p>`:''}<blockquote lang="${EV_LANG[r.agency]||''}" dir="auto">${esc(v.q)}</blockquote></details>`:''}</div>`;
+}
+function evGroups(r,d,fields,open=1){
+ return fields.map(f=>[f,evItems(d,[f])]).filter(x=>x[1].length)
+  .map(([f,list],i)=>folded(`<span>${esc(EV_LABELS[f])}<small class="evcount">${num(list.length)}</small></span>`,list.map(v=>evItem(r,d,v)).join(''),i<open)).join('');
+}
+const evNote=()=>info('From the agency’s own documents. Each quote was found on the page given, with every figure in it, unless marked as kept or corrected after an AI review. Check the page before relying on a figure.');
+// The decisions the documents state, one per outcome and document type; the same decision in
+// further documents of that type (a position per pack size, say) folded beneath it.
+function evDecision(r,d){
+ const list=evItems(d,['decision']),groups=new Map();
+ for(const v of list){const k=(v.v||'')+'|'+(evSource(d,v)[1]||'');if(!groups.has(k))groups.set(k,[]);groups.get(k).push(v)}
+ return list.length?'<div class="fieldtitle">Decision in the documents</div>'+[...groups.values()].map(g=>evItem(r,d,g[0])+
+  (g.length>1?folded('Same decision in '+num(g.length-1)+' more document'+(g.length>2?'s':''),g.slice(1).map(v=>evItem(r,d,v)).join('')):'')).join(''):'';
+}
+// Summary tab: the record's own fields, the decision from its documents, a way to the rest.
+function marketOverview(r,d){
+ const n=d.evidence?.items?.length||0;
+ return (n?evDecision(r,d)+`<button class="subjump" data-act="section" data-val="Clinical">${ico('FileText',18)}${num(n)} evidence item${n===1?'':'s'} from the documents${ico('ChevronRight',16)}</button>`:'')+marketRecord(r,d);
+}
+// Evidence tab: what the documents say, then the record's own fields.
+function marketEvidence(r,d){
+ const clin=evItems(d,[...EV_CLINICAL,...EV_NOTES]).length,econ=evItems(d,EV_ECONOMIC).length;
+ if(!clin&&!econ&&!evItems(d,['decision']).length)return marketRecord(r,d);
+ return `<div class="costbar"><b>Evidence from the documents · ${num(d.evidence.items.length)}</b>${btn('evexport','Download','CSV','ghost',r.id)}</div>`+evNote()+
+  evDecision(r,d)+evGroups(r,d,EV_CLINICAL,2)+evGroups(r,d,EV_NOTES,0)+
+  (econ?`<button class="subjump" data-act="section" data-val="Economics">${ico('Euro',18)}${num(econ)} economic item${econ===1?'':'s'}${ico('ChevronRight',16)}</button>`:'')+
+  folded('Record details',marketRecord(r,d));
+}
+// The full page: the record's fields, then every clinical finding from the documents.
+function marketEvidenceFull(r,d){
+ const n=evItems(d,[...EV_CLINICAL,...EV_NOTES]).length;
+ return marketRecord(r,d)+(n?`<div class="costbar evhead"><b>From the documents · ${num(n)} findings</b>${btn('evexport','Download','CSV','ghost',r.id)}</div>`+evNote()+evGroups(r,d,EV_CLINICAL,3)+evGroups(r,d,EV_NOTES,1):'');
+}
 function marketEconomics(r,d){
- if(!d.prices?.length)return info('No structured economic figures are indexed for this record. Check the official evidence for any pricing or funding conditions.')+field('Funding context',d.decision_reasoning)+link(r.url,'Official source');
+ const econ=evItems(d,EV_ECONOMIC);
+ const ev=econ.length?`<div class="costbar"><b>Economic evidence · ${num(econ.length)}</b>${btn('evexport','Download','CSV','ghost',r.id)}</div>`+evNote()+evGroups(r,d,EV_ECONOMIC,2):'';
+ if(!d.prices?.length)return (ev||info('No economic figures were read from this record’s documents. Check the official evidence for any pricing or funding conditions.'))+field('Funding context',d.decision_reasoning)+link(r.url,'Official source');
  const list=d.prices;
- return '<h3>'+num(list.length)+' register lines</h3>'+info('INAMI-RIZIV rates depend on the presentation and care setting. Prices are in euros per listed unit. Check the full paragraph for eligibility.')+
+ return ev+'<h3>'+num(list.length)+' register lines</h3>'+info('INAMI-RIZIV rates depend on the presentation and care setting. Prices are in euros per listed unit. Check the full paragraph for eligibility.')+
  field('Register date',fmtDate(d.price_snapshot_date))+field('Price basis',d.price_basis)+
  link(list[0].source_url,'Open register')+btn('lineexport','Download','Download lines','outline small',r.id)+
  list.map(v=>folded(esc(v.brand_name+' · '+v.setting+' · '+euro(v.public_eur,2)),field('INAMI code',v.inami_code)+field('Presentation',v.pack_fr||v.presentation)+field('Category',v.category)+field('Public price',euro(v.public_eur,2,6))+field('Reimbursement base',euro(v.base_eur,2,6))+field('Price date',fmtDate(v.price_date)),list.length<=4)).join('');
 }
 function overview(r,d){
- if(r.international)return marketEvidence(r,d);
+ if(r.international)return marketOverview(r,d);
  let pass=d.passages?.find(p=>p[0].startsWith('Decision'));
  let ref=pass?pageLink(pass[3],pass[1]):'';
  const decision=r.de?'Added benefit':r.procedure==='Early access'?'Access decision':'Committee opinion';
@@ -338,9 +399,16 @@ function savedView(){
   el.innerHTML=queries.length?`<div class="card savedlist">${queries.map((q,i)=>`<div><button data-act="opensaved" data-val="${i}">${ico('Search',20)}<span><b>${esc(q.label)}</b><small>${esc(q.q||'All appraisals')} · ${q.body==='All'?'Both agencies':esc(q.body)} · ${esc(q.sort)}</small></span></button>${nbtn('deletequery','Trash2','Remove saved search',i)}</div>`).join('')}</div>`:empty('BookmarkPlus','No saved searches','Save your search terms, agency and filters from the explorer.','explorer','Open explorer');
  }
 }
+// How much evidence was read from the open pilot records' documents, and how it was checked.
+function evidenceCoverage(open){
+ const rows=all.filter(r=>r.ev&&open.includes(r.agency));
+ if(!rows.length)return '';
+ const items=rows.reduce((n,r)=>n+r.ev,0),by=open.filter(a=>rows.some(r=>r.agency===a));
+ return `<p>Evidence from the documents: ${num(items)} items read from the PDFs of ${num(rows.length)} records (${by.map(a=>esc(countries[a][2])).join(', ')}). Each quotes the page it comes from, in the document’s language, with a short English rendering. An automatic check confirms that the quote is on that page and that every figure is in the quote; the items it flagged went to a second AI review, which kept, corrected or removed them. Records without a PDF of their own have no items.</p>`;
+}
 function coverageView(){
  const shown=agencyList(),open=shown.filter(a=>!vault.locked(a)),markets=shown.some(a=>countries[a][0]!=='de'&&countries[a][0]!=='fr'&&!vault.locked(a));
- $('#main').innerHTML=(STATIC?pageHead('Published snapshot · G-BA and HAS '+fmtDate(asof)+(marketsDate?' · five additional sources compiled '+fmtDate(marketsDate):'')+'.'):pageHead('G-BA and HAS snapshot · '+fmtDate(asof)+(marketsDate?' · five additional sources compiled · '+fmtDate(marketsDate):'')+'. This local view reads your SQLite database.','<a href="/" class="btn outline">Database</a>'))+
+ $('#main').innerHTML=(STATIC?pageHead('Published snapshot · G-BA and HAS '+fmtDate(asof)+(marketsDate?' · additional sources compiled '+fmtDate(marketsDate):'')+'.'):pageHead('G-BA and HAS snapshot · '+fmtDate(asof)+(marketsDate?' · additional sources compiled · '+fmtDate(marketsDate):'')+'. This local view reads your SQLite database.','<a href="/" class="btn outline">Database</a>'))+
  `<div class="stack"><div class="card prose"><h2>Agency coverage</h2>
   ${[...shown,'NICE'].map(a=>`<div class="covrow"><b>${flag(a)} ${esc(countries[a][2])}</b><span>${countries[a][1]}</span><span>${a==='NICE'?'Access locked':vault.locked(a)?`<button class="textlink" data-act="pilot" data-val="${a}">${ico('LockKeyhole',14)} Pilot access · ${num(vault.counts[a])} records</button>`:num(meta[a])+' records'}</span></div>`).join('')}
   <p>${num(meta.docs)} document links are indexed across the ${open.length} accessible sources. NICE is excluded from search, comparison, screening and exports.</p></div>
@@ -349,7 +417,7 @@ function coverageView(){
   <p>Each agency has its own remit: G-BA rates added benefit, HAS gives reimbursement opinions, and the newer sources hold clinical reports, funding decisions and proposals, innovation assessments, advice and reimbursement listings. Compare the populations, comparators, dates and stage of review before drawing conclusions.</p>
   <p>These figures measure coverage. Extraction accuracy has not been independently assessed here. Currency amounts, ranges, translations and treatment arms should be checked against the cited page.</p></div>
   <div class="card prose"><h2>Sources and limitations</h2>
-  ${markets?`<p>AEMPS records identify clinical reports. The Spanish Ministry publishes funding reports and provisional CIPM agreements. AIFA entries concern innovation. ZIN records give advice to the Dutch minister. Belgian records include ${num(meta.listings||0)} reimbursement paragraphs and selected access decisions. The full Belgian committee archive is unavailable here. Record dates have different meanings across sources.</p>`:shown.some(a=>vault.locked(a))?`<p>Spain, Italy, the Netherlands and Belgium (${num(vault.total())} records from five agencies, compiled ${fmtDate(marketsDate)}) are available with pilot access.</p>`:''}
+  ${markets?`<p>AEMPS records identify clinical reports. The Spanish Ministry publishes funding reports and provisional CIPM agreements. AIFA entries concern innovation. ZIN records give advice to the Dutch minister. Belgian records include ${num(meta.listings||0)} reimbursement paragraphs and selected access decisions. The full Belgian committee archive is unavailable here.${shown.includes('AOTMiT')?' Polish entries cover AOTMiT recommendations, which are advisory.':''}${shown.includes('INFARMED')?' Portuguese entries show the INFARMED funding status.':''}${shown.includes('Medicinrådet')?' Denmark uses the Medicinrådet status, including partial recommendations and direct placement. Check restrictions in the linked report.':''} Record dates have different meanings across sources.</p>${evidenceCoverage(open)}`:shown.some(a=>vault.locked(a))?`<p>${vault.places()} (${num(vault.total())} records from ${vault.present().length} agencies, compiled ${fmtDate(marketsDate)}) are available with pilot access, with the evidence read from their documents.</p>`:''}
   <p>The Explorer uses G-BA and HAS records from ${STATIC?'a published snapshot of the database':'the local database'}. The English summaries for selected records are shortened descriptions. See Record details and Sources for the original wording.</p>
   ${econCoverage()}
   <p>${all.filter(r=>r.agency==='HAS'&&r.flagged).length} HAS entries list iohexol without corresponding title support. The Explorer flags them, uses the ingredient in the title when available and hides questionable pack prices.</p>
@@ -403,7 +471,7 @@ function filterDialog(years=false){
  const year=(l,k)=>`<label>${l}<select name="${k}"><option value="">Any year</option>${yrs.map(y=>`<option ${filter[k]===y?'selected':''}>${y}</option>`).join('')}</select></label>`;
  modal(years?'Record year':'Filter appraisals',`<form id="filterform" data-mode="${years?'years':'all'}">
   <div class="formrow">${year('From','from')}${year('To','to')}</div>
-  ${years?'':(kinds.length>1?chips('Record type','kind',kinds):'')+chips('Must include','evidence',['Detailed economics','Subgroups','SMR / ASMR','Annual costs','ICER','Pack prices','Source documents'])+chips('Procedure','procedure',types)+folded('Outcome'+(filter.outcome.length?' · '+filter.outcome.length:''),chips('Match any selected outcome','outcome',outcomes),!!filter.outcome.length)}
+  ${years?'':(kinds.length>1?chips('Record type','kind',kinds):'')+chips('Must include','evidence',['Detailed economics','Subgroups','SMR / ASMR','Annual costs','ICER','Pack prices','Source documents',...(all.some(r=>r.ev)?['Document evidence']:[])])+chips('Procedure','procedure',types)+folded('Outcome'+(filter.outcome.length?' · '+filter.outcome.length:''),chips('Match any selected outcome','outcome',outcomes),!!filter.outcome.length)}
   <p role="alert" id="formerr"></p>${footer('Apply filters','Reset','resetdialog')}</form>`,!years);
 }
 function picker(){
@@ -533,7 +601,7 @@ const commands={
  dismiss:()=>$('#modal').close(),
  quotago:v=>{$('#modal').close();navigate(quota.viewOf(v))},
  quotalast:()=>{$('#modal').close();showLast()},export:()=>exportDialog(),
- lineexport:id=>lineExport(byId.get(id)),
+ lineexport:id=>lineExport(byId.get(id)),evexport:id=>evidenceExport(byId.get(id)),
  picoexample:()=>{pico={...pico,p:'EGFR-mutated NSCLC, first line, vs platinum-based chemotherapy',i:'',c:'',o:'',list:[],hits:null,match:null,read:null,decisions:{},level:'All',lookup:'All',page:1};picoView()},
  picoreset:()=>{pico={p:'',i:'',c:'',o:'',list:[],hits:null,match:null,read:null,decisions:{},level:'All',lookup:'All',page:1};picoView()},
  picopage:v=>{pico.page=+v;drawReviews();$('#reviews').scrollIntoView({block:'start'})},

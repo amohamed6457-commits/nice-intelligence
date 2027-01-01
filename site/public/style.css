@@ -212,6 +212,21 @@ body.compact .data td{height:58px}body.compact .medicine{padding:5px 0}
 .flag.it{background:linear-gradient(90deg,#158854 33%,#fff 33% 66%,#c93242 66%)}
 .flag.nl{background:linear-gradient(#b82439 33%,#fff 33% 66%,#234f93 66%)}
 .flag.be{background:linear-gradient(90deg,#17191a 33%,#ffdb3c 33% 66%,#e32741 66%)}
+.flag.pl{background:linear-gradient(#fff 50%,#dc143c 50%)}
+.flag.pt{background:radial-gradient(circle at 40% 50%,#ffdc62 0 19%,transparent 20%),linear-gradient(90deg,#006535 40%,#e32733 40%)}
+.flag.dk{background:linear-gradient(90deg,transparent 29%,#fff 29% 41%,transparent 41%),linear-gradient(#c8102e 40%,#fff 40% 59%,#c8102e 59%)}
+/* Evidence from a pilot record's own documents (app.js evItem) */
+.evitem>p{margin:3px 0 0;font-size:.89rem;color:#2c4256;white-space:normal}
+.evsource{display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;margin-top:5px}
+.evcheck{font-size:.75rem;font-weight:560;color:#4f6178;background:#edf1f5;border-radius:5px;padding:2px 6px;line-height:1.35}
+.evcheck.fixed{color:#895508;background:#fff2d7}
+details.evquote{border-top:0;margin-top:4px}
+details.evquote>summary{padding:3px 0;font-size:.8rem;font-weight:520;color:var(--muted);justify-content:flex-start}
+details.evquote>summary::before{content:'›';display:inline-block;width:10px;transition:transform .15s}
+details.evquote[open]>summary::before{transform:rotate(90deg)}
+details.evquote blockquote{margin:4px 0 2px;padding:8px 11px;border-left:3px solid var(--edge);background:#f7f9fb;border-radius:0 6px 6px 0;font-size:.85rem;line-height:1.52;color:#2c4256;white-space:pre-line;overflow-wrap:anywhere}
+.evcount{font-weight:500;color:var(--muted);margin-left:7px}
+.evhead{margin-top:20px}
 .market-switch{align-items:flex-start;padding:0 0 12px;margin:16px 0;gap:8px}
 .market-switch .switches{flex-wrap:wrap;gap:5px;align-items:center;min-width:0}
 .market-switch .aswitch{padding:7px 8px;gap:5px;font-size:.84rem;border-radius:7px;align-self:auto}

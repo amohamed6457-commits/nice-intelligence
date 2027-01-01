@@ -34,6 +34,7 @@ def metadata(db):
             'fts':bool(db.execute("select 1 from sqlite_master where name=?",(tab+'_fts',)).fetchone())}
     return dict(tables=full,agency={a:cols_for(db,a) for a in [*AGENCIES.values(),*MARKETS]},
         markets=MARKETS,markets_asof=db.execute("SELECT value FROM metadata WHERE key='markets_asof'").fetchone()[0],
+        three_markets_asof=(db.execute("SELECT value FROM metadata WHERE key='three_markets_asof'").fetchone() or [None])[0],
         kinds=[r[0] for r in db.execute("SELECT DISTINCT record_kind FROM search_catalog ORDER BY 1")],
         counts=[dict(r) for r in db.execute('SELECT * FROM coverage_by_agency')],
         asof=db.execute("SELECT value FROM metadata WHERE key='asof'").fetchone()[0],
@@ -150,7 +151,7 @@ def save(db,payload):
     if table=='appraisals' and not rid:
         pattern={'NICE':r'(?:TA|HST)\d+','G-BA':r'(?:D-|GBA-PROC-)\d+(?:[A-Za-z_-]\w*)?','HAS':r'(?:CT[-_]|HAS-|AP|CT - )[A-Za-z0-9_.-]+'}
         pattern.update({a:prefix+'[A-Za-z0-9_.-]+' for a,prefix in zip(
-            ['AEMPS','MoH-ES','AIFA','ZIN','INAMI-RIZIV'],['AEMPS-','(?:MOH|CIPM)-','AIFA-','ZIN-','BE-'])})
+            ['AEMPS','MoH-ES','AIFA','ZIN','INAMI-RIZIV','AOTMiT','INFARMED','Medicinrådet'],['AEMPS-','(?:MOH|CIPM)-','AIFA-','ZIN-','BE-','PL-','PT-','DK-'])})
         if not re.fullmatch(pattern[agency],merged['appraisal_id']):raise ValueError('Check the appraisal ID and agency.')
         compact_id=merged['appraisal_id'].replace(' ','')
         if agency=='HAS' and db.execute("SELECT 1 FROM appraisal_refs WHERE replace(appraisal_id,' ','')=? COLLATE NOCASE",(compact_id,)).fetchone():

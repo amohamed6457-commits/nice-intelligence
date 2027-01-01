@@ -50,6 +50,13 @@ FROM aifa_appraisals ORDER BY record_date DESC`],
        assessment_type, decision_simple, decision_raw,
        official_source_url
 FROM zin_appraisals ORDER BY record_date DESC`],
+ ['Poland · AOTMiT recommendations',`SELECT appraisal_id, drug_name, generic_name, record_date, date_basis, decision_simple, indication, resolution_source_url FROM aotmit_appraisals ORDER BY record_date DESC LIMIT 100`],
+ ['Portugal · INFARMED funding decisions',`SELECT appraisal_id, brand_name, generic_name, decision_raw, record_date, indication, resolution_source_url FROM infarmed_appraisals ORDER BY record_date DESC LIMIT 100`],
+ ['Denmark · Medicinrådet recommendations',`SELECT appraisal_id, drug_name, generic_name, decision_raw, record_date, indication, official_source_url FROM medicinraadet_appraisals ORDER BY record_date DESC LIMIT 100`],
+ ['Pilot evidence · ICERs from the documents',`SELECT agency, appraisal_id, name, population, arm, comparator, value, unit, ci, view, page,
+       document_type, document_url, state
+FROM market_evidence WHERE field = 'icer' AND value <> ''
+ORDER BY agency, appraisal_id, seq`],
  ['Belgium · INAMI-RIZIV access decisions',`SELECT appraisal_id, drug_name, record_date, indication,
        assessment_type, decision_simple, official_source_url
 FROM be_access_decisions ORDER BY record_date DESC`],
@@ -215,7 +222,7 @@ function backups(){
  <div class="row">${button('copy','Archive','Create backup','primary')}</div>
  <div role="status" id="backed"></div>
  <h3>Restore a copy</h3><p>Close the server and any other program using the database. Keep the current file in a separate folder. Copy the chosen backup into the application folder as <b>emanica.db</b> and restart the app.</p>
- <div class="note"><b>Import record</b><p>The original snapshot dates to ${date(meta.asof)}. The five new sources were compiled on ${date(meta.markets_asof)}. ${n(meta.issues)} original Excel link labels showed errors. The source URLs are stored separately. See the source-link query for details.</p></div></div>`
+ <div class="note"><b>Import record</b><p>The original snapshot dates to ${date(meta.asof)}. The first expansion was compiled on ${date(meta.markets_asof)}.${meta.three_markets_asof?' Poland, Portugal and Denmark were added on '+date(meta.three_markets_asof)+'.':''} ${n(meta.issues)} original Excel link labels showed errors. The source URLs are stored separately. See the source-link query for details.</p></div></div>`
 }
 function showDrawer(html){
  drawer.innerHTML=html

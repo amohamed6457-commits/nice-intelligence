@@ -249,7 +249,7 @@ def main():
         src.backup(db)
     try:
         with contextlib.closing(sqlite3.connect(building)) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2):
+            if db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2, 3):
                 raise SystemExit("Expected Emanica database version 1 or 2.")
             edited = db.execute("SELECT count(*), count(distinct appraisal_id) FROM changes "
                                 "WHERE table_name LIKE 'has_detail_%' AND action!='sync'").fetchone()

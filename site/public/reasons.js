@@ -135,7 +135,19 @@ resetReasons();
 const topicNames=s=>themes.filter(t=>t[1].test(norm(s))).map(t=>t[0]);
 const clinicalSource=(r,d)=>reviewedReasons[r.id]?.url||d.docs?.find(x=>r.de?/tragende grunde/i.test(norm(x[0]))&&!/_en\.pdf/i.test(x[2]):/committee opinion/i.test(x[0])&&/avis/i.test(x[1]))?.[2]||r.url;
 function sourceSnippets(r,d){
- if(r.international)return d.decision_raw?[{text:d.decision_raw,type:'Source excerpt',url:r.url,page:d.source_excerpt_page||null,explain:'',checked:false,tags:topicNames(d.decision_raw),score:10,agency:r.agency}]:[];
+ if(r.international){
+  const out=d.decision_raw?[{text:d.decision_raw,type:'Source excerpt',url:r.url,page:d.source_excerpt_page||null,explain:'',checked:false,tags:topicNames(d.decision_raw),score:10,agency:r.agency}]:[];
+  // The decision and the reasons given for it, quoted from the page of the record's own
+  // documents (d.evidence); checked only where the quote was found on that page. Items a
+  // review corrected are left out: their quote may not support the corrected reading.
+  const items=d.evidence?.items||[],take=[['decision',2,30],['benefit_rating',1,24],['uncertainty',2,22],['condition',1,18]];
+  for(const [f,n,score] of take)for(const v of items.filter(x=>x.f===f&&x.q&&x.s!=='c').slice(0,n)){
+   const [url,type]=d.evidence.docs[v.d]||[];
+   out.push({text:v.q,type:(EV_LABELS[f]||f)+(type?' · '+type:''),url,page:v.g||null,explain:v.e||'',checked:v.s==='v',
+    tags:topicNames([v.e,v.n].filter(Boolean).join(' ')),score,agency:r.agency});
+  }
+  return out.sort((a,b)=>b.score-a.score);
+ }
  const curated=reviewedReasons[r.id],items=[],seen=new Set(),o=d._original||d;
  const mt=(shown,original)=>d._english&&shown&&shown!==original?' · English machine translation':'';
  // cite: where the quote stands in the committee's own document (committeeCite), or a

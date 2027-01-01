@@ -1,14 +1,15 @@
 'use strict';
 // ── Pilot access (public site only) ──────────────────────────────────────────────
-// The five sources added in database version 2 (Spain's AEMPS and Ministry of Health,
-// Italy's AIFA, the Netherlands' ZIN, Belgium's INAMI-RIZIV) are published only
+// The sources added in database version 2 (Spain's AEMPS and Ministry of Health, Italy's
+// AIFA, the Netherlands' ZIN, Belgium's INAMI-RIZIV) and 3 (Poland's AOTMiT, Portugal's
+// INFARMED, Denmark's Medicinrådet), with the evidence read from their documents, are published only
 // encrypted: publish_site.py writes them with AES-GCM under a random data key, and
 // keeps one copy of that key per access password (tools/site_access.py), each wrapped
 // with a key derived from the password (PBKDF2-SHA256). The right password unwraps it
 // here, in the browser; without one, the files are unreadable. Everyone else sees the
 // locked agencies and the pilot offer. Locally (run.py) nothing is locked but NICE.
 const vault=(()=>{
- const MARKETS=['AEMPS','MoH-ES','AIFA','ZIN','INAMI-RIZIV'];
+ const MARKETS=['AEMPS','MoH-ES','AIFA','ZIN','INAMI-RIZIV','AOTMiT','INFARMED','Medicinrådet'];
  const KEY='emanica.pilot',WRAP='emanica-pilot-key';
  let counts={},meta=null,key=null,raw=null,demoUrl=null,parts=new Map();
  const enc=new TextEncoder();
@@ -17,6 +18,12 @@ const vault=(()=>{
  const storage=()=>{try{return sessionStorage.getItem(KEY)||localStorage.getItem(KEY)}catch{return null}};
  const forget=()=>{try{sessionStorage.removeItem(KEY);localStorage.removeItem(KEY)}catch{}};
  const total=()=>MARKETS.reduce((n,a)=>n+(counts[a]||0),0);
+ // The agencies and countries the published snapshot holds, for the offer and coverage text.
+ const present=()=>MARKETS.filter(a=>counts[a]);
+ function places(){
+  const names=[...new Set(present().map(a=>countries[a]?.[1]).filter(Boolean))].map(n=>n==='Netherlands'?'the Netherlands':n);
+  return names.length>1?names.slice(0,-1).join(', ')+' and '+names.at(-1):names[0]||'';
+ }
  const locked=a=>STATIC&&!key&&MARKETS.includes(a);
 
  // data/<file>.bin: a 12-byte IV, then the AES-GCM ciphertext of gzip'd JSON; the file's
@@ -69,8 +76,8 @@ const vault=(()=>{
 
  // ── The offer, from a locked agency ─────────────────────────────────────────────
  const BENEFITS=[
-  ['Globe','Access to all EU core markets',()=>`Spain, Italy, the Netherlands and Belgium beside Germany and France: ${num(total())} more records from five agencies.`],
-  ['FileText','Cost-effectiveness and clinical-effectiveness documents',()=>'Decisions, advice, reimbursement conditions and prices, each linked to its official source.'],
+  ['Globe','Access to all EU core markets',()=>`${places()} beside Germany and France: ${num(total())} more records from ${present().length} agencies.`],
+  ['FileText','Cost-effectiveness and clinical-effectiveness documents',()=>'Decisions, efficacy, ICERs, budget impact, prices and conditions read from the agencies’ own documents, each with the page it comes from.'],
   ['Users','Influence over what we build next',()=>'Pilot members choose the agencies, fields and features that come first.'],
   ['SlidersHorizontal','Unique tailoring to the information you need',()=>'Screens, exports and alerts set up around your projects.']
  ];
@@ -113,5 +120,5 @@ const vault=(()=>{
   try{navigator.sendBeacon('/api/demo',new Blob([JSON.stringify({name:v.name||'',organisation:v.organisation||'',email:v.email||'',interest:a.dataset.demo,via:'link'})],{type:'application/json'}))}catch{}
  });
  return {MARKETS,setup,unlock,detail,lock,offer,passwordForm,requestDemo,locked,
-  get unlocked(){return !!key},get counts(){return counts},get published(){return !!meta?.slots?.length},total};
+  get unlocked(){return !!key},get counts(){return counts},get published(){return !!meta?.slots?.length},total,places,present};
 })();

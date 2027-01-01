@@ -355,6 +355,16 @@ const facts = (() => {
   if(d.patient_population)rows.push(text('Population',d.patient_population));
   if(d.decision_raw)rows.push(text('Source excerpt',d.decision_raw,{...src,page:d.source_excerpt_page}));
   groups.push(group(r.procedure,rows));
+  // What the record's own documents say (d.evidence): the decision, then the headline findings.
+  const ev=d.evidence?.items||[];
+  if(ev.length){
+   const from=v=>{const [u,type]=d.evidence.docs[v.d]||[];return {url:u,page:v.g,table:type}};
+   const item=v=>text(v.n||EV_LABELS[v.f],evFigure(v)||evSays(v),from(v),evFigure(v)?evSays(v):'',v.f==='decision');
+   const decided=ev.filter(v=>v.f==='decision');
+   const pick=[['benefit_rating',2],['efficacy',3],['icer',2],['budget_impact',1],['price',1],['treatment_cost',1],['condition',2],['uncertainty',2]]
+    .flatMap(([f,n])=>ev.filter(v=>v.f===f&&(evFigure(v)||evSays(v))).slice(0,n));
+   groups.push(group('From the documents',[...decided,...pick].map(item),{hint:num(ev.length)+' items read from the agency’s documents, each with its page. Evidence'+(evItems(d,EV_ECONOMIC).length?' and Economics list':' lists')+' them all.',suffix:num(ev.length)+' items'}));
+  }
   const grading=[['Therapeutic need',d.therapeutic_need],['Added therapeutic value',d.added_benefit_assessment],['Quality of evidence',d.evidence_grade]].filter(x=>x[1]);
   if(grading.length)groups.push(group('Innovation criteria',grading.map(([k,v])=>text(k,v,src)),{hint:'Grades retain the language of the Italian assessment.'}));
   if(d.prices?.length){

@@ -61,7 +61,7 @@ def read_sheet(version,sheet_name):
 def read_markets(version,agency=None):
     """Selected additional agencies, with record type and date basis for each result."""
     import pandas as pd
-    sources=['AEMPS','MoH-ES','AIFA','ZIN','INAMI-RIZIV']
+    sources=['AEMPS','MoH-ES','AIFA','ZIN','INAMI-RIZIV','AOTMiT','INFARMED','Medicinrådet']
     if agency is not None:
         if agency not in sources:raise ValueError("Unknown new agency")
         sources=[agency]

@@ -205,7 +205,7 @@ function prepare(r){
  // The two quick switches: any economic evaluation or cost data; any clinical results.
  r.hasEcon=!!(r.detailed||r.econ||r.icer||r.cost);
  r.hasClin=!!(r.clin||r.groups);
- r.evidence=[r.detailed&&'Detailed economics',r.groups&&'Subgroups',r.ratings&&'SMR / ASMR',r.cost&&'Annual costs',r.icer&&'ICER',r.price&&'Pack prices',r.docCount&&'Source documents'].filter(Boolean);
+ r.evidence=[r.detailed&&'Detailed economics',r.groups&&'Subgroups',r.ratings&&'SMR / ASMR',r.cost&&'Annual costs',r.icer&&'ICER',r.price&&'Pack prices',r.docCount&&'Source documents',r.ev&&'Document evidence'].filter(Boolean);
  r.molecule=norm(r.inn); r.product=norm(r.brand); r.names=r.product+' '+r.molecule+' '+norm((r.aliases||[]).join(' '));
  r.tags=norm(r.topic);
  r.hay=norm([r.brand,r.inn,r.topic,r.terms,r.brief[0],r.ref,r.kind,r.agency,r.outcome].join(' '));
@@ -251,9 +251,9 @@ function shortOutcome(o){
  return ({'Innovation recognised':'Innovative','Innovation declined':'Innovation declined','Non-reimbursed entry':'Non-reimbursed','Archived assessment':'Archived','Conditional innovation':'Conditional','Early access framework':'Early access','Rapid access framework':'Rapid access','No added benefit proven':'Not proven','Non-quantifiable':'Non-quantifiable','Mixed by subgroup':'Mixed','Considerable added benefit':'Considerable','Major added benefit':'Major benefit','Minor added benefit':'Minor benefit','Extent unspecified':'Unspecified'})[o]||o;
 }
 function tone(o){
- if(/^(Innovation recognised|Advises coverage|Favourable|Considerable|Major |Access granted|Access renewed|ASMR I{1,3}$)/.test(o))return 'green';
- if(/^(Innovation declined|Advises against|Unfavourable|Access refused|Lesser benefit|SMR insufficient)/.test(o))return 'rose';
- if(/^(Mixed|Conditional|Price |Positive proposal|Negative proposal)/.test(o))return 'amber';
+ if(/^(Innovation recognised|Advises coverage|Favourable|Considerable|Major |Access granted|Access renewed|ASMR I{1,3}$|Recommended(?: ·|$)|Granted|Advice in favour)/.test(o))return 'green';
+ if(/^(Innovation declined|Advises against|Unfavourable|Access refused|Lesser benefit|SMR insufficient|Not recommended|Refused|Advice against)/.test(o))return 'rose';
+ if(/^(Mixed|Conditional|Price |Positive proposal|Negative proposal|Partly recommended)/.test(o))return 'amber';
  if(/^(Minor |Non-quant|ASMR IV|SMR substantial)/.test(o))return 'blue';
  return 'grey';
 }

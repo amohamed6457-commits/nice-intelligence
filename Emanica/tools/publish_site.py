@@ -5,10 +5,12 @@ as the static public version, and writes the G-BA and HAS data snapshot from
 the database into site/public/data. NICE is left out, and so is the database
 manager: the public site is read-only. The database never leaves your computer.
 
-The five sources added in database version 2 (Spain, Italy, the Netherlands,
-Belgium) are for pilot access: the site shows them locked, with their record
-counts, and publishes the records themselves only encrypted, once at least one
-access password exists (tools/site_access.py). Without one, they are left out.
+The sources added in database versions 2 and 3 (Spain, Italy, the Netherlands,
+Belgium; Poland, Portugal, Denmark) are for pilot access: the site shows them
+locked, with their record counts, and publishes the records themselves only
+encrypted, once at least one access password exists (tools/site_access.py).
+Without one, they are left out. The evidence read from their PDFs
+(tools/import_evidence.py) travels inside the same encrypted files.
 
     py -3 emanica/tools/publish_site.py
 
@@ -145,42 +147,53 @@ def spare_name(out):
 
 
 def pilot_counts(db):
-    """{agency: records} of the five pilot sources, and their compilation date; empty for a version 1 database."""
-    if db.execute("PRAGMA user_version").fetchone()[0] != 2:
+    """{agency: records} of the pilot sources, and their compilation date; empty for a version 1 database."""
+    if db.execute("PRAGMA user_version").fetchone()[0] not in (2, 3):
         return {}, ""
+    import explorer
     from store import MARKETS
     counts = {a: n for a, n in db.execute("SELECT agency, count(*) FROM search_catalog GROUP BY agency") if a in MARKETS}
-    return counts, db.execute("SELECT value FROM metadata WHERE key='markets_asof'").fetchone()[0]
+    return counts, explorer.markets_date(db)
 
 
 def write_pilot(db, folder, keys):
     """The pilot sources' records, encrypted for vault.js: vault-catalog.bin and vault-<n>.bin
     hold a 12-byte IV and the AES-256-GCM ciphertext of the gzip'd JSON, with the file's
     name as associated data; vault.json holds one wrapped copy of the data key per access
-    password. Returns how many records were written (0 without a version 2 database or a
-    password)."""
-    import base64, explorer, site_access
+    password. Returns (records, evidence items, records with evidence) written; (0, 0, 0)
+    without a version 2 or 3 database or a password.
+
+    Each file's IV is derived from the data key, its name and its content, so a file whose
+    content has not changed comes out byte for byte the same, and git stores nothing new
+    for it; different content always gets a different IV."""
+    import base64, hashlib, hmac, explorer, site_access
     from collections import Counter
     from store import compact
     ring = site_access.load(keys)
-    if db.execute("PRAGMA user_version").fetchone()[0] != 2 or not ring or not ring["slots"]:
-        return 0
-    seal = site_access.aesgcm()(base64.b64decode(ring["data_key"]))
+    if db.execute("PRAGMA user_version").fetchone()[0] not in (2, 3) or not ring or not ring["slots"]:
+        return 0, 0, 0
+    data_key = base64.b64decode(ring["data_key"])
+    seal = site_access.aesgcm()(data_key)
     def write(name, obj):
-        iv = os.urandom(12)
         body = gzip.compress(compact(obj).encode("utf-8"), mtime=0)
+        iv = hmac.new(data_key, b"emanica-vault-iv\0" + name.encode("ascii") + b"\0" + hashlib.sha256(body).digest(),
+                      hashlib.sha256).digest()[:12]
         (folder / f"{name}.bin").write_bytes(iv + seal.encrypt(iv, body, name.encode("ascii")))
     rows = explorer.market_rows(db, Counter(), Counter(), 0)
-    parts = {}
+    parts, items, with_evidence = {}, 0, 0
     for r in rows:
-        parts.setdefault(r["part"], {})[r["id"]] = explorer.detail(db, r["ref"])
+        d = explorer.detail(db, r["ref"])
+        parts.setdefault(r["part"], {})[r["id"]] = d
+        if d.get("evidence"):
+            items += len(d["evidence"]["items"])
+            with_evidence += 1
     write("vault-catalog", {"rows": rows})
     for n, chunk in parts.items():
         write(f"vault-{n}", chunk)
     meta = {"v": 1, "iterations": ring["iterations"], "records": len(rows), "parts": len(parts),
             "slots": [{k: s[k] for k in ("salt", "iv", "key")} for s in ring["slots"]]}
     (folder / "vault.json").write_text(json.dumps(meta, separators=(",", ":")), encoding="utf-8")
-    return len(rows)
+    return len(rows), items, with_evidence
 
 
 def check_pilot(folder):
@@ -192,7 +205,7 @@ def check_pilot(folder):
             readable = True
         except (OSError, EOFError, ValueError):
             readable = False
-        if readable or len(data) < 29 or any(m in data for m in (b'"agency"', b'"rows"', b"AEMPS-", b"INAMI")):
+        if readable or len(data) < 29 or any(m in data for m in (b'"agency"', b'"rows"', b'"quote"', b"AEMPS-", b"INAMI", b"AOTMiT")):
             raise SystemExit(f"Refusing to publish: {f.name} is not encrypted.")
     v = folder / "vault.json"
     if v.exists() and set(json.loads(v.read_text(encoding="utf-8"))) - {"v", "iterations", "records", "parts", "slots"}:
@@ -266,7 +279,7 @@ def main():
         with opened(db_path) as db:
             db.execute("BEGIN")
             english_records, english_bytes = write_data(db, draft / "data")
-            pilot = write_pilot(db, draft / "data", a.keys)
+            pilot, evidence_items, evidence_records = write_pilot(db, draft / "data", a.keys)
             locked, markets_asof = pilot_counts(db)
             sync = db.execute("SELECT value FROM metadata WHERE key='has_econ_sync'").fetchone()
             coverage = [dict(r) for r in db.execute("SELECT * FROM coverage_by_agency WHERE agency IN ('G-BA','HAS')")]
@@ -290,7 +303,8 @@ def main():
                  "english": {"records": english_records, "bytes": english_bytes},
                  "quote_pages": {"sentences": quoted[0], "located": quoted[1] or 0, "records": quoted[2]} if quoted else None,
                  "meaning": {"records": vectors, "missing": len(texts) - vectors, "model": meaning.MODEL} if before else None,
-                 "pilot": {"sources": locked, "compiled": markets_asof, "encrypted": pilot} if locked else None,
+                 "pilot": {"sources": locked, "compiled": markets_asof, "encrypted": pilot,
+                           "evidence": {"items": evidence_items, "records": evidence_records}} if locked else None,
                  "files": len(files), "bytes": sum(f.stat().st_size for f in files)}
         (draft / "data" / "build.json").write_text(json.dumps(build, indent=1, ensure_ascii=False), encoding="utf-8", newline="\n")
         if out.exists():
@@ -341,6 +355,8 @@ def main():
         print("Meaning search: no vectors yet (site/README.md says how to switch it on).")
     if locked and pilot:
         print(f"Pilot access: {pilot:,} records from {len(locked)} agencies, encrypted; your access password unlocks them on the site.")
+        if evidence_items:
+            print(f"  with {evidence_items:,} evidence items read from their PDFs, for {evidence_records:,} records, inside the same encrypted files.")
     elif locked:
         print(f"Pilot access: {sum(locked.values()):,} records from {len(locked)} agencies shown as locked, and not published. "
               "To unlock them for yourself: py -3 emanica\\tools\\site_access.py add owner, then publish again.")

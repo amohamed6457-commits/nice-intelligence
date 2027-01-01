@@ -1,5 +1,5 @@
 {
- "published": "2026-12-29T13:19:10+00:00",
+ "published": "2027-01-01T14:19:24+00:00",
  "snapshot": "2026-11-07",
  "agencies": [
   "G-BA",
@@ -99,13 +99,20 @@
   "sources": {
    "AEMPS": 841,
    "AIFA": 356,
+   "AOTMiT": 1003,
    "INAMI-RIZIV": 1322,
+   "INFARMED": 1054,
+   "Medicinrådet": 449,
    "MoH-ES": 1568,
    "ZIN": 402
   },
-  "compiled": "2026-12-23",
-  "encrypted": 4489
+  "compiled": "2026-12-30",
+  "encrypted": 6995,
+  "evidence": {
+   "items": 188829,
+   "records": 4114
+  }
  },
- "files": 509,
- "bytes": 25327765
+ "files": 609,
+ "bytes": 43838532
 }

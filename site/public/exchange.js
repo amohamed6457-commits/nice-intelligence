@@ -72,6 +72,19 @@ async function lineExport(r){
  const table=r.de?[['ID','Therapy','Role','Annual minimum EUR','Annual maximum EUR','Page','Resolution','Source wording','Table','Verification','Source'],...(d.costs||[]).map(v=>[r.ref,...v])]:[['ID','Type','Figure','Unit','Page','Section','Context','Verification','Source'],...(d.econ||[]).map(v=>[r.ref,...v])];
  csv(table,'Emanica_'+r.ref.replace(/\W/g,'_')+'_economics');
 }
+// A pilot record's evidence from its documents, one row per item, with the page to check.
+async function evidenceExport(r){
+ const d=await originalDetail(r),items=d.evidence?.items||[];
+ if(!items.length){toast('No evidence from the documents for this record.');return}
+ const checks={v:'Quote and figures found on the cited page',a:'Kept after AI review',c:'Corrected in AI review'};
+ const rows=[['Agency','Appraisal ID','Medicine','Field','Item','Population','Arm','Comparator','Value','Unit','CI','Time point','View',
+  'Page','Document type','Document','Page link','Original wording','English','Check','Review note']];
+ for(const v of items){
+  const [url,type]=d.evidence.docs[v.d]||[];
+  rows.push([r.agency,r.ref,r.brand,EV_LABELS[v.f]||v.f,v.n,v.p,v.a,v.m,v.v,v.u,v.c,v.t,v.w,v.g,type,url,url&&v.g?withPage(url,v.g):url,v.q,v.e,checks[v.s]||'',v.r||'']);
+ }
+ csv(rows,'Emanica_'+r.ref.replace(/\W/g,'_')+'_evidence');toast(num(items.length)+' evidence items exported');
+}
 async function readXlsx(file){
  const b=new Uint8Array(await file.arrayBuffer()),dv=new DataView(b.buffer);
  const int=p=>dv.getUint32(p,true),sh=p=>dv.getUint16(p,true),decode=d=>new TextDecoder().decode(d);

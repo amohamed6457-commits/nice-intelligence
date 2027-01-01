@@ -1,8 +1,9 @@
 """Access passwords for pilot access on the public site.
 
-The five sources added in database version 2 (Spain's AEMPS and Ministry of Health,
-Italy's AIFA, the Netherlands' ZIN, Belgium's INAMI-RIZIV) are published only
-encrypted (AES-256-GCM) under a random data key. Each password added here keeps its own
+The sources added in database versions 2 and 3 (Spain's AEMPS and Ministry of Health,
+Italy's AIFA, the Netherlands' ZIN, Belgium's INAMI-RIZIV; Poland's AOTMiT, Portugal's
+INFARMED, Denmark's Medicinrådet), with the evidence read from their documents, are
+published only encrypted (AES-256-GCM) under a random data key. Each password added here keeps its own
 copy of that key, wrapped with a key derived from the password (PBKDF2-SHA256), so any
 one of them unlocks the records in a browser. Passwords are never stored. The keys live
 in site-access.json beside your database, never in the repository: keep it as private

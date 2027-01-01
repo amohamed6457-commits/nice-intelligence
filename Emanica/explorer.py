@@ -112,19 +112,24 @@ def catalog(db,include_markets=True):
         if tidy(a) in english_refs or any(translate(r.get(k)) for k in EN_FIELDS):entry['en']=True
         index.append(entry)
         stats[agency]+=1;stats['docs']+=entry['docCount'];stats['costs']+=links['costs'];stats['icer']+=int(has_icer);stats['groups']+=has_groups;stats['ratings']+=has_ratings;stats['issues']+=int(bool(warning))
-    # The five sources added in database version 2 (Spain, Italy, the Netherlands, Belgium): their own fields.
+    # The sources added in database versions 2 (Spain, Italy, the Netherlands, Belgium) and 3
+    # (Poland, Portugal, Denmark): their own fields.
     marketsDate=''
-    if include_markets and db.execute('PRAGMA user_version').fetchone()[0]==2:
-        marketsDate=db.execute("SELECT value FROM metadata WHERE key='markets_asof'").fetchone()[0]
+    if include_markets and db.execute('PRAGMA user_version').fetchone()[0] in (2,3):
+        marketsDate=markets_date(db)
         index.extend(market_rows(db,ids,stats,len(index)))
     return dict(marketsDate=marketsDate,asof=db.execute("SELECT value FROM metadata WHERE key='asof'").fetchone()[0],stats=stats,rows=index)
 
+def markets_date(db):
+    """When the additional sources were last compiled (the later of the version 2 and 3 dates)."""
+    return db.execute("SELECT max(value) FROM metadata WHERE key IN ('markets_asof','three_markets_asof')").fetchone()[0] or ''
 def market_rows(db,ids,stats,start=0):
-    """Catalog rows of the five additional sources; `start` numbers their detail parts."""
+    """Catalog rows of the additional sources; `start` numbers their detail parts."""
     def short(v):
         v=tidy(v)
         return v if len(v)<100 else v[:94].rsplit(' ',1)[0]+'…'
     rows=[]
+    found,english=evidence_counts(db),evidence_terms(db)
     for r in db.execute("SELECT * FROM search_catalog WHERE agency NOT IN ('NICE','G-BA','HAS') ORDER BY row_id"):
         a=r['appraisal_id'];agency=r['agency']
         if agency not in MARKETS:continue
@@ -143,6 +148,12 @@ def market_rows(db,ids,stats,start=0):
             groups=0,ratings=0,cost=False,icer=False,price=listing,econ=0,orphan=False,
             url=market_url(agency,r['source_url']),part=(start+len(rows))//25,international=True,
             kind=kind,dateBasis=r['date_basis'],locator=tidy(r['source_locator']),fullName=MARKETS[agency][1])
+        if english.get((agency,a)):entry['terms']+=' '+english[agency,a]   # so an English search finds it
+        ev=found.get((agency,a))
+        if ev:     # what the record's documents hold (tools/import_evidence.py), for the filters
+            entry.update(ev=sum(n for f,n in ev.items() if f!='icer+'),econ=sum(ev.get(f,0) for f in ECONOMIC),icer=ev.get('icer+',0)>0)
+            clin=sum(ev.get(f,0) for f in CLINICAL)
+            if clin:entry['clin']=clin
         rows.append(entry)
         stats[agency]+=1;stats['docs']+=entry['docCount'];stats['listings']+=int(listing)
         stats['issues']+=int(entry['flagged'])
@@ -245,11 +256,55 @@ def market_detail(db,agency,ref):
     links=db.execute("SELECT document_type,document_title,source_url,language,date FROM documents WHERE appraisal_id=? AND institution=? ORDER BY row_id",(ref,agency))
     result.update(warning=tidy(record.get('data_quality_note')),pdf=result['resolution_source_url'],
         docs=[[t,l,link,lang,date(d)] for t,l,link,lang,d in links if market_url(agency,link)])
+    ev=market_evidence(db,agency,ref)
+    if ev:result['evidence']=ev
     if agency=='INAMI-RIZIV':
         result['prices']=[{k:v for k,v in dict(row).items() if v is not None} for row in db.execute("""SELECT brand_name,presentation,generic_name,inami_code,setting,
             delivery_code,category,public_eur,base_eur,r_base_eur,price_date,tariff_unit,pack_fr,source_url,cnk
             FROM be_reimbursement WHERE appraisal_id=? ORDER BY brand_name,inami_code,delivery_code""",(ref,))]
     return result
+ECONOMIC=('icer','threshold','budget_impact','price','treatment_cost','risk_sharing')
+CLINICAL=('trial','efficacy','safety','quality_of_life','benefit_rating','evidence_quality')
+def evidence_counts(db):
+    """{(agency, appraisal_id): {field: items}} from market_evidence; 'icer+' counts ICERs with a figure."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_evidence'").fetchone():return {}
+    found=defaultdict(dict)
+    for agency,ref,f,n,figures in db.execute("SELECT agency,appraisal_id,field,count(*),sum(value<>'') FROM market_evidence GROUP BY 1,2,3"):
+        found[agency,ref][f]=n
+        if f=='icer' and figures:found[agency,ref]['icer+']=figures
+    return found
+def evidence_terms(db,limit=700):
+    """{(agency, appraisal_id): English words} from the record's evidence: the populations it
+    names and its indication in English, for search (the records themselves are in Polish,
+    Danish, Portuguese and other languages)."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_evidence'").fetchone():return {}
+    words=defaultdict(list)
+    for agency,ref,text in db.execute("""SELECT agency,appraisal_id,population FROM market_evidence WHERE population<>''
+            UNION SELECT agency,appraisal_id,english FROM market_evidence WHERE field IN ('indication','population') AND english<>''
+            ORDER BY 1,2"""):
+        words[agency,ref].append(text)
+    out={}
+    for k,texts in words.items():
+        s=' '.join(dict.fromkeys(texts))
+        out[k]=s if len(s)<=limit else s[:limit].rsplit(' ',1)[0]
+    return out
+EVIDENCE_KEYS=(('f','field'),('n','name'),('p','population'),('a','arm'),('m','comparator'),('v','value'),('u','unit'),
+    ('c','ci'),('t','timepoint'),('w','view'),('q','quote'),('g','page'),('e','english'),('s','state'),('r','note'))
+def market_evidence(db,agency,ref):
+    """The evidence read from a record's own PDFs (tools/import_evidence.py): {'docs': [[url,type]],
+    'items': [{f,n,p,a,m,v,u,c,t,w,q,g,e,s,r,d}]} with d the index of its document, or None.
+    Only documents on the agency's own site are kept."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_evidence'").fetchone():return None
+    docs,items=[],[]
+    for r in db.execute('SELECT * FROM market_evidence WHERE appraisal_id=? AND agency=? ORDER BY seq',(ref,agency)):
+        url=market_url(agency,r['document_url'])
+        if not url:continue
+        key=[url,r['document_type'] or '']
+        if key not in docs:docs.append(key)
+        item={k:r[c] for k,c in EVIDENCE_KEYS if r[c] not in (None,'')}
+        item['d']=docs.index(key)
+        items.append(item)
+    return {'docs':docs,'items':items} if items else None
 def sections(db,agency,refs=None):
     result={}
     tables=db.execute('SELECT * FROM section_map WHERE agency=? ORDER BY rowid',(agency,))
